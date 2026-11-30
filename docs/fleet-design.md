@@ -80,7 +80,7 @@ I installed Tailscale 1.104.7 with Homebrew on this Mac and read `tailscale stat
 
 - Each peer record has `DNSName`, `OS`, `Online` and `UserID`. So the filter in option B can use these fields.
 - No device has `Tags`. All six devices have the same `UserID`. So the filter "owned by the same user" applies, and `tag:taskboard` is not in use.
-- `MagicDNSEnabled` is `false`. `tailscale serve` HTTPS needs MagicDNS and HTTPS certificates on the tailnet (inferred from the Tailscale Serve docs). The user must turn both on in the admin console before step 2 of the build plan.
+- `MagicDNSEnabled` was `false`. `tailscale serve` HTTPS needs MagicDNS and HTTPS certificates (inferred from the Tailscale Serve docs). On 2026-11-30 I turned on both in the admin console at the user's request. After that, `MagicDNSEnabled` is `true` and `CertDomains` holds `marios-mac-studio.tail421f.ts.net`.
 - Only this Mac (`marios-mac-studio`) is online. The other five devices were last seen 1545 to 1802 days ago. So I could not test a peer probe.
 - `tailscale serve status` printed "No serve config". Taskboard is not published on the tailnet.
 
@@ -333,7 +333,6 @@ Total: about 6 to 9 weeks for one agent (inferred from the sizes).
 
 - What capability name does the user want for the tailnet grant? The placeholder is `github.com/mgczacki/taskboard/cap/fleet`.
 - The devices are user-owned today (observed). Does the user want to keep them user-owned or tag them with `tag:taskboard`? The design works for both. The tailnet policy is different for each.
-- Will the user turn on MagicDNS and HTTPS certificates for the tailnet? `MagicDNSEnabled` is `false` now (observed).
 - Which machine is the mail machine?
 - What does task #16 choose as the device credential? Step 6 waits for that decision.
 - Do the results of task #15 confirm the "today" rows in sections 3, 7 and 8?
