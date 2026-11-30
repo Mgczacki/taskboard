@@ -132,7 +132,7 @@ const HELP = `tb — Taskboard command line
   tb list [--status needs-you,working] [--group <name>] [--json]
   tb show <task>                     task note, status and the last log entry
   tb log <task…> [--last n]
-  tb tail <task> [-n lines]          last lines of the agent's terminal
+  tb tail <task> [-n lines]          last lines of the agent's terminal. A dim input hint shows as "[input hint from the agent, not typed by anyone: ...]"
   tb result <task>                   the agent's last message and its outbox documents
   tb wait <task…> [--until done|needs-you|any] [--timeout seconds]
   tb accounts [--json]              accounts with sign-in state, usage, and routing rules

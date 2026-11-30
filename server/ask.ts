@@ -15,6 +15,7 @@ import * as machine from './machine.ts';
 import * as store from './store.ts';
 import type { Task } from './store.ts';
 import * as tmux from './tmux.ts';
+import { readableScreen } from './type-command.ts';
 
 // the separate agent's working folder; importer.candidates() leaves sessions in it off the Import page
 export const ASK_DIR = join(TB_DIR, 'ask');
@@ -105,7 +106,7 @@ export async function ask(t: Task, question: string): Promise<AskThread> {
   return run({
     key: t.id, file: file(t.id), cwd: join(ASK_DIR, t.id), rules: RULES, dirs: [t.cwd, ...(tr ? [dirname(tr)] : [])],
     busy: 'A question about this task is still running. Wait for it, or stop it.',
-    prompt: async first => message(t, await tmux.capture(t.session, TAIL_LINES), question, first),
+    prompt: async first => message(t, readableScreen(await tmux.captureStyled(t.session, TAIL_LINES), t.agent), question, first),
   }, question);
 }
 

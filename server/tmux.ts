@@ -160,8 +160,9 @@ export async function capture(name: string, lines = 40): Promise<string> {
 }
 
 // The visible screen with its colors and text attributes as SGR escape sequences (type-command.ts plainText removes them).
-export async function captureStyled(name: string): Promise<string> {
-  return (await tmuxQuiet('capture-pane', '-e', '-p', '-t', '=' + name + ':', '-S', '0')) || '';
+// lines: also this many rows of the scrollback above the screen.
+export async function captureStyled(name: string, lines = 0): Promise<string> {
+  return (await tmuxQuiet('capture-pane', '-e', '-p', '-t', '=' + name + ':', '-S', String(-lines))) || '';
 }
 
 // Everything the agent prints is also appended to a file, so output survives a reboot.

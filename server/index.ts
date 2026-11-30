@@ -32,7 +32,7 @@ import * as machines from './machines.ts';
 import * as browserForward from './browser-forward.ts';
 import * as machine from './machine.ts';
 import * as rules from './rules.ts';
-import { boxState, typeCommand } from './type-command.ts';
+import { boxState, readableScreen, typeCommand } from './type-command.ts';
 import { textError } from './deliver-text.ts';
 import * as trust from './trust.ts';
 import * as agyReview from './agy-review.ts';
@@ -2491,7 +2491,8 @@ app.get('/api/tasks/:id/screen', async (req, res) => {
 });
 app.get('/api/tasks/:id/peek', async (req, res) => {
   const t = store.get(req.params.id); if (!t) return res.status(404).end();
-  res.type('text/plain').send(await tmux.capture(t.session, Math.min(500, Number(req.query.lines) || 30)));
+  // readableScreen labels the agent's dim input hint, so that a reader does not take it for typed text (task 1)
+  res.type('text/plain').send(readableScreen(await tmux.captureStyled(t.session, Math.min(500, Number(req.query.lines) || 30)), t.agent));
 });
 
 // Folders to start in: the ones you used, most used first, plus git repositories found one level under ~ and ~/Documents/Repositories.
