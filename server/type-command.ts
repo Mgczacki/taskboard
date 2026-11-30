@@ -123,6 +123,10 @@ export const readyForInput = (screen: string, agent: PromptAgent = 'claude') => 
 // hint text dim (SGR 2): Claude Code 2.1.287 shows "ESC[2mTry "fix lint errors"" and "ESC[2mPress up to edit queued
 // messages", Codex 0.160.0 shows "ESC[2mAsk Codex to do anything". A person's draft is not dim. A plain screen (no
 // escape sequence at all) cannot show this, so the text after the mark then counts as a hint, as before.
+// Antigravity 1.5.20 draws its hint gray, not dim: "ESC[94m>ESC[39m ESC[90mAuto mode: edits & safe commands
+// auto-approved (shift+tab to cycle)ESC[39m" (observed on 2026-11-30). Its typed draft has the default color. So for
+// Antigravity the gray foreground (SGR 90) also marks a hint. Before this, Taskboard took that hint for a draft, could
+// not delete it, and no message reached the task ("could not empty the input box", tasks 6 and 8).
 const ESCAPES = /\x1b\[[0-9;:?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78]/g;
 export const plainText = (screen: string) => screen.replace(ESCAPES, '');
 function typedText(screen: string, agent: PromptAgent): boolean {
@@ -132,27 +136,34 @@ function typedText(screen: string, agent: PromptAgent): boolean {
   const at = lastIndex(rows, r => MARK[agent].test(plainText(r)));
   if (at < 0) return false;
   const row = rows[at];
-  let dim = false, seenMark = false;
+  let style: Style = { dim: false, gray: false }, seenMark = false;
+  const hint = () => style.dim || (agent === 'antigravity' && style.gray);
   for (const part of row.split(/(\x1b\[[0-9;:]*m)/)) {
     const sgr = /^\x1b\[([0-9;:]*)m$/.exec(part);
-    if (sgr) { dim = sgrDim(sgr[1], dim); continue; }
+    if (sgr) { style = sgrStyle(sgr[1], style); continue; }
     for (const ch of plainText(part)) {
       if (!seenMark) { if (ch.trim()) seenMark = true; continue; } // the mark itself
-      if (ch.trim() && !dim) return true;
+      if (ch.trim() && !hint()) return true;
     }
   }
   return false;
 }
-// The dim attribute after one SGR sequence. 38 and 48 (and 58) take a color as 5;n or 2;r;g;b, which is skipped.
-function sgrDim(params: string, dim: boolean): boolean {
+// dim: the dim attribute (SGR 2). gray: the foreground is bright black (SGR 90).
+interface Style { dim: boolean; gray: boolean }
+// The style after one SGR sequence. 38 and 48 (and 58) take a color as 5;n or 2;r;g;b, which is skipped.
+function sgrStyle(params: string, style: Style): Style {
+  let { dim, gray } = style;
   const p = params.split(/[;:]/).map(x => x === '' ? 0 : Number(x));
   for (let i = 0; i < p.length; i++) {
     const n = p[i];
-    if (n === 38 || n === 48 || n === 58) { i += p[i + 1] === 5 ? 2 : p[i + 1] === 2 ? 4 : 1; continue; }
-    if (n === 0 || n === 22) dim = false;
+    if (n === 38 || n === 48 || n === 58) { if (n === 38) gray = false; i += p[i + 1] === 5 ? 2 : p[i + 1] === 2 ? 4 : 1; continue; }
+    if (n === 0) { dim = false; gray = false; }
+    else if (n === 22) dim = false;
     else if (n === 2) dim = true;
+    else if (n === 90) gray = true;
+    else if (n === 39 || (n >= 30 && n <= 37) || (n >= 91 && n <= 97)) gray = false;
   }
-  return dim;
+  return { dim, gray };
 }
 // The box shows the shell mode "!" and then exactly this command.
 export const showsCommand = (screen: string, command: string, agent: PromptAgent = 'claude') => {

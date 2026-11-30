@@ -84,6 +84,20 @@ test('Codex 0.160.0 and Antigravity boxes: a dim placeholder is empty, other tex
   assert.equal(readyForInput(`${rule}\n❯ \n${rule}\n  ? for shortcuts`), true);
 });
 
+test('Antigravity 1.5.20: a gray placeholder is empty, a typed draft is a draft', () => {
+  // bytes as tmux capture-pane -e showed them on 2026-11-30 (tasks 6 and 8 could not get messages)
+  const rule = '\x1b[90m' + '─'.repeat(60);
+  const box = (row: string) => `\x1b[90m○\x1b[39m Run wording check\n${rule}\n${row}\n${rule}\nesc to cancel\x1b[39m      \x1b[33mauto\x1b[2m\x1b[39m · Gemini 4 Neon · xhigh`;
+  const hint = box('\x1b[94m>\x1b[39m \x1b[90mAuto mode: edits & safe commands auto-approved (shift+tab to cycle)\x1b[39m');
+  assert.equal(boxState(hint, 'antigravity'), 'empty');
+  assert.equal(readyForInput(hint, 'antigravity'), true);
+  assert.equal(boxState(box('\x1b[94m>\x1b[39m hello draft'), 'antigravity'), 'draft');
+  assert.equal(boxState(box('\x1b[94m>\x1b[39m \x1b[90mgray\x1b[39m my draft'), 'antigravity'), 'draft');
+  assert.equal(boxState(box('\x1b[94m>\x1b[39m'), 'antigravity'), 'empty');
+  // the gray rule is only the gray for Antigravity: Claude Code and Codex keep the dim rule
+  assert.equal(boxState(`${rule}\n❯ \x1b[90mgray text\x1b[39m\n${rule}\n  ? for shortcuts`), 'draft');
+});
+
 test('Codex questions keep their status and block queued text while collapsed or open', () => {
   const t = store.create({ id: 'question-screen-check', num: 299, title: 'Question screen check', agent: 'codex', status: 'working', cwd: root, folder: root, session: 'no-session-needed', desc: '' });
   const collapsed = '• Queued follow-up inputs\n  ? 1 question · 18s\n    shift+← to answer\n› Ask Codex to do anything';
