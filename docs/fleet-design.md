@@ -54,12 +54,12 @@ Observed in its plan `docs/phone-app-plan.md` and in `server/phone.ts`:
 |---|---|---|---|---|
 | Tailnet entry point | Machines address, full token | 4318 with the gate | 443 to 4317 (my test publish) | **One entry point for each machine: the gate on 4318.** The gate accepts two credentials: the device cookie of task #16 (a person) and the Ed25519 peer signature of section 2 (a machine). Port 4317 stays local. |
 | Peer credential | Full server token plus HMAC | Not covered | Ed25519 key for each machine | Ed25519 replaces the token and the HMAC. Task #15's `managementRoute` list is the first version of the `peer:<id>` allow list. |
-| Remote Settings | `PATCH /api/info` relayed with every field | A paired phone has every right | The settings that lower control stay on the owner machine | The relay of task #15 must refuse the fields in the list in section 8. A paired phone keeps every right on the machine that it paired with. |
+| Remote Settings | `PATCH /api/info` relayed with every field | A paired phone has every right | The settings that lower control stay on the owner machine | **User decision (2026-11-30): keep full remote Settings control.** The relay of task #15 sends every field, including the settings that lower control. A paired phone keeps every right on the machine that it paired with. |
 | Phone and the fleet | Not covered | One phone pairs with one machine | Read copies of the fleet (section 3) | The phone pairs with one machine and sees the whole fleet through it. For a "stay local" action on another machine, the user pairs the phone with that machine too. |
 | Push | Not covered | Local events only | Fleet events in read copies | `web-push.ts` also sends for cards and tasks in the read copies. The text names the machine. |
 | Task duplicates in a mesh | Filter `!t.machine` | Not covered | Owner keeps the data | The same rule. Keep the filter. |
 
-Observed risk now: my test publish `tailscale serve --bg 4317` (section 1) gives the tailnet every `GET` route of the live server with no credential. Task #16 found the same risk ("Gap 1" in its plan). The live release does not have the 4318 listener yet. Proposed: turn off the test publish with `tailscale serve --https=443 off` until task #16's work is released. Then publish 4318.
+Observed: my test publish `tailscale serve --bg 4317` (section 1) gave the tailnet every `GET` route of the live server with no credential. Task #16 found the same risk ("Gap 1" in its plan). At the user's request I turned it off with `tailscale serve --https=443 off` on 2026-11-30. Publish 4318 after a release with task #16's work.
 
 ## Today: how the Machines feature works
 
@@ -335,10 +335,10 @@ The relay uses the pattern that already exists for signed browser actions (obser
 
 ### Actions that stay on the owner machine's own dashboard (proposed)
 
-The user can still do these actions from a phone. The phone must be paired with the owner machine (task #16) and connect to that machine's serve address. The decision does not go through another machine. The settings relay of task #15 must refuse the Settings fields in this list.
+The user can still do these actions from a phone. The phone must be paired with the owner machine (task #16) and connect to that machine's serve address. The decision does not go through another machine. Exception by user decision (2026-11-30): Settings, including the settings that lower control, can change through the relay of task #15. The other items in this list stay on the owner machine.
 
 - Release and restart cards for that machine's server. A release changes the server that checks every other decision.
-- Settings that lower control: `permissionAutoApprove`, `controllerCanApprovePermits`, urgent mode (`server/index.ts:1573`, `1459`).
+- Urgent mode (`server/index.ts:1459`). Settings are not in this list, by user decision.
 - Allow always rules and standing approvals (`server/index.ts:520`, `660`).
 - Adding or removing a fleet member, and the join card of section 2.
 - Force push cards.
@@ -367,7 +367,7 @@ Step 0 uses the finished work of tasks #15 and #16. The user decides each merge 
 
 0. **Land the work of tasks #15 and #16 (S).**
    1. Merge task #16 first. It adds the 4318 gate that every later step uses.
-   2. Rebase task #15 on that result. Then change its settings relay to refuse the "stay local" fields of section 8, and merge it.
+   2. Rebase task #15 on that result and merge it as it is. The user decided to keep full remote Settings control.
    3. Publish 4318 in place of the test publish of 4317.
    4. Test a real phone through `https://marios-mac-studio.tail421f.ts.net`. Task #16 could not run this test.
 1. **Fleet identity and keys (M).** Add `~/.taskboard/fleet-key`, signed peer requests, and the `peer:<id>` identity with its route allow list. Keep the token path for old peers. This step replaces the full token in `machines.call` and in the terminal URL. Tests: a signature that is wrong, old or replayed fails.
@@ -391,7 +391,6 @@ Total: about 6 to 8 weeks for one agent (inferred from the sizes). The work of t
 - What capability name does the user want for the tailnet grant? The placeholder is `github.com/mgczacki/taskboard/cap/fleet`.
 - The devices are user-owned today (observed). Does the user want to keep them user-owned or tag them with `tag:taskboard`? The design works for both. The tailnet policy is different for each.
 - Which machine is the mail machine?
-- Shall I turn off the test publish of 4317 now (see "Integration with tasks #15 and #16")?
-- Does the user approve the merge order of step 0: task #16, then task #15 with the settings change?
+- When does the user want the release that steps 0.3 and 0.4 need?
 
 Next action: the user reviews this design and answers the open questions. Then step 0 starts.
