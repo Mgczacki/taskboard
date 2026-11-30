@@ -1,6 +1,6 @@
 {
   "name": "taskboard-desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Taskboard as a Mac app: a window onto the local Taskboard server, with a Dock badge, a menu-bar item and a global shortcut.",
   "main": "main.cjs",

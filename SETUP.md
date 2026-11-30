@@ -109,16 +109,21 @@ Taskboard sends and receives messages with other people through A2A Notes (https
 
 Use the live address on port 4317. A page with a Sandbox banner is a separate test installation.
 
+A2A Notes uses the Slack desktop app (`/Applications/Slack.app`), signed in to your own account. It needs no Slack OAuth app.
+Slack 4.53 and later refuses a debugging port on its default profile, so A2A Notes runs its own Slack window with a separate profile (`~/.a2a-notes/slack-profile`). Your own Slack stays open and unchanged.
+
 1. Open **Settings**. Under **Integrations**, find **A2A Notes (Slack)**.
 2. Select **Set up A2A Notes**. Taskboard does these steps:
-   - It writes the A2A Notes settings in `~/.a2a-notes` with the team's Taskboard Slack app.
+   - It writes the A2A Notes settings in `~/.a2a-notes`.
    - It starts the service with the LaunchAgent `com.a2anotes.service`, so the service runs after you sign in to your Mac.
    - It makes one client token for each role and writes them to `~/.taskboard/a2anotes.json`.
    - It sets the message checks to Claude with your controller account.
-3. Select **Connect Slack**. Confirm that Slack shows the Sekai workspace, read the permissions, and select **Allow**. Slack returns you to the Settings page.
-4. Confirm that the card shows **Connected as** followed by your Slack name.
+3. Select **Start Slack for A2A Notes**. A second Slack window opens. It is signed out.
+4. Sign in to the Sekai workspace in that window. You do this once.
+5. Select **Connect Slack Desktop**. Confirm that the card shows **Connected as** followed by your Slack name.
 
-The Taskboard Slack app must list `http://localhost:4460/slack/callback` as a redirect URL. If Slack requires administrator approval, ask your workspace administrator to approve the Taskboard app. Each member signs in with their own Slack account. Do not copy another person's credentials.
+The A2A Notes Slack window also shows notifications. You can turn them off in its preferences.
+After a reboot or a quit of that window, select **Restart Slack for A2A Notes**. It never quits your own Slack. With automatic restart on, A2A Notes starts the window by itself, at most three times an hour.
 
 After a Taskboard release with a newer A2A Notes version, the card shows **Restart A2A Notes**. After a change of the controller account, it shows **Update A2A Notes**.
 
@@ -154,6 +159,6 @@ Document reviews appear under **Documents to review**.
 ## If setup fails
 
 - If **Set up A2A Notes** fails, read the message on the card. The service log is `~/.a2a-notes/service.log`.
-- If Slack sign-in expires, select **Connect Slack** on the A2A Notes card again.
+- If the A2A Notes Slack window signs out, sign in there again, then select **Connect Slack Desktop**.
 - If a message is missing, select **Check Slack now** in Inbox. A2A Notes scans 40 conversations at a time, so a new message can take more than one scan.
 - If delivery is uncertain, select **Check and send**. A2A Notes looks for the message in Slack before it sends again.

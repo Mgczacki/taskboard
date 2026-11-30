@@ -107,7 +107,7 @@ export interface SetupState {
   checks: 'model' | 'rules';
   // the config has other check commands than this Taskboard would write (for example a new controller account)
   checksOutdated: boolean;
-  // autoRestart: A2A Notes restarts a freshly started Slack that has no debugging port.
+  // autoRestart: A2A Notes starts its own Slack window (a separate profile) when it does not run.
   desktop: {url: string; teamId: string; autoRestart: boolean};
 }
 // true when version a is older than version b (both in the form 1.2.3; a part that is not a number counts as 0)

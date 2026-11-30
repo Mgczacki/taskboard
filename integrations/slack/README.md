@@ -32,7 +32,7 @@ People search reads up to 2,000 members with `users.list`.
 History recovery reads the 50 latest records of up to 20 direct conversations.
 A changed app interface produces a visible error before posting.
 
-Taskboard bundles `integrations/a2a-notes/a2a-notes-0.15.0.tgz`.
+Taskboard bundles `integrations/a2a-notes/a2a-notes-0.16.0.tgz`.
 The lockfile records its integrity.
 This package update changes no running service.
 
@@ -139,6 +139,7 @@ The A2A Notes card in Settings then shows **Restart Slack for A2A Notes**. Only 
 
 ## Slack updates and automatic restart
 
+Version 0.16.0 runs its own Slack window with a separate profile, because Slack 4.53 and later refuses a debugging port on the default profile. It never quits your own Slack.
 Version 0.15.0 finds Slack's native functions by name. A Slack update that renames modules no longer stops background access.
 Settings can turn on an automatic Slack restart. A2A Notes then restarts Slack only within two minutes after Slack starts without its debugging port, at most three times an hour.
 The main view shows **Restart Slack for A2A Notes** whenever A2A Notes cannot reach Slack.
