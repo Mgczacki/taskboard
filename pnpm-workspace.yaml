@@ -1,0 +1,5 @@
+# pnpm 11+ reads build permissions here; older pnpm reads pnpm.onlyBuiltDependencies in package.json. Keep both lists equal.
+allowBuilds:
+  a2a-notes: true
+  esbuild: true
+  node-pty: true
