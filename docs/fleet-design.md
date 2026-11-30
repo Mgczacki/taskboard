@@ -22,11 +22,44 @@ The user controls all Taskboard machines from any machine or from a phone. The p
 - **Unknown**: I could not check it.
 - **Proposed**: a part of this design.
 
-## Coordination with tasks #15 and #16
+## Integration with tasks #15 and #16
 
-- Task #15 (remote control verification) writes `docs/remote-control-verification.md`. At the time of writing, that task had no output (observed). Its feature table should confirm or correct the "today" claims in this document.
-- Task #16 (phone web app) owns the phone layout and the device sign-in layer. At the time of writing, that task had no output (observed). This design assumes that task #16 supplies a revocable device credential that is not a URL token. Section 8 shows where that credential fits.
-- I did not edit either worktree.
+Tasks #15, #16 and #17 are in the group "Taskboard". Task #17 manages the group. The user asked for one design that includes the work of all three tasks. The user also said not to merge the branches. So this section reads their commits. It does not copy their code. I did not edit either worktree.
+
+### Task #15: remote control verification (commit `83db7f9`, branch `task/verify-full-remote-control-of-taskboard--15`)
+
+Observed in its report `docs/remote-control-verification.md` and its diff:
+
+- At base `8a9bb59`, the report lists 1629 feature rows. 19 work remotely, 6 are blocked, 1 partly works and 1603 are unknown (not tested).
+- Counterexample: a request from machine A to change B's name changed A's name. The settings route had no machine selector.
+- The commit adds `?machine=` for "management routes": `GET`/`PATCH /api/info`, the group routes and scope removal. The function `managementRoute` holds the list. The calls go signed with the HMAC relay (`transfer.signedRequest`) and the extra field `peerDashboardMethod`.
+- The commit adds `web/src/components/PeerManagement.tsx` in Settings. There the user picks a peer and changes its name and groups.
+- The commit stops a machine from importing the remote tasks of its peers (`server/machines.ts:54`, the filter `!t.machine`). Without it, a full mesh shows each task more than once.
+- The report shows that task processes on B work through A at the API level (tests P32 to P35). Only the dashboard hides them (`canRun`).
+
+### Task #16: phone web app (commits `5014734`, `ec036f2`, branch `task/phone-web-app-pwa-for-taskboard-with-sec-16`)
+
+Observed in its plan `docs/phone-app-plan.md` and in `server/phone.ts`:
+
+- A second listener, `127.0.0.1:4318` (`PORT + 1`), starts when Settings > Phone access is on. `tailscale serve --bg --https=443 http://127.0.0.1:4318` publishes it. Port 4317 is never published.
+- A gate on 4318 removes the agent headers, refuses `/api/hooks/*` and `/ws/cdp/*`, and needs a device cookie (`tb_phone`) for each `/api` and `/ws` request.
+- The gate needs `Tailscale-User-Login` and keeps the login from the pairing. It needs an `Origin` equal to the phone address.
+- After the gate passes, it sets `Origin` to the local origin. So a paired phone counts as `fromDashboard`, with every right of the local dashboard.
+- Pairing uses an 8-character code that is valid for 5 minutes. Settings > Phone access lists devices and revokes them.
+- Web Push sends new cards, tasks that change to `needs-you`, and finished tasks. The push text holds only the task number and title.
+
+### Where the three designs meet, and the decisions
+
+| Topic | Task #15 | Task #16 | Task #17 (this design) | Decision |
+|---|---|---|---|---|
+| Tailnet entry point | Machines address, full token | 4318 with the gate | 443 to 4317 (my test publish) | **One entry point for each machine: the gate on 4318.** The gate accepts two credentials: the device cookie of task #16 (a person) and the Ed25519 peer signature of section 2 (a machine). Port 4317 stays local. |
+| Peer credential | Full server token plus HMAC | Not covered | Ed25519 key for each machine | Ed25519 replaces the token and the HMAC. Task #15's `managementRoute` list is the first version of the `peer:<id>` allow list. |
+| Remote Settings | `PATCH /api/info` relayed with every field | A paired phone has every right | The settings that lower control stay on the owner machine | The relay of task #15 must refuse the fields in the list in section 8. A paired phone keeps every right on the machine that it paired with. |
+| Phone and the fleet | Not covered | One phone pairs with one machine | Read copies of the fleet (section 3) | The phone pairs with one machine and sees the whole fleet through it. For a "stay local" action on another machine, the user pairs the phone with that machine too. |
+| Push | Not covered | Local events only | Fleet events in read copies | `web-push.ts` also sends for cards and tasks in the read copies. The text names the machine. |
+| Task duplicates in a mesh | Filter `!t.machine` | Not covered | Owner keeps the data | The same rule. Keep the filter. |
+
+Observed risk now: my test publish `tailscale serve --bg 4317` (section 1) gives the tailnet every `GET` route of the live server with no credential. Task #16 found the same risk ("Gap 1" in its plan). The live release does not have the 4318 listener yet. Proposed: turn off the test publish with `tailscale serve --https=443 off` until task #16's work is released. Then publish 4318.
 
 ## Today: how the Machines feature works
 
@@ -144,7 +177,7 @@ The tailnet policy decides who can join. Each machine gets its own key, so no ma
    ```
 
    The capability name is a placeholder. The user chooses the final name.
-2. Proposed: each server runs `tailscale serve --bg --accept-app-caps=github.com/mgczacki/taskboard/cap/fleet 4317`. Taskboard prints this command. It does not run it.
+2. Proposed: each server runs `tailscale serve --bg --https=443 --accept-app-caps=github.com/mgczacki/taskboard/cap/fleet http://127.0.0.1:4318`. Port 4318 is the gated listener of task #16. Taskboard prints this command. It does not run it.
 3. Proposed: each server creates an Ed25519 key pair at first start in `~/.taskboard/fleet-key` (mode `0600`). It uses the same file pattern as `machine-id` (`server/config.ts:33-36`).
 4. Proposed: enrollment of machine A with machine B:
    1. A sends `POST /api/fleet/enroll` to B through B's serve address. The body holds A's machine id, MagicDNS name and public key.
@@ -263,7 +296,7 @@ Proposed: the result shows "Placed on studio: 3 free slots on claude-default, 41
 | Feature | Today | Needs |
 |---|---|---|
 | Task browser view | Works. The view and signed browser actions are forwarded (observed, `server/browser-forward.ts`, commit `cd0bc60`). README "Known limits" still says that task browsers do not work for tasks on other machines. That text is out of date for the view (inferred). | Fix the README line. Task #15 should test `tb browser open` and the sign-in transfer. |
-| Task processes (`tb run`) | Hidden for remote tasks (observed, `web/src/components/TaskRuntime.tsx:18`). | Forward `/api/tasks/:id/procs*` and the log stream through the peer route. Size S. |
+| Task processes (`tb run`) | The API works through the task route (observed by task #15, tests P32 to P35). The dashboard hides them for remote tasks (observed, `web/src/components/TaskRuntime.tsx:18`). | Show them for remote tasks in the dashboard. Size S. |
 | Terminals | Work through a forwarded WebSocket. The peer's full token is in the URL query (observed, `server/index.ts:2611`). | Use a signed header in place of `?token=`. |
 | Documents between tasks | Do not work between machines (observed, README "Known limits"). Read works with `?machine=` (observed). | A peer route that copies one outbox file into the target task's inbox. Use the file checks of `transfer.verifyFile` (`server/transfer.ts:130`). |
 | Inbox file upload | Hidden for remote tasks (observed, `web/src/components/Docs.tsx:73`). | The same peer route as documents. |
@@ -285,8 +318,8 @@ Proposed: the result shows "Placed on studio: 3 free slots on claude-default, 41
 | Principal | How the server knows it | Proposed |
 |---|---|---|
 | Local dashboard | Local origin, no token (today) | No change |
-| Remote dashboard on this machine | The serve address origin, plus the device credential of task #16, plus `Tailscale-App-Capabilities` with role `user` | Same rights as the local dashboard, except the items in the "stay local" list below |
-| Peer-relayed dashboard decision | Signed by a peer (section 2). The body says that the peer's own check for the dashboard passed. | May decide cards of the classes in the next list |
+| Paired phone or browser on this machine | The gate of task #16 on 4318: device cookie, `Tailscale-User-Login` of the pairing, and the phone address as origin | Same rights as the local dashboard (task #16 built and tested this). Later the gate can also check `Tailscale-App-Capabilities` with role `user`. |
+| Peer-relayed dashboard decision | Signed by a peer (section 2). The body says that the peer's own check for the dashboard passed. This extends `fromDashboardOrManagementPeer` of task #15. | May decide cards of the classes in the next list. May not do the "stay local" actions. |
 | Agent, controller, peer machine | Today's rules | No change |
 
 The relay uses the pattern that already exists for signed browser actions (observed, `server/index.ts:1529-1534`, `server/runtime-routes.ts:103-106`).
@@ -302,7 +335,7 @@ The relay uses the pattern that already exists for signed browser actions (obser
 
 ### Actions that stay on the owner machine's own dashboard (proposed)
 
-The user can still reach the owner machine's dashboard from a phone through that machine's serve address. The decision does not go through another machine.
+The user can still do these actions from a phone. The phone must be paired with the owner machine (task #16) and connect to that machine's serve address. The decision does not go through another machine. The settings relay of task #15 must refuse the Settings fields in this list.
 
 - Release and restart cards for that machine's server. A release changes the server that checks every other decision.
 - Settings that lower control: `permissionAutoApprove`, `controllerCanApprovePermits`, urgent mode (`server/index.ts:1573`, `1459`).
@@ -311,7 +344,7 @@ The user can still reach the owner machine's dashboard from a phone through that
 - Force push cards.
 - Rollback. It has no card and stays a command that only the user runs (observed, README).
 
-Proposed: a phone can also use a second factor from task #16 (for example a passkey) for the "stay local" actions. Task #16 decides whether to require it.
+Task #16 did not build a passkey (its option D). Proposed: add a passkey later for the "stay local" actions on a phone, if the user wants it.
 
 ## Options and recommendation
 
@@ -330,27 +363,35 @@ Proposed: a phone can also use a second factor from task #16 (for example a pass
 
 Sizes: S is up to 1 day, M is 2 to 4 days, L is 1 to 2 weeks. The sizes are estimates for one agent with tests.
 
+Step 0 uses the finished work of tasks #15 and #16. The user decides each merge on the dashboard.
+
+0. **Land the work of tasks #15 and #16 (S).**
+   1. Merge task #16 first. It adds the 4318 gate that every later step uses.
+   2. Rebase task #15 on that result. Then change its settings relay to refuse the "stay local" fields of section 8, and merge it.
+   3. Publish 4318 in place of the test publish of 4317.
+   4. Test a real phone through `https://marios-mac-studio.tail421f.ts.net`. Task #16 could not run this test.
 1. **Fleet identity and keys (M).** Add `~/.taskboard/fleet-key`, signed peer requests, and the `peer:<id>` identity with its route allow list. Keep the token path for old peers. This step replaces the full token in `machines.call` and in the terminal URL. Tests: a signature that is wrong, old or replayed fails.
 2. **Enrollment without tokens (M).** Add `/api/fleet/hello`, `/api/fleet/enroll` and `/api/fleet/challenge`. Add the check of `Tailscale-App-Capabilities` and the `tailscale whois` call back. Add the join card. The step depends on step 1.
 3. **Discovery (S).** Add `server/fleet-discovery.ts` (`tailscale status --json`, the probe and the CLI path list). Show "found on tailnet: Join" on the Machines page. The step depends on step 2.
 4. **Event stream (L).** Add a signed WebSocket between peers with owner versions and resync. Remove the 2 s poll. Show "as of" and "unknown" for stale data. The step depends on step 1.
 5. **Fleet read copies (L).** Replicate groups, cards, pending questions, accounts merged by `who`, and mail items. Show them on all pages with a machine label. The step depends on step 4.
-6. **Remote dashboard principal (M).** Accept the serve origin with task #16's device credential and the `user` role. Add the "stay local" list. The step depends on task #16 and step 2.
+6. **Peer signature on the 4318 gate (S).** Task #16's gate already handles people. Add the second credential: a request with a valid Ed25519 peer signature passes as `peer:<id>`, with the route allow list. The step depends on steps 0 and 1.
 7. **Relay of dashboard decisions (M).** Sign dashboard decisions to the owner machine for the classes in section 8. The step depends on steps 1, 5 and 6.
 8. **Controller policy on the owner (S).** Replace the card that always opens on the source (`server/index.ts:1537`) with the owner's Settings. The step depends on steps 5 and 7.
 9. **Placement (M).** Add `placement.rank`, used by the New task form, `tb new` and the controller. Add fleet routing rules. The step depends on step 5.
 10. **Offline outbox (S).** Queue messages for each peer with an idempotency key and a 24 h limit. The step depends on step 4.
-11. **Cross-machine gaps (M).** Add peer routes for task processes, document send and inbox upload. Fix the README line about task browsers. The step depends on step 1.
+11. **Cross-machine gaps (M).** Show task processes for remote tasks. Add peer routes for document send and inbox upload. Fix the README line about task browsers. The step depends on step 1.
 12. **Fleet groups and managers (M).** Let groups hold fleet ids. Let managers send to tasks on other machines through the peer route. The step depends on step 5.
+13. **Fleet push (S).** Let `web-push.ts` of task #16 send for cards and tasks in the read copies, with the machine name. The step depends on step 5.
 
-Total: about 6 to 9 weeks for one agent (inferred from the sizes).
+Total: about 6 to 8 weeks for one agent (inferred from the sizes). The work of tasks #15 and #16 replaces most of step 6.
 
 ## Open questions
 
 - What capability name does the user want for the tailnet grant? The placeholder is `github.com/mgczacki/taskboard/cap/fleet`.
 - The devices are user-owned today (observed). Does the user want to keep them user-owned or tag them with `tag:taskboard`? The design works for both. The tailnet policy is different for each.
 - Which machine is the mail machine?
-- What does task #16 choose as the device credential? Step 6 waits for that decision.
-- Do the results of task #15 confirm the "today" rows in sections 3, 7 and 8?
+- Shall I turn off the test publish of 4317 now (see "Integration with tasks #15 and #16")?
+- Does the user approve the merge order of step 0: task #16, then task #15 with the settings change?
 
-Next action: the user reviews this design and answers the open questions. Then step 1 can start as its own task.
+Next action: the user reviews this design and answers the open questions. Then step 0 starts.
