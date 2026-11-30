@@ -24,8 +24,8 @@ function SlackDesktopSettings({status, busy, apply}: {status: Status; busy: bool
     <label htmlFor="a2a-desktop-team">Slack workspace ID</label>
     <input id="a2a-desktop-team" value={team} onChange={e => setTeam(e.target.value)} spellCheck={false} />
     <p>Supporting files travel as Slack attachments of up to 2 MiB. The note text must fit within 39,000 bytes.</p>
-    <p>A Slack update, a reboot, or reopening Slack starts it without its debugging port. Use <b>Restart Slack for A2A Notes</b> when Taskboard shows it, or start Slack with: <code>open -a /Applications/Slack.app --args --remote-debugging-address=127.0.0.1 --remote-debugging-port={new URL(settings.url).port}</code></p>
-    <label><input type="checkbox" checked={autoRestart} onChange={e => setAutoRestart(e.target.checked)} /> Restart Slack automatically when it starts without its debugging port (macOS). A2A Notes restarts it only within two minutes after Slack starts, at most three times an hour.</label>
+    <p>A2A Notes uses its own Slack window with a separate profile, because Slack 4.53 and later refuses the debugging port on its default profile. Your own Slack stays as it is. Sign in to the workspace in that window once. After a reboot or a quit, use <b>Restart Slack for A2A Notes</b>, or run <code>a2a-notes desktop restart-slack</code>.</p>
+    <label><input type="checkbox" checked={autoRestart} onChange={e => setAutoRestart(e.target.checked)} /> Start the A2A Notes Slack window automatically when it does not run (macOS), at most three times an hour.</label>
     <button className="btn" disabled={busy} onClick={() => apply(url, team, autoRestart)}>Save app connection</button>
   </details>;
 }
@@ -82,7 +82,7 @@ function A2ANotesCard() {
       {s && !s.installed && <div role="alert">A2A Notes is not installed with this Taskboard. Run pnpm install in the Taskboard folder.</div>}
       {c?.last_error && <div role="alert">Last scan error: {c.last_error}</div>}
       {!!c?.missing_scopes.length && <div role="alert">Missing Slack scopes: {c.missing_scopes.join(', ')}</div>}
-      {c?.signed_in && c.desktop && !c.desktop.connected && <div role="alert">Slack Desktop is not reachable. It may have started without its debugging port. Messages wait until it is reachable.</div>}
+      {c?.signed_in && c.desktop && !c.desktop.connected && <div role="alert">The A2A Notes Slack window is not reachable. Messages wait until it is reachable.</div>}
       {c?.signed_in && c.desktop?.connected && !c.desktop.listening && <div className="sub">Slack live events are not heard yet. The scan every minute still reads new messages.</div>}
       <ServiceVersion setup={s} />
       {status.enabled && s && <div className="sub">Message checks: {s.checks === 'model' ? 'Claude with the controller account, and the fixed rules.' : 'the fixed rules only. Claude checks need the claude program and a Claude controller account.'}</div>}
@@ -96,9 +96,10 @@ function A2ANotesCard() {
         {status.enabled && status.error && s && !s.running && <button className="btn" disabled={busy} onClick={setup}>{busy ? 'Starting…' : 'Start A2A Notes'}</button>}
         {(s?.updateAvailable || (status.enabled && s?.checksOutdated)) && <button className="btn" disabled={busy} onClick={setup}>{busy ? 'Restarting…' : s?.updateAvailable ? 'Restart A2A Notes' : 'Update A2A Notes'}</button>}
         {status.enabled && !status.error && <button className="btn" disabled={busy} onClick={() => act(() => a2aRequest('/slack-disconnect', {}))}>Disconnect app connector</button>}
+        {status.enabled && !status.error && !c?.signed_in && <button className="btn" disabled={busy} onClick={() => void act(() => a2aRequest('/restart-slack', {}))}>Start Slack for A2A Notes</button>}
         {status.enabled && !status.error && !c?.signed_in && <button className="btn" disabled={busy} onClick={connect}>Connect Slack Desktop</button>}
         {status.enabled && !status.error && c?.signed_in && c.desktop && !c.desktop.connected && <button className="btn" disabled={busy}
-          onClick={() => { if (window.confirm('Quit Slack and start it again for A2A Notes? Slack keeps unsent drafts.')) void act(() => a2aRequest('/restart-slack', {})); }}>Restart Slack for A2A Notes</button>}
+          onClick={() => { if (window.confirm('Start the A2A Notes Slack window again? Your own Slack stays open.')) void act(() => a2aRequest('/restart-slack', {})); }}>Restart Slack for A2A Notes</button>}
       </div>
     </>}
   </div>;
