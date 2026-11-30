@@ -20,6 +20,7 @@ import type { Account } from './Accounts';
 import type { KeyAction } from '../keys';
 import { ACTIONS, CTX_NAME, comboOf, fmtCombo, isCustom, keysOf, resetKeys, setKeys, setRecording, useKeymap } from '../keys';
 import { filterSettings, matcher, settingText } from '../settingsIndex';
+import { PhoneSettings } from './PhoneSettings';
 import { SettingGroup, SettingItem, SettingSection, SettingsFilterProvider, SettingsNav, hashSection, sectionAnchor } from './SettingsLayout';
 import { Processes } from './Processes';
 import { PermissionSettings } from './PermissionSettings';
@@ -227,6 +228,10 @@ export function SettingsPage({ tasks }: { tasks: Task[] }) {
             <SettingSection id="server">
               <SettingGroup section="server" id="restart"><RestartBox /><ServerStarts /></SettingGroup>
               <SettingGroup section="server" id="processes" title="Processes"><Processes /></SettingGroup>
+            </SettingSection>
+
+            <SettingSection id="phone">
+              <SettingGroup section="phone" id="phone" help={<>Tailscale gives the phone an HTTPS address on your tailnet. Each phone also needs a pairing code from this page. You can revoke a phone at any time.</>}><PhoneSettings /></SettingGroup>
             </SettingSection>
 
             <SettingSection id="accounts">

@@ -119,7 +119,40 @@ Limit, which exists today and does not change: an agent on the Mac can send a fo
 5. **Settings > Phone access** on the desktop page: on/off, the `tailscale serve` command, the phone address, the pairing code, and the device list with Revoke.
 6. **Tests**: the gate, pairing, revoke, the dashboard rule for a phone and for an agent, the push encryption vector, and the push triggers.
 
-## 6. Open items
+## 6. Results of Step 2
+
+Files:
+
+- `server/phone.ts`: settings, devices, pairing codes, the gate, the second listener and the `/api/phone/*` routes.
+- `server/web-push.ts`: RFC 8291 encryption, the VAPID signature, sending, and the push events.
+- `web/src/pwa.ts`, `web/src/components/Phone.tsx`, `PhonePair.tsx`, `PhoneSettings.tsx`, `web/src/phone.css`.
+- `web/public/manifest.webmanifest`, `web/public/sw.js`, `web/public/icons/*`. `scripts/make-phone-icons.mjs` draws the icons.
+- Tests: `tests/phone-access-server.test.ts`, `tests/phone-push.test.ts`.
+
+Checks:
+
+- The encryption gives the exact bytes of the RFC 8291 example. [observed in `tests/phone-push.test.ts`]
+- A paired phone denied a permit card. The card shows `decidedBy.by: "user"`. [observed in the test and in the task browser]
+- An agent header, the server token, a wrong origin, another tailnet login, a revoked cookie and a request without the tailnet header all get 401 or 403 on the phone listener. [observed in the test]
+- The pairing code and the device secret are not in the server output. The server file has only the hash, with mode 0600. [observed in the test]
+- At 412 x 915 px, the pairing screen, the four tabs and the Settings section work. Chrome offered "Add to home screen". [observed in the task browser on `http://127.0.0.1`]
+- A real push through Google FCM to a real phone. [unknown: no phone and no tailnet in this task]
+- The service worker on an https address. [unknown: the test had no https address]
+
+Notes from the test:
+
+- Opening a task terminal, or a decision notice to a task, resumes that task's agent. My fake test tasks started two real Codex sessions on the test server. I stopped them. The phone layout turns "Show the terminal below the card" off by default, so the Waiting page on a phone does not resume a task. [observed]
+
+## 7. How to use it
+
+1. On the Mac, open Settings > Phone access and turn on phone access.
+2. Run `tailscale serve --bg --https=443 http://127.0.0.1:4318`.
+3. Run `tailscale serve status`. Put the address in "Phone address" and select "Save the address".
+4. On the phone, open that address in Chrome.
+5. On the Mac, select "Make a pairing code". Type the code on the phone.
+6. On the phone, open the Phone tab. Select "Turn on notifications" and "Add to home screen".
+
+## 8. Open items
 
 - I cannot test on a real Android phone or a real tailnet from this task. The Tailscale header names come from the Tailscale documents. [unknown until the user tests]
 - The user must run `tailscale serve`. The task rules do not let me change the network setup.
