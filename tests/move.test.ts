@@ -223,7 +223,7 @@ const r = cp.spawnSync(${JSON.stringify(realTmux)}, process.argv.slice(2), { std
     assert.equal(retry.status, 200); assert.equal(retry.data.status, 'working');
     // Off keeps an established task on its chosen account.
     const settings = async (autoMoveOnLimit: string) => {
-      const r = await fetch(url + '/api/info', { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-taskboard-token': token, origin: url }, body: JSON.stringify({ autoMoveOnLimit }) });
+      const r = await fetch(url + '/api/info', { method: 'PATCH', headers: { 'content-type': 'application/json', origin: url }, body: JSON.stringify({ autoMoveOnLimit }) });
       assert.equal(r.status, 200, await r.text());
     };
     const failure = (id: string, session: string, error = 'rate_limit', text = 'You have hit your weekly limit') => request('/api/hooks/claude', { taskId: id, input: { hook_event_name: 'StopFailure', session_id: session, error, last_assistant_message: text } });
