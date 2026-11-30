@@ -1,0 +1,62 @@
+/* The phone layout (components/Phone.tsx) and the pairing screen (components/PhonePair.tsx). Touch targets are 44 px
+   or more. The bottom bar keeps clear of the Android gesture area (env(safe-area-inset-bottom)). */
+body.phone { font-size: 15px; overscroll-behavior: none; }
+.ph-app { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+.ph-main { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
+.ph-offline { padding: 8px 14px; background: color-mix(in srgb, var(--st-needs) 22%, var(--bg)); color: var(--text); font-size: 13px; }
+.ph-tabs { display: flex; border-top: 1px solid var(--line); background: var(--bg2); padding-bottom: env(safe-area-inset-bottom); }
+.ph-tabs button { flex: 1; min-height: 56px; background: none; border: 0; color: var(--muted); font: inherit; font-size: 13px; position: relative; }
+.ph-tabs button.on { color: var(--accent); box-shadow: inset 0 2px 0 var(--accent); }
+.ph-badge { display: inline-block; min-width: 18px; margin-left: 5px; padding: 0 5px; border-radius: 9px; background: var(--st-needs); color: var(--bg); font-size: 11px; font-weight: 700; line-height: 18px; }
+.ph-empty { padding: 40px 20px; text-align: center; color: var(--muted); }
+.ph-empty .btn { margin-top: 12px; }
+body.phone .btn { min-height: 44px; padding: 8px 14px; font-size: 14px; }
+.ph-toasts { position: fixed; left: 12px; right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 6px; z-index: 50; pointer-events: none; }
+.ph-toast { pointer-events: auto; background: var(--panel2); border: 1px solid var(--line2); border-radius: 8px; padding: 10px 12px; color: var(--text); box-shadow: 0 4px 16px rgba(0, 0, 0, .4); }
+
+/* task list */
+.ph-list section { padding: 4px 0 10px; }
+.ph-list h2 { margin: 0; padding: 12px 14px 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); display: flex; justify-content: space-between; }
+.ph-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 8px 14px; background: none; border: 0; border-bottom: 1px solid var(--line); color: var(--text); font: inherit; text-align: left; }
+.ph-row:active { background: var(--hover); }
+.ph-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ph-row-main b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-row-main small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-row-side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12px; color: var(--dim); }
+
+/* one task, and the controller chat */
+.ph-task { display: flex; flex-direction: column; height: 100%; }
+.ph-task-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.ph-task-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.ph-task-title b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-task-ask { padding: 8px 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+.ph-task-ask small { color: var(--muted); }
+.ph-screen { flex: 1; min-height: 0; margin: 0; padding: 10px 12px; overflow: auto; background: var(--term-bg); color: var(--term-fg); font: 11.5px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ph-compose { display: flex; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--line); background: var(--bg2); }
+.ph-compose textarea { flex: 1; min-height: 44px; max-height: 140px; resize: vertical; background: var(--panel); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; font: 15px/1.35 var(--sans); }
+
+/* the Waiting page inside the phone layout */
+.ph-waiting { padding: 0 10px 20px; }
+.ph-waiting, .ph-waiting * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.ph-waiting pre, .ph-waiting code { white-space: pre-wrap; }
+.ph-waiting .wt-split { grid-template-columns: minmax(0, 1fr); }
+
+/* Phone tab */
+.ph-settings { padding: 6px 16px 24px; }
+.ph-settings section { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.ph-settings h2 { margin: 0 0 6px; font-size: 15px; }
+.ph-settings p { margin: 0 0 10px; color: var(--muted); }
+.ph-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.ph-note { color: var(--dim); font-size: 13px; }
+.btn.danger { color: var(--st-stopped); border-color: color-mix(in srgb, var(--st-stopped) 50%, var(--line2)); }
+
+/* pairing screen */
+.ph-pair { position: fixed; inset: 0; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 24px 16px; background: var(--bg); font-size: 15px; }
+.ph-card { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
+.ph-card h1 { font-size: 20px; margin: 0; }
+.ph-card ol { margin: 0; padding-left: 20px; color: var(--muted); line-height: 1.5; }
+.ph-card label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 13px; }
+.ph-card input { min-height: 48px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line2); background: var(--panel); color: var(--text); font: 18px var(--mono); letter-spacing: .08em; }
+.ph-card .btn { min-height: 48px; justify-content: center; font-size: 15px; }
+.ph-err { color: var(--st-stopped); }
+.ph-card input.ph-name { font: 16px var(--sans); letter-spacing: 0; }

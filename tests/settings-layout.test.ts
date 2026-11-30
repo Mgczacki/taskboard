@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { SECTIONS, filterSettings, matcher, settingText } from '../web/src/settingsIndex.ts';
 import { PERMISSION_TYPES } from '../shared/permission-policy.ts';
 
-const source = ['Settings', 'SettingsLayout', 'Accounts', 'MessageLevels', 'Integrations', 'RulesFiles', 'PermissionSettings']
+const source = ['Settings', 'SettingsLayout', 'Accounts', 'MessageLevels', 'Integrations', 'RulesFiles', 'PermissionSettings', 'PhoneSettings']
   .map(name => readFileSync(new URL(`../web/src/components/${name}.tsx`, import.meta.url), 'utf8')).join('\n');
 const settings = SECTIONS.flatMap(s => s.groups.flatMap(g => g.settings));
 const ids = settings.map(d => d.id);

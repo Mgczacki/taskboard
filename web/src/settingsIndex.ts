@@ -66,6 +66,13 @@ export const SECTIONS: SectionDef[] = [
       { id: 'processes', label: 'Processes', words: 'cpu memory energy power top ps htop activity monitor tb# agents chrome tmux' },
     ] },
   ] },
+  { id: 'phone', title: 'Phone access', help: 'Reach this Taskboard from your phone through Tailscale, with a pairing code for each phone.', groups: [
+    { id: 'phone', settings: [
+      { id: 'phoneAccess', label: 'Turn on phone access', words: 'android mobile pwa app tailscale serve https port listener tailnet funnel' },
+      { id: 'phonePair', label: 'Make a pairing code', words: 'pair code device add phone' },
+      { id: 'phoneDevices', label: 'Paired phones', words: 'revoke device push notifications forget' },
+    ] },
+  ] },
   { id: 'accounts', title: 'Accounts and routing', help: 'The task limit for new accounts, and the rules that the controller uses to choose an agent and an account.', groups: [
     { id: 'accounts', title: 'Agents and accounts', settings: [
       { id: 'defaultMaxParallel', label: 'Default maximum tasks per account', words: 'limit parallel apply to all accounts' },

@@ -102,6 +102,8 @@ import * as managerRoutes from './manager-routes.ts';
 import * as taskGroup from './task-group.ts';
 import * as managerArchive from './manager-archive.ts';
 import * as standing from './standing-approvals.ts';
+import * as phone from './phone.ts';
+import * as webPush from './web-push.ts';
 
 const execFileP = promisify(execFile);
 // a development checkout never runs as the real Taskboard, and a sandbox never uses the real one's port, folders or tmux
@@ -648,6 +650,12 @@ managerRoutes.mount(app, {
   userCli: req => !req.get('origin') && req.get('x-taskboard-token') === TOKEN &&
     !req.get('x-tb-actor') && !req.get('x-tb-task-token') && !req.get('x-tb-mail-controller'),
   cardView: agentCard, archive: endAndArchive, inFlight: releaseInFlight,
+});
+// Phone access (server/phone.ts): pairing, devices and Web Push. A paired phone counts as the dashboard.
+phone.mount(app, { fromDashboard, dashboardRead: human, pushKey: webPush.publicKey, sendTest: webPush.sendTest });
+webPush.start({
+  tasks: () => store.all(), task: id => store.get(id), cards: () => approvals.all(),
+  onTask: fn => { store.onTaskChange(fn); }, onCards: fn => approvals.onApprovalsChange(fn),
 });
 // builtIn: the rules that come from a role and that nobody stores or revokes here (the group manager rule, manager-role.ts)
 const builtInRules = () => [{ id: 'group-managers', text: managerRole.RULE_TEXT, limitText: managerRole.RULE_LIMIT_TEXT,
@@ -2583,6 +2591,8 @@ server.on('upgrade', (req, socket, head) => {
     }
   });
 });
+// The phone listener (server/phone.ts) checks each request, then hands it to the same app and upgrade handler.
+void phone.apply({ request: app, upgrade: (req, socket, head) => { server.emit('upgrade', req, socket, head); } });
 // one upgraded socket: /ws/events, /ws/term or /ws/browser
 function onSocket(ws: import('ws').WebSocket, url: URL) {
     responsive.add(ws);
