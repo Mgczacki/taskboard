@@ -24,6 +24,7 @@ import { PhoneSettings } from './PhoneSettings';
 import { SettingGroup, SettingItem, SettingSection, SettingsFilterProvider, SettingsNav, hashSection, sectionAnchor } from './SettingsLayout';
 import { Processes } from './Processes';
 import { PermissionSettings } from './PermissionSettings';
+import { PeerManagement } from './PeerManagement';
 import type { PermissionAutoApprove } from '../../../shared/permission-policy';
 
 type StandingRule = { id: string; action: 'push' | 'deploy-dev' | 'catalog-stage'; actor: string; target: string; limitPerDay: number };
@@ -128,6 +129,7 @@ export function SettingsPage({ tasks }: { tasks: Task[] }) {
     <div className="acc-page set-page" ref={pageRef}>
       <div className="acc-head"><div><h2>Settings</h2><p>For this machine ({info?.machine || '…'}).</p></div></div>
       {err && <div className="banner">{err} <button className="btn ghost" onClick={() => setErr('')}>OK</button></div>}
+      <PeerManagement />
       <SettingsFilterProvider value={filter}>
         <div className="set-layout">
           <SettingsNav query={query} setQuery={setQuery} filter={filter} pageRef={pageRef} />

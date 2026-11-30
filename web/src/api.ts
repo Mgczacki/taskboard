@@ -316,6 +316,8 @@ async function call<T = unknown>(method: string, path: string, body?: unknown): 
 // GET /api/restart/check (server/restart.ts)
 export interface RestartImpact { sessions: { num: number; title: string; status: string }[]; stops: { num: number; title: string; what: string }[]; notes: string[]; tmuxPid?: number; tmuxStops: boolean }
 export interface RestartResult { ok: boolean; message: string; at: string; log: string; oldPid?: number; newPid?: number }
+const onMachine = (path: string, machine: string) => path + (path.includes('?') ? '&' : '?') + new URLSearchParams({ machine });
+
 export const api = {
   restartCheck: () => call<RestartImpact>('GET', '/api/restart/check'),
   restartLast: () => call<RestartResult | null>('GET', '/api/restart/last'),
@@ -363,6 +365,20 @@ export const api = {
   answers: (id: string) => call<AnswerRecord[]>('GET', `/api/tasks/${encodeURIComponent(id)}/answers`),
   answerTranscript: (id: string, answer: string, at: 'question' | 'answer') => call<{ available: boolean; text: string }>('GET', `/api/tasks/${encodeURIComponent(id)}/answers/${encodeURIComponent(answer)}/transcript?at=${at}`),
   tokenEstimate: (id: string) => call<{ tokens: number | null }>('GET', `/api/tasks/${encodeURIComponent(id)}/token-estimate`),
+  machineInfo: (machine: string) => call<MachineInfo>('GET', onMachine('/api/info', machine)),
+  updateMachineName: (machine: string, name: string) => call<MachineInfo>('PATCH', onMachine('/api/info', machine), { name }),
+  machineGroups: (machine: string) => call<Group[]>('GET', onMachine('/api/groups', machine)),
+  createMachineGroup: (machine: string, name: string) => call<Group>('POST', onMachine('/api/groups', machine), { name }),
+  updateMachineGroup: (machine: string, group: string, patch: { name: string; color: string; tasks: string[] }) =>
+    call<Group>('PATCH', onMachine('/api/groups/' + encodeURIComponent(group), machine), patch),
+  deleteMachineGroup: (machine: string, group: string) =>
+    call<Group>('DELETE', onMachine('/api/groups/' + encodeURIComponent(group), machine)),
+  orderMachineGroups: (machine: string, ids: string[]) =>
+    call<Group[]>('POST', onMachine('/api/groups/order', machine), { ids }),
+  moveMachineGroupTask: (machine: string, taskId: string, fromId: string, toId: string) =>
+    call<Group[]>('POST', onMachine('/api/groups/move', machine), { taskId, fromId, toId }),
+  restoreMachineGroup: (machine: string, group: Group) =>
+    call('POST', onMachine('/api/groups/restore', machine), group),
   addMachine: (name: string, url: string, token: string) => call<Machine>('POST', '/api/machines', { name, url, token }),
   removeMachine: (id: string) => call('DELETE', `/api/machines/${id}`),
   foldersOn: (machine: string) => call<{ used: { path: string; uses: number; last: string; pinned?: boolean }[]; found: string[] }>('GET', `/api/folders${machine && machine !== 'local' ? '?machine=' + machine : ''}`),

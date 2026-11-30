@@ -150,7 +150,8 @@ export function signedRequest(path: string, body: object) {
 export function peer(req: Request): machines.Machine {
   if (req.get('origin') || req.get('x-taskboard-token') !== TOKEN) throw new Error('Transfer requires server authentication.');
   const value = req.get('x-taskboard-peer-signature') || '';
-  if (!/^[a-f0-9]{64}$/.test(value) || Math.abs(Date.now() - Number(req.body?.at)) > 120000) throw new Error('Transfer signature expired or missing.');
+  const at = req.body?.at;
+  if (!/^[a-f0-9]{64}$/.test(value) || !Number.isFinite(at) || Math.abs(Date.now() - at) > 120000) throw new Error('Transfer signature expired or missing.');
   const found = machines.all().filter(m => {
     const expected = signature(req.originalUrl, req.body, m.token);
     return timingSafeEqual(Buffer.from(value), Buffer.from(expected));
@@ -158,10 +159,14 @@ export function peer(req: Request): machines.Machine {
   if (found.length !== 1) throw new Error('The source machine is not paired with this machine.');
   return found[0];
 }
+export function isPeerAddress(address: string) {
+  try {
+    const url = new URL(address);
+    return url.protocol === 'https:' || url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  } catch { return false; }
+}
 async function callPeer(m: machines.Machine, path: string, body: object) {
-  const url = new URL(m.url);
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)))
-    throw new Error('Transfer requires an HTTPS or local machine address.');
+  if (!isPeerAddress(m.url)) throw new Error('Transfer requires an HTTPS or local machine address.');
   const request = signedRequest(path, body);
   const r = await machines.call(m, 'POST', path, request.payload, request.headers, path.endsWith('/stage') ? 120000 : 30000);
   if (r.status !== 200) throw new Error(typeof r.data?.error === 'string' ? r.data.error : `${m.name} returned ${r.status}.`);
