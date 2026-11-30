@@ -52,7 +52,7 @@ Two facts set the limits of today's design:
 
 Discovery is manual. The user types each address (observed, `web/src/App.tsx:412`).
 
-Tailscale is not installed on this Mac (observed: no `tailscale` on `PATH`, no `/Applications/Tailscale.app`). So I could not read a real `tailscale status --json` here.
+At first Tailscale was not installed on this Mac (observed). The section "Observed on the user's tailnet" below gives the facts that I read after the install.
 
 ### Options
 
@@ -73,6 +73,16 @@ Tailscale is not installed on this Mac (observed: no `tailscale` on `PATH`, no `
 - Inferred: MagicDNS names give HTTPS certificates through `tailscale serve`. So peers do not need raw IP addresses.
 - Unknown: the path of the Tailscale CLI on each Mac. The App Store build, the standalone build and Homebrew install it in different places. The module must look in a list of paths and report "Tailscale not found" on the Machines page.
 - Proposed: keep the manual ＋ form for a machine outside the tailnet and for tests.
+
+### Observed on the user's tailnet (2026-11-30)
+
+I installed Tailscale 1.104.7 with Homebrew on this Mac and read `tailscale status --json` after the user signed in. These facts are observed:
+
+- Each peer record has `DNSName`, `OS`, `Online` and `UserID`. So the filter in option B can use these fields.
+- No device has `Tags`. All six devices have the same `UserID`. So the filter "owned by the same user" applies, and `tag:taskboard` is not in use.
+- `MagicDNSEnabled` is `false`. `tailscale serve` HTTPS needs MagicDNS and HTTPS certificates on the tailnet (inferred from the Tailscale Serve docs). The user must turn both on in the admin console before step 2 of the build plan.
+- Only this Mac (`marios-mac-studio`) is online. The other five devices were last seen 1545 to 1802 days ago. So I could not test a peer probe.
+- `tailscale serve status` printed "No serve config". Taskboard is not published on the tailnet.
 
 The tag is optional. A tagged device loses its user owner in Tailscale. Then `tailscale serve` sends no user identity headers for its traffic ([Tailscale Serve docs](https://tailscale.com/docs/features/tailscale-serve)). Section 2 uses app capabilities because they work for both kinds of devices.
 
@@ -322,7 +332,8 @@ Total: about 6 to 9 weeks for one agent (inferred from the sizes).
 ## Open questions
 
 - What capability name does the user want for the tailnet grant? The placeholder is `github.com/mgczacki/taskboard/cap/fleet`.
-- Are the fleet Macs user-owned devices or tagged with `tag:taskboard`? The design works for both. The tailnet policy is different for each.
+- The devices are user-owned today (observed). Does the user want to keep them user-owned or tag them with `tag:taskboard`? The design works for both. The tailnet policy is different for each.
+- Will the user turn on MagicDNS and HTTPS certificates for the tailnet? `MagicDNSEnabled` is `false` now (observed).
 - Which machine is the mail machine?
 - What does task #16 choose as the device credential? Step 6 waits for that decision.
 - Do the results of task #15 confirm the "today" rows in sections 3, 7 and 8?
