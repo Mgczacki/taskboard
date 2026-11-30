@@ -4,7 +4,7 @@
 // the running Taskboard server or its agents from inside a Taskboard task: an agent working on Taskboard itself once
 // stopped the real server with `pkill -f "tsx server/index.ts"` while meaning to stop its own test server.
 // Runs without the server, so it also protects during a restart. A denial refuses one call. The hook exits 0.
-import { readFileSync, unlinkSync } from 'node:fs';
+import { appendFileSync, readFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { commandCalls, gitOperation, gitReadOnly, productionWrite, runsScript, runsShellScript, runsServerStop } from './script-command.mjs';
@@ -127,6 +127,10 @@ function releaseRefusal(taskId, now = Date.now()) {
   // a permit from a server that did not record the ref (no "ref" key) allows each accepted form
   if ('ref' in data && (data.ref ?? null) !== form.ref) return `the user approved \`${releaseText(data.ref ?? null)}\` (valid until ${clock(expiresAt)}, still unused), not \`${releaseText(form.ref)}\`. Run the approved command. For another ref, run \`tb release-request --ref <ref>\` and wait for a new approval`;
   try { unlinkSync(file); } catch (e) { return `the release approval file ${file} could not be deleted (${e?.message || e}), so it could allow a second release. ${STOP}`; }
+  // a permit from a group manager's release card (server/manager-release.ts): record the run next to the card decisions
+  if (Array.isArray(data.managerGroups)) try {
+    appendFileSync(join(tbDir, 'approval-decisions.jsonl'), JSON.stringify({ at: new Date(now).toISOString(), event: 'manager-release-run', action: 'release', actor: taskId, ref: form.ref, noSwitch: form.noSwitch, groups: data.managerGroups, by: 'guard' }) + '\n');
+  } catch { /* the release still runs: the permit was approved and is now used */ }
   return '';
 }
 // any package manager that runs the release or rollback script (also npm run release, yarn release), or the script file

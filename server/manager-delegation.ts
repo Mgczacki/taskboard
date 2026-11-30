@@ -70,6 +70,8 @@ export function check(actor: string, group: string, a: approvals.Approval, seen 
   if (seen.has(a.id)) throw new Error('The plan contains a cycle.');
   seen.add(a.id);
   const g = groupFor(actor, group, a.actor);
+  // a release that a group manager requested: only the user decides it on the dashboard (server/manager-release.ts)
+  if (a.action === 'release' && (a.payload as { managerRelease?: unknown } | undefined)?.managerRelease) throw new Error('A group manager asked for this release. Only the user decides this card, on the dashboard.');
   const d = settings(g), kind = kindOf(a);
   if (!d.enabled || !d.kinds.includes(kind)) throw new Error('Delegation is off for this card kind. Mario must decide.');
   if (WARNINGS[kind] && !d.dangerous.includes(kind)) throw new Error(`The separate dangerous switch for ${kind} is off.`);

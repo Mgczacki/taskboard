@@ -275,3 +275,22 @@ test('operations that execute commands and shell expansions keep their release c
     }
   } finally { g.done(); }
 });
+
+test('a release permit from a group manager card records its run, and rollback and stop stay refused', () => {
+  const g = releaseGuard();
+  const log = join(g.dir, 'approval-decisions.jsonl');
+  try {
+    writePermit(g.dir, 'task-41', 'master', Date.now(), ['group-7']);
+    assert.match(g.run('pnpm rollback'), /rollback needs the user/);
+    assert.match(g.run('pnpm stop'), /only the user stops the running Taskboard server/);
+    assert.equal(existsSync(g.file()), true);
+    assert.equal(g.run('pnpm release --ref master'), '');
+    const rows = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(rows.length, 1);
+    assert.deepEqual({ ...rows[0], at: undefined }, { at: undefined, event: 'manager-release-run', action: 'release', actor: 'task-41', ref: 'master', noSwitch: false, groups: ['group-7'], by: 'guard' });
+    // a permit of a task that is not a manager writes no manager record
+    writePermit(g.dir, 'task-41', null);
+    assert.equal(g.run('pnpm release'), '');
+    assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 1);
+  } finally { g.done(); }
+});

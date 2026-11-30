@@ -12,7 +12,9 @@ export const RELEASE_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 // tb release-result --wait within two seconds; the rest is time to start the command. While a permit is valid,
 // the server refuses other release and restart cards (releaseInFlight in server/index.ts).
 export const PERMIT_MS = 5 * 60_000;
-export interface ReleasePermit { taskId: string; ref: string | null; approvedAt: number; expiresAt: number }
+// managerGroups: set when a group manager requested the release (server/manager-release.ts). guard.mjs then records the
+// run in approval-decisions.jsonl.
+export interface ReleasePermit { taskId: string; ref: string | null; approvedAt: number; expiresAt: number; managerGroups?: string[] }
 
 export const releaseCommand = (ref: string | null) => ref ? `pnpm release --ref ${ref}` : 'pnpm release';
 
@@ -22,10 +24,10 @@ export function checkRef(ref: unknown): string | null {
   return ref;
 }
 
-export function writePermit(tbDir: string, taskId: string, ref: string | null, now = Date.now()): ReleasePermit {
+export function writePermit(tbDir: string, taskId: string, ref: string | null, now = Date.now(), managerGroups?: string[]): ReleasePermit {
   const dir = join(tbDir, 'release-permits');
   mkdirSync(dir, { recursive: true });
-  const permit: ReleasePermit = { taskId, ref, approvedAt: now, expiresAt: now + PERMIT_MS };
+  const permit: ReleasePermit = { taskId, ref, approvedAt: now, expiresAt: now + PERMIT_MS, ...(managerGroups?.length ? { managerGroups } : {}) };
   writeFileSync(join(dir, taskId + '.json'), JSON.stringify(permit), { mode: 0o600 });
   return permit;
 }

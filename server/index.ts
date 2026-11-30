@@ -101,6 +101,7 @@ import * as managerCheckins from './manager-checkins.ts';
 import * as managerRoutes from './manager-routes.ts';
 import * as taskGroup from './task-group.ts';
 import * as managerArchive from './manager-archive.ts';
+import * as managerReleaseRule from './manager-release.ts';
 import * as standing from './standing-approvals.ts';
 import * as phone from './phone.ts';
 import * as webPush from './web-push.ts';
@@ -541,6 +542,7 @@ app.post('/api/plan/request', (req, res) => {
     return res.status(400).json({ error: 'Give 1 to 20 steps with existing card ids.' });
   // the archive request of a group manager gets its own decision by the user (server/manager-archive.ts)
   if (steps.some((s: any) => managerArchive.requestOf(approvals.get(String(s.card))))) return res.status(403).json({ error: managerArchive.USER_ONLY });
+  if (steps.some((s: any) => managerReleaseRule.isManagerRelease(approvals.get(String(s.card))))) return res.status(403).json({ error: managerReleaseRule.USER_ONLY });
   const id = randomUUID().slice(0, 8);
   const detail = steps.map((s: any, i: number) => `${i + 1}. ${approvals.get(String(s.card))?.summary} (card ${s.card})${s.askAgain ? ' · ask again' : ''}`).join('\n');
   const card = approvals.request({ actor, action: 'plan', target: id, summary: String(req.body.title || 'approve plan').slice(0, 200), detail,
@@ -549,7 +551,7 @@ app.post('/api/plan/request', (req, res) => {
       for (const step of steps) {
         const item = approvals.get(String(step.card));
         if (!item || item.state !== 'pending') { results.push(`${step.card}: no longer pending`); continue; }
-        if (step.askAgain || managerArchive.requestOf(item) || /\bprod(?:uction)?\b/i.test(JSON.stringify(item.covers || {}))) { results.push(`${step.card}: asks again`); continue; }
+        if (step.askAgain || managerArchive.requestOf(item) || managerReleaseRule.isManagerRelease(item) || /\bprod(?:uction)?\b/i.test(JSON.stringify(item.covers || {}))) { results.push(`${step.card}: asks again`); continue; }
         const result = decider.by === 'manager'
           ? await managerDelegation.decide(decider.manager!, decider.group!, item, { approve: true, version: managerDelegation.versionOf(item), head: managerDelegation.cardHead(item)?.head, reason: decider.reason! })
           : await approvals.decide(item.id, true, decider);
@@ -628,6 +630,8 @@ app.post('/api/approvals/:id/:decision', async (req, res, next) => {
     return res.status(403).json({ error: 'Only the user decides a scope request, on the dashboard.' });
   // the same for the archive request of a group manager (server/manager-archive.ts)
   if (managerArchive.requestOf(current) && !fromDashboard(req)) return res.status(403).json({ error: managerArchive.USER_ONLY });
+  // the same for the release request of a group manager (server/manager-release.ts)
+  if (managerReleaseRule.isManagerRelease(current) && !fromDashboard(req)) return res.status(403).json({ error: managerReleaseRule.USER_ONLY });
   const a = await approvals.decide(req.params.id, req.params.decision === 'approve', { by: 'user' }, origin); a ? res.json(a) : res.status(404).end();
 });
 // "Ask task to refresh" on a stale merge card: close the card in state stale, not denied (approvals.refresh). Nothing
@@ -886,7 +890,8 @@ app.post('/api/permits', (req, res) => {
       const i = argv.indexOf('--ref');
       let ref: string | null;
       try { ref = releasePermit.checkRef(i < 0 ? null : argv[i + 1] ?? ''); } catch (e) { return fail(res, e); }
-      const approval = createReleaseApproval(task, ref);
+      let approval: approvals.Approval;
+      try { approval = createReleaseApproval(task, ref); } catch (e) { return e instanceof managerReleaseRule.Refused ? res.status(403).json({ error: e.message }) : fail(res, e); }
       return res.status(202).json({ approval, message: `A release needs a release card. The card for \`${releasePermit.releaseCommand(ref)}\` now waits on the dashboard. Read the decision with tb release-result ${approval.id} --wait.` });
     }
   }
@@ -1005,15 +1010,17 @@ app.post('/api/permits/:id/controller-approve', async (req, res) => {
   } catch (e) { approvals.finishExternal(card.id, 'failed', String(e)); fail(res, e); }
 });
 // A release always needs a dashboard decision, even when other task actions run without approval.
+// A group manager (managerRole.roles: a group names the task as manager, still holds it, and the task is not archived)
+// may request one only when Settings allows it (machine.json permissions.managerRelease, server/manager-release.ts).
 app.post('/api/release/request', (req, res) => {
   const actor = req.get('x-tb-actor') || '';
-  if (managerRole.role(actor)) return res.status(403).json({ error: 'A group manager cannot request a release.' });
   const task = store.get(actor);
   if (!/^[a-zA-Z0-9_-]+$/.test(actor) || !task || task.role === 'controller')
     return res.status(403).json({ error: 'A Taskboard task must request the release.' });
   let ref: string | null;
   try { ref = releasePermit.checkRef(req.body.ref); } catch (e) { return fail(res, e); }
-  const approval = createReleaseApproval(task, ref);
+  let approval: approvals.Approval;
+  try { approval = createReleaseApproval(task, ref); } catch (e) { return e instanceof managerReleaseRule.Refused ? res.status(403).json({ error: e.message }) : fail(res, e); }
   res.status(202).json({ approval, command: releasePermit.releaseCommand(ref) });
 });
 // ---------- restart (scripts/restart.mjs, server/restart.ts) ----------
@@ -1072,16 +1079,43 @@ app.post('/api/restart/request', async (req, res) => {
 });
 // ref: the branch, tag or commit to release (pnpm release --ref <ref>), or null for the files of the task's checkout.
 // The permit records it, and the guard (server/hooks/guard.mjs) accepts only that ref.
+// managed: the groups that the task manages (managerRole.roles). A manager's card records them, and only the user decides
+// it on the dashboard (managerReleaseRule.USER_ONLY).
+// Every path that makes a release card comes here (tb release-request, tb permit request for pnpm release, and
+// tb git push-request --then-release), so a manager cannot use another path to get a card without the manager rules.
 function createReleaseApproval(task: store.Task, ref: string | null = null) {
   const actor = task.id;
   const command = releasePermit.releaseCommand(ref);
+  const managed = managerRole.roles(actor);
+  if (managed.length && !machine.get().permissions.managerRelease) {
+    managerReleaseRule.record('manager-release-refused', actor, { ref, groups: managed.map(g => g.id),
+      detail: `Taskboard refused a release request for \`${command}\` from this group manager (${managed.map(g => g.name).join(', ')}): the Settings switch for manager releases is off.` });
+    throw new managerReleaseRule.Refused(managerReleaseRule.SETTING_OFF);
+  }
+  const groupIds = managed.map(g => g.id), names = managed.map(g => g.name).join(', ');
+  // the setting or the role can change while the card waits: the card is then stale and nothing runs
+  const managerStale = () => !managed.length ? undefined
+    : !machine.get().permissions.managerRelease ? 'The Settings switch for manager releases is now off.'
+    : !managerRole.roles(actor).some(g => groupIds.includes(g.id)) ? 'This task is no longer the manager of the group that it named.' : undefined;
   const approval = approvals.request({ actor, action: 'release', summary: 'release Taskboard',
-    detail: `Task: #${task.num} ${task.title}\nCommand: ${command}${ref ? '' : ' (the files of the task\'s checkout, also changes that are not committed)'}`, payload: { ref } }, async () => {
-    const p = releasePermit.writePermit(TB_DIR, actor, ref);
+    detail: `Task: #${task.num} ${task.title}${managed.length ? ` (manager of group ${names})` : ''}\nCommand: ${command}${ref ? '' : ' (the files of the task\'s checkout, also changes that are not committed)'}${managed.length ? '\nA group manager asks for this release. Only you decide this card, here on the dashboard.' : ''}`,
+    payload: managed.length ? managerReleaseRule.payload(ref, managed) : { ref } }, async () => {
+    const stale = managerStale();
+    if (stale) throw new Error(`${stale} Nothing ran.`);
+    const p = releasePermit.writePermit(TB_DIR, actor, ref, Date.now(), managed.length ? groupIds : undefined);
+    if (managed.length) managerReleaseRule.record('manager-release-permit', actor, { card: approval.id, ref, groups: groupIds,
+      detail: `The user approved release card ${approval.id} for this group manager (${names}). Taskboard wrote a permit for \`${command}\`, valid until ${new Date(p.expiresAt).toTimeString().slice(0, 8)}.` });
     return `Task #${task.num} may run \`${command}\` once (it may add --no-switch), until ${new Date(p.expiresAt).toTimeString().slice(0, 8)}. This approved card authorizes the command. Run it now. Do not ask for the same approval again or wait for expiry.`;
-  });
+  }, { check: async () => managerStale() });
+  if (managed.length) managerReleaseRule.record('manager-release-request', actor, { card: approval.id, ref, groups: groupIds,
+    detail: `This group manager (${names}) requested release card ${approval.id} for \`${command}\`. The user decides it on the dashboard.` });
   store.update(actor, { status: 'needs-you', ask: 'Approve: release Taskboard', statusSource: 'Waiting for your approval on the dashboard.' });
   return approval;
+}
+// tb git push-request --then-release: the push already ran, so a refused release card goes into the task log only
+function releaseAfterPush(task: store.Task) {
+  try { createReleaseApproval(task); }
+  catch (e) { if (!(e instanceof managerReleaseRule.Refused)) throw e; }
 }
 function pushNotice(task: store.Task, record: push.PushRecord) {
   const text = [`# Push ${record.id}`, '', `Time: ${record.at}`, `Task: #${task.num}`, `Remote: ${record.remoteUrl}`, `Branch: ${record.branch}`,
@@ -1106,7 +1140,7 @@ async function createPushRequest(task: store.Task, reason: string, options: { br
       try {
         const output = await push.runPush(task, state);
         push.finishPush(record, 'succeeded', output); pushNotice(task, record);
-        if (state.thenRelease) createReleaseApproval(task);
+        if (state.thenRelease) releaseAfterPush(task);
       } catch (e) { push.finishPush(record, 'failed', String(e)); pushNotice(task, record); }
       return { push: record };
     }
@@ -1116,7 +1150,7 @@ async function createPushRequest(task: store.Task, reason: string, options: { br
       try {
         const output = await push.runPush(task, state);
         push.finishPush(record, 'succeeded', output); pushNotice(task, record);
-        if (state.thenRelease) createReleaseApproval(task);
+        if (state.thenRelease) releaseAfterPush(task);
         return output;
       } catch (e) { push.finishPush(record, 'failed', String(e)); pushNotice(task, record); throw e; }
     }, { onDeny: () => { push.finishPush(record, 'denied', 'Denied by the user.'); pushNotice(task, record); }, onReopen: () => { if (push.reopenPush(record)) pushNotice(task, record); }, check: async () => {
@@ -1614,10 +1648,12 @@ app.get('/api/server', async (_req, res) => { const h = life.health(); res.json(
 app.patch('/api/info', async (req, res) => {
   if (!fromDashboardOrManagementPeer(req)) return res.status(403).json({ error: 'Machine settings are changed on the dashboard.' });
   try {
-    const { permissionAutoApprove, name, routingRules, autostart, remoteControl, controllerComputerUse, dangerouslySkipPermissions, controllerSkipPermissions, controllerModels, controllerNeedsApproval, agentsNeedApproval, allTaskCommunication: allTaskCommunicationOn, trustWorkspaces, autoReview, agySkipPermissions, controllerCanApprovePermits, holdPermissionHook, permitFolders, permitRequestLimits, scopeLimit, pushTaskBranches, ownRepositories, protectedBranches, askAgent, askAccount, askModel, reviewAccount, reviewModel, confirmLowerControl, autoMoveOnLimit, defaultMaxParallel, newTaskDefaultAgent, applyMaxParallelToAll, browserClaude, browserCodex, chromePath, browserIdleStopMinutes, browserSharp, browserScale, browserAutoSwitch, claudeInChromeTasks, claudeInChromeController, confirmRisk, a2aSlackClientId, a2aSlackTeamId, controllerApprovals, agentErrors } = req.body;
+    const { permissionAutoApprove, name, routingRules, autostart, remoteControl, controllerComputerUse, dangerouslySkipPermissions, controllerSkipPermissions, controllerModels, controllerNeedsApproval, agentsNeedApproval, allTaskCommunication: allTaskCommunicationOn, trustWorkspaces, autoReview, agySkipPermissions, controllerCanApprovePermits, holdPermissionHook, managerRelease, permitFolders, permitRequestLimits, scopeLimit, pushTaskBranches, ownRepositories, protectedBranches, askAgent, askAccount, askModel, reviewAccount, reviewModel, confirmLowerControl, autoMoveOnLimit, defaultMaxParallel, newTaskDefaultAgent, applyMaxParallelToAll, browserClaude, browserCodex, chromePath, browserIdleStopMinutes, browserSharp, browserScale, browserAutoSwitch, claudeInChromeTasks, claudeInChromeController, confirmRisk, a2aSlackClientId, a2aSlackTeamId, controllerApprovals, agentErrors } = req.body;
     // Letting the controller approve permits gives the user less control. The page asks first and then sends confirmLowerControl.
     if (confirmLowerControl !== true && controllerCanApprovePermits === true && !machine.get().permissions.controllerCanApprovePermits)
       return res.status(400).json({ error: 'Confirm on the Settings page before you give the controller more control.' });
+    if (confirmLowerControl !== true && managerRelease === true && !machine.get().permissions.managerRelease)
+      return res.status(400).json({ error: 'Confirm on the Settings page before you let group managers request a release.' });
     if (askAgent && !['claude', 'codex'].includes(askAgent)) return res.status(400).json({ error: 'Antigravity does not have verified read-only BTW controls.' });
     const agent = askAgent || machine.get().ask.agent;
     if (askAccount && accounts.get(askAccount)?.agent !== agent) return res.status(400).json({ error: `Pick a ${agent} account for questions.` });
@@ -1625,7 +1661,7 @@ app.patch('/api/info', async (req, res) => {
       return res.status(400).json({ error: 'Pick a valid model for questions.' });
     if (reviewAccount && accounts.get(reviewAccount)?.agent !== 'claude') return res.status(400).json({ error: 'Pick a Claude Code account for auto review.' });
     if (defaultMaxParallel !== undefined) machine.checkMaxParallel(defaultMaxParallel); // refuse before anything is saved
-    machine.update({ permissionAutoApprove, name, routingRules, autostart, remoteControl, controllerComputerUse, dangerouslySkipPermissions, controllerSkipPermissions, controllerModels, controllerNeedsApproval, agentsNeedApproval, allTaskCommunication: allTaskCommunicationOn, trustWorkspaces, autoReview, agySkipPermissions, controllerCanApprovePermits, holdPermissionHook, permitFolders, permitRequestLimits, scopeLimit, pushTaskBranches, ownRepositories, protectedBranches, askAgent, askAccount, askModel, reviewAccount, reviewModel, autoMoveOnLimit, defaultMaxParallel, newTaskDefaultAgent, browserClaude, browserCodex, chromePath, browserIdleStopMinutes, browserSharp, browserScale, browserAutoSwitch, claudeInChromeTasks, claudeInChromeController, confirmRisk, a2aSlackClientId, a2aSlackTeamId, controllerApprovals, agentErrors });
+    machine.update({ permissionAutoApprove, name, routingRules, autostart, remoteControl, controllerComputerUse, dangerouslySkipPermissions, controllerSkipPermissions, controllerModels, controllerNeedsApproval, agentsNeedApproval, allTaskCommunication: allTaskCommunicationOn, trustWorkspaces, autoReview, agySkipPermissions, controllerCanApprovePermits, holdPermissionHook, managerRelease, permitFolders, permitRequestLimits, scopeLimit, pushTaskBranches, ownRepositories, protectedBranches, askAgent, askAccount, askModel, reviewAccount, reviewModel, autoMoveOnLimit, defaultMaxParallel, newTaskDefaultAgent, browserClaude, browserCodex, chromePath, browserIdleStopMinutes, browserSharp, browserScale, browserAutoSwitch, claudeInChromeTasks, claudeInChromeController, confirmRisk, a2aSlackClientId, a2aSlackTeamId, controllerApprovals, agentErrors });
     // the Settings page confirms first; running tasks keep running, only new starts check the new maximum
     if (applyMaxParallelToAll === true) accounts.setAllMaxParallel(machine.get().accounts.defaultMaxParallel);
     if (trustWorkspaces === false) trust.restore();
