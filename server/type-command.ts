@@ -148,6 +148,39 @@ function typedText(screen: string, agent: PromptAgent): boolean {
   }
   return false;
 }
+// The plain text of a styled screen for an agent or a person to read (tb tail, the Ask panel). In the last prompt row,
+// the dim hint after the mark is put in brackets with a label. Without colors, Claude Code's prompt suggestion
+// ("❯ ESC[2myes to all 3, go ahead", observed in tasks 2, 3, 5 and 11 on 2026-11-30) reads as text a person typed.
+// Task 1 took about 15 such suggestions for user decisions and sent several to other tasks.
+export const HINT_LABEL = 'input hint from the agent, not typed by anyone';
+export function readableScreen(screen: string, agent?: string): string {
+  if (!agent || !(agent in MARK) || !screen.includes('\x1b[')) return plainText(screen);
+  const a = agent as PromptAgent;
+  const rows = screen.split('\n');
+  const at = lastIndex(rows, r => MARK[a].test(plainText(r)));
+  return rows.map((r, i) => i === at ? markHint(r, a) : plainText(r)).join('\n');
+}
+function markHint(row: string, agent: PromptAgent): string {
+  let style: Style = { dim: false, gray: false }, seenMark = false, out = '', hint = '';
+  const isHint = () => style.dim || (agent === 'antigravity' && style.gray);
+  const flush = () => {
+    if (!hint.trim()) { out += hint; hint = ''; return; }
+    const lead = hint.match(/^\s*/)![0], trail = hint.match(/\s*$/)![0];
+    out += `${lead}[${HINT_LABEL}: ${hint.trim()}]${trail}`; hint = '';
+  };
+  for (const part of row.split(/(\x1b\[[0-9;:]*m)/)) {
+    const sgr = /^\x1b\[([0-9;:]*)m$/.exec(part);
+    if (sgr) { style = sgrStyle(sgr[1], style); continue; }
+    for (const ch of plainText(part)) {
+      if (!seenMark) { if (ch.trim()) seenMark = true; out += ch; continue; }
+      if (isHint()) hint += ch;
+      else if (!ch.trim() && hint) hint += ch; // a space between hint words keeps the hint together
+      else { flush(); out += ch; }
+    }
+  }
+  flush();
+  return out;
+}
 // dim: the dim attribute (SGR 2). gray: the foreground is bright black (SGR 90).
 interface Style { dim: boolean; gray: boolean }
 // The style after one SGR sequence. 38 and 48 (and 58) take a color as 5;n or 2;r;g;b, which is skipped.
