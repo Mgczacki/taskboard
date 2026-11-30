@@ -345,6 +345,13 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+// An explicit peer selection must never fall through to a local handler.
+app.use('/api', (req, res, next) => {
+  if (!req.query.machine || req.query.machine === 'local') return next();
+  if (managementRoute(req.method, '/api' + req.path) || req.method === 'GET' && ['/folders', '/file', '/browse'].includes(req.path)) return next();
+  return res.status(400).json({ error: 'This action cannot select a peer machine.' });
+});
+
 // Actions the controller agent takes on other agents wait for your approval on the dashboard.
 // tb sends x-tb-actor with the calling task's id; the controller's requests get a 202 and an approval id to wait on.
 // True when an action of this request waits for a card: the dashboard (a browser origin) acts directly; any agent — the
@@ -1504,28 +1511,33 @@ urgent.onChange(id => {
     : { did: `Urgent mode turned off by ${last?.by === 'taskboard' ? 'Taskboard' : `the ${last?.by || 'user'}`}.`, next: 'The Taskboard restrictions apply again.' }); } catch { /* no log folder */ }
   store.update(id, { statusSource: r ? `Urgent mode on (${r.by}).` : 'Urgent mode off.' });
 });
-// The dashboard removes one scope. A worktree with uncommitted changes stays; ignored files need confirm: true.
-app.post('/api/tasks/:id/scopes/:name/remove', async (req, res) => {
-  if (!req.get('origin') || req.get('x-tb-actor') || req.get('x-taskboard-token')) return res.status(403).json({ error: 'Only the user removes a scope, on the dashboard.' });
-  const t = store.get(req.params.id); if (!t) return res.status(404).end();
-  try {
-    const r = await scopes.removeScope(t, req.params.name, req.body?.confirm === true);
-    if (r.ignored) return res.status(409).json({ error: r.result, ignored: r.ignored });
-    if (await tmux.hasSession(t.session)) scopeNotice(t.id, `# Scope removed\n\n${r.result}\nDo not use that folder any more.\n`, true);
-    res.json({ result: r.result, task: view(store.get(t.id)!) });
-  } catch (e) { fail(res, e); }
-});
-
 // ---------- other machines ----------
 // Requests for a task id like "studio~fix-12" go to that machine's Taskboard server with its token.
 // The controller's actions on other machines still wait for your approval here.
 const GUARDED = /^\/api\/tasks(\/[^/]+\/(send|status|kill))?$/;
+const scopeRemovalPath = /^\/api\/tasks\/[^/]+\/scopes\/[^/]+\/remove$/;
+function managementRoute(method: string, path: string) {
+  if (path === '/api/info') return method === 'GET' || method === 'PATCH';
+  if (path === '/api/groups') return method === 'GET' || method === 'POST';
+  if (method === 'POST') return /^\/api\/groups\/(?:move|order|restore|[^/]+\/order)$/.test(path);
+  return (method === 'PATCH' || method === 'DELETE') && /^\/api\/groups\/[^/]+$/.test(path);
+}
+function fromDashboardOrManagementPeer(req: express.Request) {
+  if (fromDashboard(req)) return true;
+  if (req.get('x-tb-actor') || req.body?.peerDashboardMethod !== req.method) return false;
+  const path = req.originalUrl.split('?')[0];
+  if (!managementRoute(req.method, path) && !(req.method === 'POST' && scopeRemovalPath.test(path))) return false;
+  try { transfer.peer(req); return true; } catch { return false; }
+}
 app.use('/api', async (req, res, next) => {
   let target: { machine: string; path: string } | null = null;
   const m = req.path.match(/^\/tasks\/([^/]+)(\/.*)?$/);
   if (m) { const s = machines.split(decodeURIComponent(m[1])); if (s) target = { machine: s.machine, path: `/api/tasks/${encodeURIComponent(s.id)}${m[2] || ''}` }; }
   if (!target && req.path === '/tasks' && req.method === 'POST' && req.body?.machine && req.body.machine !== 'local') target = { machine: req.body.machine, path: '/api/tasks' };
   if (!target && req.query.machine && req.query.machine !== 'local' && ['/folders', '/file', '/browse'].includes(req.path)) target = { machine: String(req.query.machine), path: '/api' + req.path };
+  if (req.query.machine && req.query.machine !== 'local' && managementRoute(req.method, '/api' + req.path)) {
+    target = { machine: String(req.query.machine), path: '/api' + req.path };
+  }
   if (!target) return next();
   if (/\/transfer\/(move|recover)$/.test(target.path) && (!req.get('origin') || req.get('x-tb-actor') || req.get('x-taskboard-token')))
     return res.status(403).json({ error: 'Only the dashboard can approve or recover a transfer.' });
@@ -1538,8 +1550,18 @@ app.use('/api', async (req, res, next) => {
   // machine accepts it only from a machine that it is paired with (runtime-routes.ts dashboardOnly).
   const fromDashboard = dashboardComputerUseGrant(req.get('origin'), req.get('x-tb-actor'), req.get('x-taskboard-token'));
   const browserAction = fromDashboard && /^\/api\/tasks\/[^/]+\/browser\/(sound|reset|upload|signins\/[a-z-]+)$/.test(target.path);
+  const managementAction = managementRoute(req.method, target.path) || (req.method === 'POST' && scopeRemovalPath.test(target.path));
+  const managementRead = req.method === 'GET' && originOk(req.get('origin')) && !req.get('x-tb-actor');
+  if (managementAction && !transfer.isPeerAddress(mc.url)) {
+    return res.status(400).json({ error: 'Peer management requires HTTPS or a local machine address.' });
+  }
+  if (managementAction && !fromDashboard && !managementRead) {
+    return res.status(403).json({ error: 'Use the dashboard to manage a paired machine.' });
+  }
   const computerUseLaunch = fromDashboard && target.path === '/api/tasks' && body?.computerUse === true;
-  const relay = (transferAction || browserAction || computerUseLaunch) && body ? transfer.signedRequest(path, body) : null;
+  const relay = managementAction && body
+    ? transfer.signedRequest(path, { ...body, peerDashboardMethod: req.method })
+    : (transferAction || browserAction || computerUseLaunch) && body ? transfer.signedRequest(path, body) : null;
   const forward = async () => { const r = await machines.call(mc, req.method, path, relay?.payload || body, relay?.headers); if (r.status >= 400) throw new Error(typeof r.data === 'object' ? r.data.error : String(r.data)); return r; };
   try {
     if (req.method !== 'GET' && req.get('x-tb-actor') === 'controller' && GUARDED.test(target.path.replace(/\/api\/tasks\/[^/]+/, '/api/tasks/x'))) {
@@ -1555,6 +1577,18 @@ app.use('/api', async (req, res, next) => {
     } else res.status(r.status).type(r.type).send(r.data);
   } catch (e) { res.status(502).json({ error: `${mc.name}: ${e instanceof Error ? e.message : String(e)}` }); }
 });
+// The dashboard removes one scope. A worktree with uncommitted changes stays; ignored files need confirm: true.
+app.post('/api/tasks/:id/scopes/:name/remove', async (req, res) => {
+  if (!fromDashboardOrManagementPeer(req)) return res.status(403).json({ error: 'Only the user removes a scope, on the dashboard.' });
+  const t = store.get(req.params.id); if (!t) return res.status(404).end();
+  try {
+    const r = await scopes.removeScope(t, req.params.name, req.body?.confirm === true);
+    if (r.ignored) return res.status(409).json({ error: r.result, ignored: r.ignored });
+    if (await tmux.hasSession(t.session)) scopeNotice(t.id, `# Scope removed\n\n${r.result}\nDo not use that folder any more.\n`, true);
+    res.json({ result: r.result, task: view(store.get(t.id)!) });
+  } catch (e) { fail(res, e); }
+});
+
 // This machine: its name, the server, and the controller (tb info, the dashboard, other machines).
 const info = () => {
   const c = store.get('controller');
@@ -1578,7 +1612,7 @@ app.get('/api/processes', async (req, res) => {
 app.get('/api/server', async (_req, res) => { const h = life.health(); res.json(h && { ...h, loginService: await loginService() }); });
 // Changes to the controller name, model, or Remote Control setting apply at its next restart between turns.
 app.patch('/api/info', async (req, res) => {
-  if (!req.get('origin') || req.get('x-tb-actor')) return res.status(403).json({ error: 'Machine settings are changed on the dashboard.' });
+  if (!fromDashboardOrManagementPeer(req)) return res.status(403).json({ error: 'Machine settings are changed on the dashboard.' });
   try {
     const { permissionAutoApprove, name, routingRules, autostart, remoteControl, controllerComputerUse, dangerouslySkipPermissions, controllerSkipPermissions, controllerModels, controllerNeedsApproval, agentsNeedApproval, allTaskCommunication: allTaskCommunicationOn, trustWorkspaces, autoReview, agySkipPermissions, controllerCanApprovePermits, holdPermissionHook, permitFolders, permitRequestLimits, scopeLimit, pushTaskBranches, ownRepositories, protectedBranches, askAgent, askAccount, askModel, reviewAccount, reviewModel, confirmLowerControl, autoMoveOnLimit, defaultMaxParallel, newTaskDefaultAgent, applyMaxParallelToAll, browserClaude, browserCodex, chromePath, browserIdleStopMinutes, browserSharp, browserScale, browserAutoSwitch, claudeInChromeTasks, claudeInChromeController, confirmRisk, a2aSlackClientId, a2aSlackTeamId, controllerApprovals, agentErrors } = req.body;
     // Letting the controller approve permits gives the user less control. The page asks first and then sends confirmLowerControl.
@@ -1884,7 +1918,7 @@ app.post('/api/transfer/cancel', async (req, res) => {
 // ---------- groups ----------
 app.get('/api/groups', (_req, res) => res.json(groups.all()));
 app.post('/api/groups', (req, res) => {
-  const dashboard = fromDashboard(req), controller = isController(req);
+  const dashboard = fromDashboardOrManagementPeer(req), controller = isController(req);
   if (!dashboard && !controller) return res.status(403).json({ error: 'Only the dashboard or controller on the user request creates groups.' });
   const name = String(req.body.name || '').trim(); if (!name) return fail(res, 'name is required');
   const ids = req.body.tasks || [];
@@ -1901,20 +1935,20 @@ app.post('/api/groups', (req, res) => {
   res.json(groups.create(name, ids));
 });
 app.post('/api/groups/move', (req, res) => {
-  if (!fromDashboard(req)) return res.status(403).json({ error: 'Only the dashboard moves a task between groups.' });
+  if (!fromDashboardOrManagementPeer(req)) return res.status(403).json({ error: 'Only the dashboard moves a task between groups.' });
   const { taskId, fromId, toId } = req.body;
   if (![taskId, fromId, toId].every(x => typeof x === 'string' && x)) return fail(res, 'taskId, fromId and toId are required');
   try { res.json(groups.moveTask(taskId, fromId, toId)); } catch (e) { fail(res, e); }
 });
 app.post('/api/groups/order', (req, res) => {
-  if (!fromDashboard(req)) return res.status(403).json({ error: 'Only the dashboard orders groups.' });
+  if (!fromDashboardOrManagementPeer(req)) return res.status(403).json({ error: 'Only the dashboard orders groups.' });
   const { ids } = req.body;
   if (!Array.isArray(ids) || !ids.every(x => typeof x === 'string' && x)) return fail(res, 'ids must be a list of group ids');
   try { res.json(groups.reorder(ids)); } catch (e) { fail(res, e); }
 });
 // the order of the terminals in a group view on the Canvas page; only the order inside the group changes
 app.post('/api/groups/:id/order', (req, res) => {
-  if (!fromDashboard(req)) return res.status(403).json({ error: 'Only the dashboard orders group tasks.' });
+  if (!fromDashboardOrManagementPeer(req)) return res.status(403).json({ error: 'Only the dashboard orders group tasks.' });
   const { ids } = req.body;
   if (!Array.isArray(ids) || !ids.every(x => typeof x === 'string' && x)) return fail(res, 'ids must be a list of task ids');
   if (!groups.get(req.params.id)) return res.status(404).json({ error: 'The group no longer exists.' });
@@ -1943,7 +1977,7 @@ app.patch('/api/groups/:id', (req, res) => {
       || ids.some((id: string) => !new RegExp(`(?:#|task\\s*)${store.get(id)!.num}\\b`, 'i').test(words))
       || !permits.userWroteCount(transcript.path, transcript.agent, words))
       return res.status(403).json({ error: 'Give one exact user message from the controller chat that names this group and each task for this membership change.' });
-  } else if (!fromDashboard(req)) {
+  } else if (!fromDashboardOrManagementPeer(req)) {
     const actor = req.get('x-tb-actor') || '';
     const ids = Array.isArray(add) ? add.map(String) : add ? [String(add)] : [];
     if (name || color || tasks || remove || !ids.length || managerRole.role(actor)?.id !== g.id || ids.some(id => !managerRole.check(actor, 'group-add', id, g.id).ok))
@@ -1956,7 +1990,7 @@ app.patch('/api/groups/:id', (req, res) => {
   res.json(groups.update(g.id, { ...(name ? { name } : {}), ...(color ? { color } : {}), tasks: list }));
 });
 app.delete('/api/groups/:id', async (req, res) => {
-  if (!fromDashboard(req)) return res.status(403).json({ error: 'Only the dashboard removes groups.' });
+  if (!fromDashboardOrManagementPeer(req)) return res.status(403).json({ error: 'Only the dashboard removes groups.' });
   const g = groups.get(req.params.id);
   if (!g) return res.status(404).end();
   if (req.query.requireArchived === '1') {
@@ -1965,7 +1999,18 @@ app.delete('/api/groups/:id', async (req, res) => {
   }
   res.json(groups.remove(g.id));
 });
-app.post('/api/groups/restore', (req, res) => { if (!fromDashboard(req)) return res.status(403).json({ error: 'Only the dashboard restores groups.' }); groups.restore(req.body); res.json({}); });
+app.post('/api/groups/restore', (req, res) => {
+  if (!fromDashboardOrManagementPeer(req)) return res.status(403).json({ error: 'Only the dashboard restores groups.' });
+  const { at: _at, peerDashboardMethod: _method, ...group } = req.body || {};
+  if (typeof group.id !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(group.id)
+    || typeof group.name !== 'string' || typeof group.created !== 'string' || typeof group.color !== 'string'
+    || !Array.isArray(group.tasks) || !group.tasks.every((id: unknown) => typeof id === 'string')) {
+    return fail(res, 'Give a valid group to restore.');
+  }
+  if (groups.get(group.id)) return res.status(409).json({ error: 'A group with this ID already exists.' });
+  groups.restore(group);
+  res.json({});
+});
 
 app.get('/api/import', async (_req, res) => {
   try { res.json(await importer.candidates(new Set(store.all().flatMap(t => [t.sessionId, ...(t.pastSessions || [])]).filter(Boolean) as string[]))); } catch (e) { fail(res, e); }

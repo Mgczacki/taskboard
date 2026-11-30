@@ -51,7 +51,8 @@ async function poll(m: Machine) {
   try {
     const [tasks, groups] = await Promise.all([call(m, 'GET', '/api/tasks'), call(m, 'GET', '/api/groups')]);
     if (tasks.status !== 200) throw new Error(typeof tasks.data === 'object' ? tasks.data.error : String(tasks.status));
-    const tagged = (tasks.data as any[]).map(t => tag(m, t));
+    // A peer also lists tasks from its own peers. Import only the tasks it owns.
+    const tagged = (tasks.data as any[]).filter(t => !t.machine).map(t => tag(m, t));
     const changed = tagged.filter(t => { const o = prev?.tasks.find(x => x.id === t.id); return !o || o.updated !== t.updated || o.status !== t.status || o.waitMin !== t.waitMin; });
     state.set(m.id, { online: true, latency: Date.now() - start, lastSeen: new Date().toISOString(), tasks: tagged, groups: groups.data });
     if (changed.length || !prev?.online) listeners.forEach(f => f(changed, m.id));
