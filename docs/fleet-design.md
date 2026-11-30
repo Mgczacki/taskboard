@@ -44,7 +44,7 @@ The facts in this section are observed unless a line says otherwise.
 Two facts set the limits of today's design:
 
 1. The stored token is the peer's full server token. `tokenOk` accepts it for every route (`server/index.ts:257`). A paired machine can do everything that `tb` can do on the peer (inferred).
-2. "From the dashboard" means an `Origin` header in `ALLOWED_ORIGINS` and no token (`server/index.ts:255`, `645`). `ALLOWED_ORIGINS` holds only `127.0.0.1` and `localhost` addresses. A browser that opens `https://<machine>.<tailnet>.ts.net` sends another origin. So that browser cannot make changes or open the event WebSocket (`server/index.ts:341-342`, `2573`). This is inferred. Task #15 or #16 can confirm it with a test.
+2. "From the dashboard" means an `Origin` header in `ALLOWED_ORIGINS` and no token (`server/index.ts:255`, `645`). `ALLOWED_ORIGINS` holds only `127.0.0.1` and `localhost` addresses. A browser that opens `https://<machine>.<tailnet>.ts.net` sends another origin. So that browser cannot make changes or open the event WebSocket (`server/index.ts:341-342`, `2573`). This is observed. See "Tests through `tailscale serve`" in section 1.
 
 ## 1. How a machine finds the other machines
 
@@ -82,7 +82,23 @@ I installed Tailscale 1.104.7 with Homebrew on this Mac and read `tailscale stat
 - No device has `Tags`. All six devices have the same `UserID`. So the filter "owned by the same user" applies, and `tag:taskboard` is not in use.
 - `MagicDNSEnabled` was `false`. `tailscale serve` HTTPS needs MagicDNS and HTTPS certificates (inferred from the Tailscale Serve docs). On 2026-11-30 I turned on both in the admin console at the user's request. After that, `MagicDNSEnabled` is `true` and `CertDomains` holds `marios-mac-studio.tail421f.ts.net`.
 - Only this Mac (`marios-mac-studio`) is online. The other five devices were last seen 1545 to 1802 days ago. So I could not test a peer probe.
-- `tailscale serve status` printed "No serve config". Taskboard is not published on the tailnet.
+- At first, `tailscale serve status` printed "No serve config". Then, at the user's request, I ran `tailscale serve --bg 4317`. Now `https://marios-mac-studio.tail421f.ts.net` (tailnet only) goes to `http://127.0.0.1:4317`.
+
+### Tests through `tailscale serve` (2026-11-30)
+
+I ran these tests from this Mac against its own tailnet address. The results are observed:
+
+| Test | Result |
+|---|---|
+| `GET /api/info` through serve | 200. The first request took 31 s. The server issued the HTTPS certificate then (inferred). |
+| `POST` with `Origin: https://marios-mac-studio.tail421f.ts.net` | 403 `{"error":"origin not allowed"}`. This confirms that a browser at the tailnet address cannot make changes. |
+| WebSocket `/ws/events` with the tailnet origin | Refused (serve answered 404 after the server closed the socket). The same request with `Origin: http://127.0.0.1:4317` gets 101. |
+| A test server on port 4396, served on `:8443` with `--accept-app-caps` | Serve added `Tailscale-User-Login: mgczacki@gmail.com`, `Tailscale-User-Name`, `Tailscale-User-Profile-Pic`, `Tailscale-Headers-Info`, `X-Forwarded-For: 100.75.86.64` and `X-Forwarded-Proto: https`. |
+| The same request with forged `Tailscale-User-Login` and `Tailscale-App-Capabilities` | Serve replaced the forged login with the real one and removed the forged capability header. |
+| The same forged header sent directly to `127.0.0.1:4396` | The server received `tailscale-user-login: attacker@example.com`. This confirms the local process problem in section 2. |
+| `Tailscale-App-Capabilities` | Not present. The tailnet has no grant with the capability yet (inferred). |
+
+I removed the `:8443` serve entry and stopped the test server after the tests.
 
 The tag is optional. A tagged device loses its user owner in Tailscale. Then `tailscale serve` sends no user identity headers for its traffic ([Tailscale Serve docs](https://tailscale.com/docs/features/tailscale-serve)). Section 2 uses app capabilities because they work for both kinds of devices.
 
@@ -90,7 +106,7 @@ The tag is optional. A tagged device loses its user owner in Tailscale. Then `ta
 
 ### Tools from Tailscale
 
-These facts come from the Tailscale documentation, not from tests:
+These facts come from the Tailscale documentation. The tests in section 1 confirm the first and third items for a user device:
 
 - `tailscale serve` adds `Tailscale-User-Login`, `Tailscale-User-Name` and `Tailscale-User-Profile-Pic` for traffic from user devices. It does not add them for tagged devices ([Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)).
 - `tailscale serve --accept-app-caps=<name>` forwards matching grant capabilities as JSON in the `Tailscale-App-Capabilities` header. This works for user devices and tagged devices. It needs Tailscale v1.92 or later ([Tailscale identity](https://tailscale.com/docs/concepts/tailscale-identity), [Application capabilities](https://tailscale.com/kb/1537/grants-app-capabilities)).
