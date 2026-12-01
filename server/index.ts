@@ -2719,7 +2719,7 @@ function onSocket(ws: import('ws').WebSocket, url: URL) {
       if (remote) {
         // the browser view of a task on another machine: pipe it to that machine's Taskboard server (browser-forward.ts)
         const mc = machines.get(remote.machine); if (!mc) return ws.close(4004, 'unknown machine');
-        const up = new WebSocket(`${mc.url.replace(/^http/, 'ws')}/ws/browser?id=${encodeURIComponent(remote.id)}${url.searchParams.get('start') === '1' ? '&start=1' : ''}&token=${encodeURIComponent(mc.token)}`, { perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 });
+        const up = new WebSocket(`${mc.url.replace(/^http/, 'ws')}/ws/browser?id=${encodeURIComponent(remote.id)}${url.searchParams.get('start') === '1' ? '&start=1' : ''}${url.searchParams.get('size') === 'keep' ? '&size=keep' : ''}&token=${encodeURIComponent(mc.token)}`, { perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 });
         browserForward.pipe(ws, up);
         return;
       }

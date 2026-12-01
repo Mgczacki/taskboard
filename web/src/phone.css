@@ -60,3 +60,47 @@ body.phone .btn { min-height: 44px; padding: 8px 14px; font-size: 14px; }
 .ph-card .btn { min-height: 48px; justify-content: center; font-size: 15px; }
 .ph-err { color: var(--st-stopped); }
 .ph-card input.ph-name { font: 16px var(--sans); letter-spacing: 0; }
+
+/* the browser of a task on the full screen (components/PhoneBrowser.tsx). Fields have 16 px text: iOS zooms the page
+   for a smaller field. top and height come from the visual viewport, so the view ends above the keyboard. */
+.ph-browser.bw { position: fixed; left: 0; right: 0; z-index: 40; display: flex; flex-direction: column; background: var(--bg); overscroll-behavior: none; }
+.ph-b-head { display: flex; align-items: center; gap: 8px; padding: calc(4px + env(safe-area-inset-top)) 8px 4px; border-bottom: 1px solid var(--line); background: var(--bg2); }
+.ph-b-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-b-head .btn { flex: none; }
+.ph-b-head .btn.on { color: var(--accent); }
+.ph-b-addr { position: relative; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--bg2); }
+.ph-b-addr input { box-sizing: border-box; width: 100%; min-height: 44px; padding: 8px 14px; border: 1px solid var(--line2); border-radius: 22px; background: var(--panel); color: var(--text); font: 16px var(--sans); text-overflow: ellipsis; }
+.ph-b-screen { flex: 1; min-height: 60px; position: relative; overflow: hidden; background: var(--bg); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.ph-b-picture { position: absolute; }
+.ph-b-picture canvas { display: block; width: 100%; height: 100%; background: #fff; }
+.ph-b-screen:not(.framed) canvas { visibility: hidden; }
+.ph-b-note { position: absolute; left: 12px; right: 12px; bottom: 12px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel2); color: var(--text); }
+.ph-b-kb { position: absolute; left: 0; bottom: 60px; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; overflow: hidden; pointer-events: none; font-size: 16px; }
+.ph-b-bar { display: flex; border-top: 1px solid var(--line); background: var(--bg2); padding-bottom: env(safe-area-inset-bottom); }
+.ph-b-bar button { flex: 1; min-height: 50px; display: flex; align-items: center; justify-content: center; position: relative; background: none; border: 0; color: var(--text); }
+.ph-b-bar button:disabled { opacity: .35; }
+.ph-b-bar button.on { color: var(--accent); }
+.ph-b-bar button > i { position: absolute; top: 10px; left: calc(50% + 10px); }
+.ph-b-count { min-width: 22px; padding: 0 3px; border: 2px solid currentColor; border-radius: 6px; font-size: 13px; font-weight: 700; line-height: 20px; text-align: center; box-sizing: border-box; }
+.ph-b-zoom, .ph-b-flash { position: absolute; bottom: calc(62px + env(safe-area-inset-bottom)); z-index: 3; padding: 8px 14px; border: 1px solid var(--line2); border-radius: 22px; background: var(--panel2); color: var(--text); font: inherit; }
+.ph-b-zoom { right: 10px; min-height: 44px; }
+.ph-b-flash { left: 10px; pointer-events: none; }
+.ph-b-back { position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, .45); }
+.ph-b-sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; max-height: 70%; overflow: auto; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line2); border-radius: 14px 14px 0 0; background: var(--panel); }
+.ph-b-sheet > button, .ph-b-sheet [role=option] { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 48px; box-sizing: border-box; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 15px; text-align: left; }
+.ph-b-sheet > button:active, .ph-b-sheet [role=option]:active { background: var(--hover); }
+.ph-b-sheet [role=option].on { background: var(--accent-bg); }
+.ph-b-sheet .bw-pop { position: static; width: auto; max-width: none; max-height: none; padding: 0; border: 0; box-shadow: none; background: none; }
+.ph-b-sheet .bw-lh span { display: none; }
+.ph-b-sheet .bw-lb { max-height: none; }
+.ph-b-sheet .bw-li { min-height: 52px; }
+.ph-b-sheet .bw-li .t { font-size: 15px; }
+.ph-b-sheet .bw-li .bw-x { min-width: 44px; min-height: 44px; opacity: 1; }
+.ph-b-sheet .bw-lf { min-height: 44px; font-size: 16px; }
+.ph-b-field { display: flex; gap: 8px; align-items: center; padding: 14px 10px calc(14px + env(safe-area-inset-bottom)); }
+.ph-b-field input { flex: 1; min-width: 0; min-height: 44px; font: 16px var(--sans); }
+.ph-browser .bw-dialog, .ph-browser .bw-agentline { flex-wrap: wrap; font-size: 14px; }
+.ph-browser .bw-dialog-t { flex: 1 1 100%; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow: auto; }
+.ph-browser .bw-agentline .bw-what { white-space: normal; }
+.ph-browser .bw-dialog-in, .ph-browser .bw-agentline .bw-note { flex: 1 1 100%; min-height: 44px; font-size: 16px; }
+.ph-browser .bw-dialog .btn { flex: 1; justify-content: center; }

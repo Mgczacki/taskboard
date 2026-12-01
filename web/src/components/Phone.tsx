@@ -1,6 +1,7 @@
 // The phone layout (docs/phone-app-plan.md): four tabs at the bottom of the screen.
 // - Waiting: the Waiting page of the desktop, with the same cards and the same decisions.
 // - Tasks: a short list (Needs you, Working, Done, Other). A tap opens the status, the last screen lines and a message box.
+//   Browser opens the task's Chrome on the full screen (PhoneBrowser.tsx).
 // - Controller: the same view for the controller, as a chat.
 // - Phone: this phone's pairing, its notifications, add to home screen, and the desktop layout.
 // A notification opens /?phone-task=<id> (that task) or /#waiting (server/web-push.ts).
@@ -10,6 +11,7 @@ import { ATTN, api, fmtWait, useStore } from '../api';
 import { quietTaskIds } from '../dismiss';
 import { WaitingPage, waitingRows } from './Waiting';
 import { Dot, StatusLabel } from './ui';
+import { PhoneBrowser } from './PhoneBrowser';
 import * as pwa from '../pwa';
 import type { PhoneSession } from '../pwa';
 
@@ -125,6 +127,7 @@ function useScreen(id: string, lines = 120) {
 function TaskView({ t, back, chat, toast }: { t: Task; back?: () => void; chat?: boolean; toast: (s: string) => void }) {
   const { text, err } = useScreen(t.id);
   const [msg, setMsg] = useState(''), [busy, setBusy] = useState(false);
+  const [browser, setBrowser] = useState(false);
   const pre = useRef<HTMLPreElement>(null);
   const atEnd = useRef(true);
   useEffect(() => { const el = pre.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [text]);
@@ -144,7 +147,9 @@ function TaskView({ t, back, chat, toast }: { t: Task; back?: () => void; chat?:
       {back && <button className="btn ghost" onClick={back} aria-label="Back to the task list">‹ Tasks</button>}
       <div className="ph-task-title"><Dot s={t.status} /><b>{chat ? 'Controller' : `#${t.num} ${t.title}`}</b></div>
       <StatusLabel s={t.status} />
+      {!chat && <button className="btn" onClick={() => setBrowser(true)}>Browser</button>}
     </header>
+    {browser && <PhoneBrowser key={t.id} id={t.id} title={`#${t.num} ${t.title}`} onClose={() => setBrowser(false)} />}
     {(t.ask || t.statusSource) && <div className="ph-task-ask">{t.ask && <b>{t.ask}</b>}{t.statusSource && <small>{t.statusSource}</small>}</div>}
     <pre ref={pre} className="ph-screen" onScroll={e => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>{text || err || 'Reading the screen…'}</pre>
     {stopped && !chat && <div className="ph-task-ask"><button className="btn" onClick={() => api.resume(t.id).then(() => toast('Resumed.'), e => toast(String(e.message || e)))}>Resume the task</button></div>}
