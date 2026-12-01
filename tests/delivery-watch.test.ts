@@ -136,6 +136,8 @@ test('the watcher does not touch changed text or keys from a person', async () =
     if (change === 'keys') f.state.keyAt = 5000;
     if (change === 'pane') f.state.pane = '%2:200';
     await delivery.recoverText(f.t, f.io); f.state.now += 3100;
+    // task 26: a key that stopped 3 s ago with an unchanged box no longer blocks; a person who keeps typing does
+    if (change === 'keys') f.state.keyAt = f.state.now - 1000;
     await delivery.recoverText(f.t, f.io);
     assert.equal(f.state.enters, 0); assert.equal(f.state.deletes, 0);
     assert.ok(queue.deliveryWait(f.t.id));

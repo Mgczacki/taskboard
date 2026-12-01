@@ -15,6 +15,9 @@ export interface Recovery {
   exhausted?: boolean;
   cleanupOnly?: boolean;
   attemptedAt?: number;
+  // false: Taskboard never pressed Enter for this text, so the agent did not get it. The watcher removes the text and
+  // the queue types the message again. true: Enter was pressed. Missing in records of older versions.
+  entered?: boolean;
 }
 const path = (id: string) => join(store.taskDir(id), 'text-recovery.json');
 export const active = new Set<string>();
