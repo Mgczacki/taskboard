@@ -40,6 +40,7 @@ export const EXPIRE_MS = 60 * 60_000; // a failed message closes after this, onc
 export const MAX_FAILED = 20; // failed messages kept open for one task
 export const HOOK_ROOM = 9000; // characters for messages in one hook answer (Claude Code keeps 10,000 of hook context)
 export const MAX_RETRIES = 5; // typing tries that did not arrive whole or were not submitted, before the message fails
+export const MAX_REQUEUES = 3;
 export const RESUME_MAX_MS = 30 * 60_000; // a task that stops at start is resumed after 1, 2, 4 ... minutes, at most this
 export type Kind = 'message' | 'review' | 'permit' | 'approval';
 export interface Queued {
@@ -60,6 +61,8 @@ export interface Queued {
   closedAt?: string; // expired: when Taskboard closed the failed message
   warnedAt?: string; // the sender was told that the message still waits
   blockedAt?: string;
+  requeuedAt?: string; // Taskboard put the message back in the queue after a cleanup (task 26): the wait limit starts here
+  requeues?: number; // how often; MAX_REQUEUES stops it, so a cleanup that fails again and again cannot type it forever
 }
 export interface SendResult { state: 'delivered' | 'queued' | 'failed'; reason?: string; warning?: string; resumed?: boolean; id?: string }
 
@@ -84,6 +87,8 @@ const iso = (ms = Date.now()) => new Date(ms).toISOString();
 const clock = () => new Date().toLocaleTimeString();
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
 const sender = (from: string) => from === 'you' ? 'you' : from === 'taskboard' ? 'Taskboard' : store.get(from) ? `#${store.get(from)!.num}` : from;
+// The wait limit of a message starts when it was queued, or when Taskboard queued it again after a cleanup.
+const waitStart = (q: Queued) => q.requeuedAt || q.queued;
 const minutes = (since: string) => Math.max(0, Math.round((Date.now() - Date.parse(since)) / 60000));
 
 // The hook path for this task, or null when only typing can deliver: Claude Code has hooks with context for the model;
@@ -352,9 +357,9 @@ async function flushOnce(taskId: string) {
     else { update({ state: 'failed', blockedAt: iso(), reason: message(e), tries: q.tries + 1, triedAt: iso() }); const x = list(taskId).find(i => i.id === q.id); if (x) { tellSender(t, x, 'failed'); tellSupervisors(t, x.reason, x.id); } }
   }
 }
-function markTyped(t: Task, id: string, later: boolean, r?: { draft?: 'kept' | 'warning'; warning?: string }) {
+function markTyped(t: Task, id: string, later: boolean, r?: { draft?: 'kept' | 'warning'; warning?: string }, by?: string) {
   const items = list(t.id); const q = items.find(x => x.id === id); if (!q) return;
-  Object.assign(q, { state: 'delivered', deliveredAt: iso(), deliveredBy: r?.draft === 'kept' ? 'typed into the input box; the draft in the box was put back after it' : 'typed into the input box' });
+  Object.assign(q, { state: 'delivered', deliveredAt: iso(), deliveredBy: by || (r?.draft === 'kept' ? 'typed into the input box; the draft in the box was put back after it' : 'typed into the input box') });
   write(t.id, items);
   delivered(t, q.kind, q.from, later);
   if (r?.warning) store.update(t.id, { statusSource: r.warning });
@@ -379,7 +384,7 @@ export function replaceQueuedNotice(taskId: string, ids: string[], text: string)
 export function retry(taskId: string, id: string): Queued | null {
   const items = list(taskId); const q = items.find(x => x.id === id && !closed(x)); if (!q) return null;
   Object.assign(q, { state: 'queued', reason: 'Waiting for an empty input box.', queued: iso(), retries: 0 });
-  delete q.blockedAt;
+  delete q.blockedAt; delete q.requeuedAt; delete q.requeues;
   delete q.via;
   // it goes after the other waiting messages
   write(taskId, [...items.filter(x => x.id !== id), q]);
@@ -428,12 +433,12 @@ export function remove(taskId: string, id: string): boolean {
 function warnLate(taskId: string) {
   const t = store.get(taskId); if (!t) return;
   const items = list(taskId);
-  const late = items.filter(q => q.state === 'queued' && Date.now() - Date.parse(q.queued) >= WARN_MS);
+  const late = items.filter(q => q.state === 'queued' && Date.now() - Date.parse(waitStart(q)) >= WARN_MS);
   if (!late.length) return;
   for (const q of late) {
     q.warnedAt = iso(); q.blockedAt = iso(); q.state = 'failed';
     const reason = ['archived', 'parked'].includes(t.status) ? 'The task is archived or set aside.' : q.reason;
-    q.reason = `Message ${q.id} waited for ${minutes(q.queued)} minutes. Automatic delivery stopped. ${reason}${q.seen && !['archived', 'parked'].includes(t.status) ? ` Last screen check: ${q.seen}` : ''}`;
+    q.reason = `Message ${q.id} waited for ${minutes(waitStart(q))} minutes. Automatic delivery stopped. ${reason}${q.seen && !['archived', 'parked'].includes(t.status) ? ` Last screen check: ${q.seen}` : ''}`;
   }
   write(taskId, items);
   for (const q of late) { tellSender(t, q, 'failed'); tellSupervisors(t, q.reason, q.id); }
@@ -461,7 +466,7 @@ export function deliveryWait(taskId: string): { reason: string; since: string; i
   }
   const r = recovery.read(taskId);
   if (r && (!r.confirmed || r.cleanupOnly) && !recovery.active.has(taskId) && !typing.has(taskId)) return { reason: r.reason, since: iso(r.at), id: 'text-recovery' };
-  const q = list(taskId).find(q => q.state === 'failed' || (q.state === 'queued' && Date.now() - Date.parse(q.queued) >= WARN_MS));
+  const q = list(taskId).find(q => q.state === 'failed' || (q.state === 'queued' && Date.now() - Date.parse(waitStart(q)) >= WARN_MS));
   if (q) return { reason: `Message ${q.id}: ${q.reason}`, since: q.queued, id: q.id };
   const d = inboxDelivery.openFor(taskId).find(d => d.blocked || Date.now() - Date.parse(d.queued) >= WARN_MS);
   if (d) return { reason: `Inbox file ${d.name}: ${d.problem || 'The agent has not received the notice.'}`, since: d.queued, id: `inbox-${d.name}` };
@@ -496,7 +501,7 @@ export function forView(taskId: string) {
   const t = store.get(taskId);
   const hook = t ? hookEvents(t) : null;
   const messages = known.has(taskId) ? open(list(taskId)).map(q => ({ id: q.id, kind: q.kind, from: sender(q.from), text: q.text.length > 300 ? q.text.slice(0, 300) + '…' : q.text, state: q.state as 'queued' | 'failed', reason: q.reason, queued: q.queued,
-    checks: q.checks || 0, seen: q.seen, checkedAt: q.checkedAt, tries: q.tries, late: Date.now() - Date.parse(q.queued) >= WARN_MS, ...(q.via ? { via: q.via } : {}), ...(hook ? { hook } : {}) })) : [];
+    checks: q.checks || 0, seen: q.seen, checkedAt: q.checkedAt, tries: q.tries, late: Date.now() - Date.parse(waitStart(q)) >= WARN_MS, ...(q.via ? { via: q.via } : {}), ...(hook ? { hook } : {}) })) : [];
   const notices = inboxDelivery.openFor(taskId).map(d => ({ id: d.name, kind: 'inbox' as const, from: 'Taskboard', text: `Inbox file ${d.name}`, state: 'queued' as const, reason: d.problem || 'Waiting for the agent.', queued: d.queued }));
   return [...messages, ...notices];
 }
@@ -516,45 +521,123 @@ const watching = new Set<string>();
 const reported = new Map<string, string>();
 const transcriptChecked = new Map<string, string>();
 
-// An exact user entry proves receipt. Assistant output and entries before the send cannot prove it.
-function confirmFromTranscript(t: Task) {
-  const items = list(t.id);
-  const uncertain = items.filter(q => q.state === 'failed' && /could not confirm|Submission is unknown/i.test(q.reason));
-  if (!uncertain.length || !t.transcript || typing.has(t.id) || recovery.active.has(t.id)) return;
+// The user entries of the agent transcript in its last MB, and the earliest time that this part covers (0: the whole
+// file). Null when the task has no transcript or it cannot be read.
+const normalize = (text: string) => text.replace(/\r?\n/g, ' ');
+function transcriptEntries(t: Task): { entries: { text: string; at: number }[]; from: number; version: string } | null {
+  if (!t.transcript) return null;
   try {
     const info = statSync(t.transcript), version = `${t.transcript}:${info.size}:${info.mtimeMs}`;
-    if (transcriptChecked.get(t.id) === version) return;
-    transcriptChecked.set(t.id, version);
     const fd = openSync(t.transcript, 'r'), start = Math.max(0, info.size - 1024 * 1024), buffer = Buffer.alloc(info.size - start);
     try { readSync(fd, buffer, 0, buffer.length, start); } finally { closeSync(fd); }
     const lines = buffer.toString('utf8').split('\n');
     if (start) lines.shift();
-    const normalize = (text: string) => text.replace(/\r?\n/g, ' ');
-    let changed = false;
+    const entries: { text: string; at: number }[] = [];
+    let from = start ? Infinity : 0;
     for (const line of lines) {
       let row: any; try { row = JSON.parse(line); } catch { continue; }
+      const at = Date.parse(row.timestamp || row.created_at || '');
+      if (Number.isFinite(at)) from = Math.min(from, at);
       const p = row.payload;
       const content = t.agent === 'codex' && row.type === 'response_item' && p?.type === 'message' && p.role === 'user' ? p.content
         : t.agent === 'claude' && row.type === 'user' && !row.isMeta ? row.message?.content
         : t.agent === 'codex' && row.type === 'event_msg' && p?.type === 'user_message' ? p.message
         : t.agent === 'antigravity' && row.type === 'USER_INPUT' ? row.content : undefined;
       const text = typeof content === 'string' ? content : Array.isArray(content) ? content.filter((c: any) => ['text', 'input_text'].includes(c.type)).map((c: any) => c.text || '').join('\n') : undefined;
-      const at = Date.parse(row.timestamp || row.created_at || '');
-      if (!text || !Number.isFinite(at)) continue;
-      const matches = uncertain.filter(q => q.state === 'failed' && at >= Date.parse(q.typingStartedAt || q.queued) && normalize(text) === normalize(q.text));
-      if (matches.length !== 1 || items.some(q => q.state === 'delivered' && q.deliveredAt === iso(at) && normalize(q.text) === normalize(text))) continue;
-      const q = matches[0];
-      Object.assign(q, { state: 'delivered', deliveredAt: iso(at), deliveredBy: 'confirmed by an exact user entry in the agent transcript' });
-      const pending = recovery.read(t.id);
-      if (pending && normalize(pending.text) === normalize(q.text))
-        recovery.write(t.id, { ...pending, confirmed: true, cleanupOnly: true, reason: 'The transcript confirms receipt. Cleanup waits for a safe input box.' });
-      changed = true;
+      if (text && Number.isFinite(at)) entries.push({ text: normalize(text), at });
     }
-    if (changed) {
-      write(t.id, items);
-      for (const q of uncertain) if (q.state === 'delivered') tellSender(t, q, 'delivered');
-    }
-  } catch { /* Keep the failure visible when the transcript cannot prove receipt. */ }
+    return { entries, from, version };
+  } catch { return null; }
+}
+// True when the transcript shows the text as a user entry at or after `since`, false when the transcript covers that
+// time and does not show it, null when Taskboard cannot tell.
+export function transcriptShows(t: Task, text: string, since: number): boolean | null {
+  const read = transcriptEntries(t);
+  if (!read) return null;
+  if (read.entries.some(e => e.at >= since && e.text === normalize(text))) return true;
+  return read.from <= since ? false : null;
+}
+
+// Failed messages whose submission Taskboard does not know. Before task 26 a message that stopped because of a
+// dashboard key said "Cleanup waits for a safe input box", and a transcript entry did not confirm it.
+const uncertainReason = /could not confirm|Submission is unknown|Cleanup waits for a safe input box/i;
+// An exact user entry proves receipt. Assistant output and entries before the send cannot prove it.
+function confirmFromTranscript(t: Task) {
+  const items = list(t.id);
+  const uncertain = items.filter(q => q.state === 'failed' && uncertainReason.test(q.reason));
+  if (!uncertain.length || !t.transcript || typing.has(t.id) || recovery.active.has(t.id)) return;
+  const read = transcriptEntries(t);
+  if (!read || transcriptChecked.get(t.id) === read.version) return;
+  transcriptChecked.set(t.id, read.version);
+  let changed = false;
+  for (const { text, at } of read.entries) {
+    const matches = uncertain.filter(q => q.state === 'failed' && at >= Date.parse(q.typingStartedAt || q.queued) && text === normalize(q.text));
+    if (matches.length !== 1 || items.some(q => q.state === 'delivered' && q.deliveredAt === iso(at) && normalize(q.text) === text)) continue;
+    const q = matches[0];
+    Object.assign(q, { state: 'delivered', deliveredAt: iso(at), deliveredBy: 'confirmed by an exact user entry in the agent transcript' });
+    const pending = recovery.read(t.id);
+    if (pending && normalize(pending.text) === normalize(q.text))
+      recovery.write(t.id, { ...pending, confirmed: true, cleanupOnly: true, reason: 'The transcript confirms receipt. Cleanup waits for a safe input box.' });
+    changed = true;
+  }
+  if (changed) {
+    write(t.id, items);
+    for (const q of uncertain) if (q.state === 'delivered') tellSender(t, q, 'delivered');
+  }
+}
+
+// Puts a message back in the queue at its place, so it is typed once more in the order it was sent.
+function requeue(t: Task, id: string, reason: string) {
+  const items = list(t.id); const q = items.find(x => x.id === id); if (!q) return;
+  if ((q.requeues || 0) >= MAX_REQUEUES) {
+    failOnce(t, id, `Taskboard put this message back in the queue ${MAX_REQUEUES} times after a cleanup, and it was not delivered. Use Type again on the dashboard.`);
+    return;
+  }
+  if (q.state === 'failed') q.warnedAt ||= iso(); // the sender heard of the failure, so tell it of the delivery
+  Object.assign(q, { state: 'queued', reason, requeuedAt: iso(), requeues: (q.requeues || 0) + 1 });
+  delete q.blockedAt;
+  write(t.id, items);
+}
+function failOnce(t: Task, id: string, reason: string) {
+  const items = list(t.id); const q = items.find(x => x.id === id); if (!q) return;
+  if (q.state === 'failed' && q.reason === reason) return;
+  Object.assign(q, { state: 'failed', blockedAt: iso(), reason, triedAt: iso() });
+  write(t.id, items);
+  tellSender(t, q, 'failed'); tellSupervisors(t, reason, q.id);
+}
+// What the watcher does with the message after recoverText ended a record of text that Taskboard typed without Enter.
+function afterCleanup(t: Task, entry: recovery.Recovery, result: 'retype' | 'emptied' | 'unknown' | 'mixed') {
+  const q = list(t.id).find(q => !closed(q) && normalize(q.text) === entry.text);
+  if (!q) return; // another sender (an inbox notice, a review) tries again by itself
+  const confirm = () => markTyped(t, q.id, true, undefined, 'confirmed by an exact user entry in the agent transcript');
+  if (result !== 'retype' && result !== 'mixed') {
+    const shows = transcriptShows(t, entry.text, entry.at - 1000);
+    if (shows) return confirm();
+    if (result === 'emptied' && shows === false) result = 'retype';
+  }
+  if (result === 'retype') {
+    if ((q.retries || 0) >= MAX_RETRIES && q.state === 'failed') return;
+    return requeue(t, q.id, 'Taskboard removed its unsent text from the input box. The message waits for its next typing try.');
+  }
+  if (result === 'mixed') return failOnce(t, q.id, `Taskboard typed this message into the input box of #${t.num} and did not press Enter, so the agent did not get it. The box now also holds other text, so Taskboard did not change it. Clear the input box in the terminal, then use Type again.`);
+  failOnce(t, q.id, `Taskboard typed this message into the input box of #${t.num} and did not press Enter. A key from a dashboard terminal reached the agent, and then the box was empty. Submission is unknown. Check the terminal, then use Type again if the agent did not get it.`);
+}
+
+// Messages that stopped before task 26 because a dashboard key was noted while Taskboard typed, or that waited behind
+// such a cleanup. When no cleanup record remains, each one is sent once more in order, or the user is told once.
+const legacyTyped = /Enter was not pressed[\s\S]*Cleanup waits for a safe input box/;
+const legacyBehind = /Automatic delivery stopped\. Message cleanup waits in #/;
+export function resumeStuck(t: Task) {
+  if (typing.has(t.id) || recovery.active.has(t.id) || recovery.read(t.id)) return;
+  for (const q of list(t.id)) {
+    if (q.state !== 'failed') continue;
+    if (legacyBehind.test(q.reason)) { requeue(t, q.id, 'The cleanup that this message waited for has ended. The message waits for its next typing try.'); continue; }
+    if (!legacyTyped.test(q.reason)) continue;
+    const shows = transcriptShows(t, q.text, Date.parse(q.typingStartedAt || q.queued) - 1000);
+    if (shows) { markTyped(t, q.id, true, undefined, 'confirmed by an exact user entry in the agent transcript'); continue; }
+    if (shows === false) { requeue(t, q.id, 'The agent transcript shows that the agent did not get this message. Its cleanup has ended, so the message waits for its next typing try.'); continue; }
+    failOnce(t, q.id, `Taskboard typed this message into the input box of #${t.num} and did not press Enter. The input box no longer holds it, and Taskboard cannot read the transcript. Submission is unknown. Check the terminal, then use Type again if the agent did not get it.`);
+  }
 }
 export async function tick() {
   if (ticking) return;
@@ -568,9 +651,10 @@ export async function tick() {
       watching.add(id);
       jobs.push((async () => {
         confirmFromTranscript(t);
+        const canType = !['archived', 'parked', 'suspended', 'stopped'].includes(t.status) && !t.openElsewhere;
+        if (canType) resumeStuck(t);
         warnLate(id);
         expireFailed(id);
-        const canType = !['archived', 'parked', 'suspended', 'stopped'].includes(t.status) && !t.openElsewhere;
         if (canType && recovery.read(id) && !typing.has(id)) {
           try {
             const entry = recovery.read(id)!;
@@ -589,6 +673,7 @@ export async function tick() {
                 tellSender(t, q, 'failed');
               } else enqueue(t, entry.text, 'taskboard', 'message', 'failed', reason);
             }
+            if (result === 'retype' || result === 'emptied' || result === 'unknown' || result === 'mixed') afterCleanup(t, entry, result);
           }
           catch (e) { if (!(e instanceof NotTyped)) throw e; }
         }

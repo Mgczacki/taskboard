@@ -474,3 +474,62 @@ test('a delivery with dropped Enter does not delay a different recipient', { tim
     assert.equal(boxText(slow), '', 'the slow task has no unsent text after its attempt');
   } finally { await tmux.killSession(slow.session); await tmux.killSession(ready.session); }
 });
+
+// Task 26: a key noted while Taskboard typed left the start of a message in the box, and every later message waited
+// behind "Cleanup waits for a safe input box" for hours. The watcher now removes only Taskboard's own text once the box
+// is quiet, and the queue types each message once, in order.
+test('after a key during typing, the partial text is removed and the messages arrive once, in order', { timeout: 60000 }, async () => {
+  const recovery = await import('../server/text-recovery.ts');
+  const t = await liveTask();
+  try {
+    await tmux.tmux('send-keys', '-t', `=${t.session}:`, '-l', 'Approved card');
+    await until(() => boxText(t) === 'Approved card');
+    const pane = (await tmux.tmux('display-message', '-p', '-t', `=${t.session}:`, '#{pane_id}:#{pane_pid}')).trim();
+    recovery.write(t.id, { text: 'Approved card message', session: t.session, pane, keyAt: terminalInput.lastKeyAt(t.session),
+      at: Date.now(), reason: 'Cleanup waits.', attempts: 0, entered: false });
+    terminalInput.noteKey(t.session); // the key that stopped the typing
+    const now = new Date().toISOString();
+    writeFileSync(join(store.taskDir(t.id), 'message-queue.json'), JSON.stringify([
+      { id: 'first', text: 'Approved card message', kind: 'message', from: 'taskboard', queued: now, state: 'queued', reason: 'Cleanup waits.', tries: 2, retries: 1 },
+      { id: 'second', text: 'Second message', kind: 'message', from: 'taskboard', queued: now, state: 'queued', reason: 'Waits behind the first.', tries: 1 },
+    ]));
+    queue.start(); queue.stop();
+    assert.equal(queue.takeForHook(t.id, 'Stop'), null, 'no hook takes a message while the cleanup waits');
+    await tick();
+    assert.equal(boxText(t), 'Approved card', 'nothing is removed while the box may still change');
+    await pause(3200);
+    await tick();
+    assert.ok(await until(() => submitted(t).length === 2), `submitted: ${JSON.stringify(submitted(t))}`);
+    assert.deepEqual(submitted(t), ['Approved card message', 'Second message']);
+    assert.equal(boxText(t), '');
+    assert.notEqual(recovery.read(t.id)?.confirmed, false, 'only the confirmed record of the last delivery can remain');
+    assert.equal(recovery.read(t.id)?.text ?? 'Second message', 'Second message');
+    assert.deepEqual(queue.list(t.id).map(q => q.state), ['delivered', 'delivered']);
+    await tick();
+    assert.equal(submitted(t).length, 2, 'no message is typed twice');
+  } finally { await tmux.killSession(t.session); }
+});
+
+test('a typed key from a person in the box with the partial text keeps it, and nothing is deleted', { timeout: 60000 }, async () => {
+  const recovery = await import('../server/text-recovery.ts');
+  const t = await liveTask();
+  try {
+    await tmux.tmux('send-keys', '-t', `=${t.session}:`, '-l', 'Approved card and my note');
+    await until(() => boxText(t) === 'Approved card and my note');
+    const pane = (await tmux.tmux('display-message', '-p', '-t', `=${t.session}:`, '#{pane_id}:#{pane_pid}')).trim();
+    recovery.write(t.id, { text: 'Approved card message', session: t.session, pane, keyAt: terminalInput.lastKeyAt(t.session),
+      at: Date.now(), reason: 'Cleanup waits.', attempts: 0, entered: false });
+    terminalInput.noteKey(t.session);
+    writeFileSync(join(store.taskDir(t.id), 'message-queue.json'), JSON.stringify([
+      { id: 'mixed', text: 'Approved card message', kind: 'message', from: 'taskboard', queued: new Date().toISOString(), state: 'queued', reason: 'Cleanup waits.', tries: 2, retries: 1 },
+    ]));
+    queue.start(); queue.stop();
+    await tick(); await pause(3200); await tick();
+    const q = queue.list(t.id)[0];
+    assert.equal(q.state, 'failed');
+    assert.match(q.reason, /did not press Enter[\s\S]*also holds other text/);
+    assert.equal(boxText(t), 'Approved card and my note');
+    assert.deepEqual(submitted(t), []);
+    assert.equal(recovery.read(t.id), undefined, 'the record ends, so later messages do not wait for it');
+  } finally { await tmux.killSession(t.session); }
+});

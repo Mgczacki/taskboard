@@ -33,6 +33,12 @@
 // in the box made every later message wait behind it as a "draft" (task 271).
 // Before removing an unsent message, Taskboard retries Enter at most twice, after 3 s with the same box text.
 // Each retry checks for questions and dashboard keys. A hidden box does not prove that the message was submitted.
+//
+// Task 26: when Taskboard cannot remove its text at once and Enter was not pressed (a key reached the pane, or a
+// question showed), the record in text-recovery.json has entered false and the caller gets CleanupPending. The watcher
+// (recoverText) waits until the box and the keys are quiet for 3 s. When the box then shows only Taskboard's text, or
+// the start of it, the watcher removes it and the queue types the message again. It never presses Enter for such a
+// record. Text that a person added stays in the box, and the message fails once with a reason the dashboard shows.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as tmux from './tmux.ts';
@@ -140,6 +146,12 @@ export class NotTyped extends Error {
   constructor(readonly reason: string, readonly state: BoxState | 'busy' | 'retry') { super(`${reason} Nothing was typed.`); }
 }
 export class DeliveryUnconfirmed extends Error {}
+// Thrown when Taskboard typed a part or all of the message, did not press Enter, and could not remove the text at once.
+// The agent did not get the message. The watcher (recoverText) removes Taskboard's own text when the box is quiet, and
+// the caller keeps the message for one more typing try. A retry, so the queue counts it against MAX_RETRIES.
+export class CleanupPending extends NotTyped {
+  constructor(reason: string) { super(reason, 'retry'); this.message = reason; }
+}
 // Why a screen does not take a message now, or null when its input box is empty.
 export function notReadyReason(screen: string, agent: PromptAgent, name: string, num: number): NotTyped | null {
   const state = boxState(screen, agent);
@@ -281,6 +293,7 @@ async function typeMessage(io: DeliverIO, t: Target, text: string, agent: Prompt
     const enteredBox = squash(inputBox(plainText(screen), agent)!);
     const unchanged = (screen: string) => holdsText(screen, text, agent, pasted) && squash(inputBox(plainText(screen), agent)!) === enteredBox;
     entry.box = enteredBox;
+    entry.entered = true;
     if (t.id) recovery.write(t.id, entry);
     await io.tmux('send-keys', '-t', target, 'Enter');
     const unconfirmed = () => new Error(`Taskboard could not confirm that the message to ${name} in #${t.num} was submitted. Enter was pressed. Check the terminal before sending again.`);
@@ -325,6 +338,17 @@ async function typeMessage(io: DeliverIO, t: Target, text: string, agent: Prompt
     if (!wrote) { if (t.id) recovery.write(t.id, undefined); throw error; }
     const reason = error instanceof Error ? error.message : String(error);
     const cleared = await clearBox(io, t, agent, [...text].length + 10, ours).catch(() => false);
+    if (!entry.entered) {
+      // Enter was not pressed, so the agent did not get the message: it can be typed again without a duplicate.
+      const why = reason.replace(` ${partly}`, '');
+      if (cleared) {
+        if (t.id) recovery.write(t.id, undefined);
+        throw new NotTyped(`${why} Taskboard removed its text from the box and tries again.`, 'retry');
+      }
+      const wait = `${why} Enter was not pressed. Taskboard removes its own text when the input box of #${t.num} shows only that text and nobody typed for 3 s, then types the message again.`;
+      if (t.id) recovery.write(t.id, { ...entry, entered: false, reason: wait });
+      throw new CleanupPending(wait);
+    }
     if (cleared) {
       if (t.id) recovery.write(t.id, undefined);
       // An uncertain Enter can already have submitted the message. Never type it again automatically.
@@ -336,7 +360,14 @@ async function typeMessage(io: DeliverIO, t: Target, text: string, agent: Prompt
 }
 
 // The queue watcher calls this after delivery ends. No hook or new message may bypass unfinished cleanup.
-export async function recoverText(t: Target, io: DeliverIO = realIO): Promise<'submitted' | 'cleared' | void> {
+// Results: 'submitted' (a watcher Enter submitted the message), 'cleared' (the watcher removed unsubmitted text after
+// its retries). For a record with entered false (Taskboard never pressed Enter): 'retype' (the watcher removed
+// Taskboard's own text, so the agent did not get the message and it can be typed again), 'emptied' (the box became
+// empty and no dashboard key reached the pane: the caller checks the transcript before it types again), 'unknown' (the
+// box became empty after a key: a person may have submitted or deleted the text), 'mixed' (the box holds other text
+// with or instead of Taskboard's text, and Taskboard does not change it).
+export type Recovered = 'submitted' | 'cleared' | 'retype' | 'emptied' | 'unknown' | 'mixed';
+export async function recoverText(t: Target, io: DeliverIO = realIO): Promise<Recovered | void> {
   if (!t.id || recovery.active.has(t.id)) return;
   const entry = recovery.read(t.id);
   if (!entry) return;
@@ -345,12 +376,33 @@ export async function recoverText(t: Target, io: DeliverIO = realIO): Promise<'s
   const save = (reason: string) => recovery.write(t.id!, { ...entry, reason });
   const pane = (await io.tmux('display-message', '-p', '-t', '=' + t.session + ':', '#{pane_id}:#{pane_pid}')).trim();
   const screen = await io.capture(t.session);
+  // The box shows only text that Taskboard typed: the whole message (or its paste placeholder), or the start of it.
+  const ours = (s: string) => {
+    if (holdsText(s, entry.text, agent, entry.text.length > TYPE_MAX)) return !entry.box || squash(inputBox(plainText(s), agent) || '') === entry.box;
+    const box = inputBox(plainText(s), agent);
+    const content = box && MARK[agent].test(box) ? squash(box).slice(1) : '';
+    return !!content && squash(entry.text).startsWith(content);
+  };
+  // A key that reached the pane after the record does not prove that a person changed the box (task 26: a focus report
+  // from a click on the dashboard counted as a key, and cleanup waited for hours). When the box still shows only
+  // Taskboard's text, and the box and the keys were quiet for DRAFT_QUIET_MS, the text is Taskboard's: the key time
+  // of now becomes the new base. A person who typed into the box changed it, so their text is never taken for ours.
+  const keyed = io.lastKeyAt(t.session) !== entry.keyAt;
+  const quiet = draftQuiet(t.session, screen, agent, io);
+  if (keyed && quiet && entry.session === t.session && entry.pane === pane && ours(screen)) {
+    entry.keyAt = io.lastKeyAt(t.session);
+    recovery.write(t.id, entry);
+  }
   const state = boxState(screen, agent, io.lastKeyAt(t.session) === entry.keyAt &&
     holdsText(screen, entry.text, agent, entry.text.length > TYPE_MAX));
   if (entry.session !== t.session || entry.pane !== pane) {
     if (state === 'empty') recovery.write(t.id, undefined);
     else recovery.write(t.id, { ...entry, exhausted: true, reason: 'The agent session changed. Submission is unknown. Review the message before retrying.' });
     return;
+  }
+  if (state === 'empty' && entry.entered === false) {
+    recovery.write(t.id, undefined);
+    return entry.confirmed ? undefined : keyed ? 'unknown' : 'emptied';
   }
   if (state === 'empty') {
     if (!entry.confirmed || entry.cleanupOnly || io.now() - entry.at >= 60_000) recovery.write(t.id, undefined);
@@ -359,7 +411,20 @@ export async function recoverText(t: Target, io: DeliverIO = realIO): Promise<'s
   }
   if (entry.exhausted) return;
   if (state === 'question' || state === 'no-box') { save(`Cleanup waits: ${state === 'question' ? 'the agent shows a question or dialog' : 'the input box is hidden'}.`); return; }
-  if (io.lastKeyAt(t.session) !== entry.keyAt || !draftQuiet(t.session, screen, agent, io)) {
+  if (entry.entered === false) {
+    // Enter was never pressed: remove only Taskboard's text, and never press Enter here. The queue types it again.
+    if (!quiet) { save('Cleanup waits: a person typed or the input box changed.'); return; }
+    const mine = (s: string) => io.lastKeyAt(t.session) === entry.keyAt && ours(s);
+    if (mine(screen)) {
+      if (await clearBox(io, t, agent, [...entry.text].length + 10, mine)) { recovery.write(t.id, undefined); return entry.confirmed ? undefined : 'retype'; }
+      save('Cleanup waits: Taskboard could not empty the input box.'); return;
+    }
+    // Other text is in the box, and nobody changed it for 3 s. Taskboard cannot remove only its own part. The record
+    // ends, so it blocks no later message: the box text counts as a draft (saved and put back around each message).
+    recovery.write(t.id, undefined);
+    return entry.confirmed ? undefined : 'mixed';
+  }
+  if (io.lastKeyAt(t.session) !== entry.keyAt || !quiet) {
     save('Cleanup waits: a person typed or the input box changed.'); return;
   }
   const same = (s: string) => io.lastKeyAt(t.session) === entry.keyAt &&
@@ -439,7 +504,7 @@ async function aroundDraft(io: DeliverIO, t: Target, text: string, agent: Prompt
     let result: Delivered | undefined, failure: unknown;
     try { result = await typeMessage(io, t, text, agent); } catch (e) { failure = e; }
     // after a failure that left text in the box, the draft cannot go back without mixing with it
-    const back = failure && !(failure instanceof NotTyped) ? false : await putDraftBack(io, t, agent, draft).catch(() => false);
+    const back = failure && (!(failure instanceof NotTyped) || failure instanceof CleanupPending) ? false : await putDraftBack(io, t, agent, draft).catch(() => false);
     const warning = back ? undefined : `Taskboard took a draft out of the input box of ${name} in #${t.num} to type a message, and could not put it back as it was.${kept || ' Taskboard could not save it.'}`;
     if (failure) {
       if (warning && failure instanceof Error) failure.message += ` ${warning}`;
