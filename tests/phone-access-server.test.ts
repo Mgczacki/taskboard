@@ -105,8 +105,8 @@ test('a paired phone counts as the dashboard, and nothing else gets through the 
     assert.equal((await phoneReq('/api/phone/code', { body: {}, headers: withCookie })).status, 403, 'a paired phone cannot make a pairing code');
 
     // ---------- 4. the event socket ----------
-    const open = (headers: Record<string, string>) => new Promise<string>(resolve => {
-      const ws = new WebSocket(`ws://127.0.0.1:${phonePort}/ws/events`, { headers });
+    const open = (headers: Record<string, string>, path = '/ws/events') => new Promise<string>(resolve => {
+      const ws = new WebSocket(`ws://127.0.0.1:${phonePort}${path}`, { headers });
       ws.on('message', m => { resolve(JSON.parse(m.toString()).type); ws.close(); });
       ws.on('unexpected-response', (_q, r) => resolve(`HTTP ${r.statusCode}`));
       ws.on('error', e => resolve(`error ${e.message}`));
@@ -115,6 +115,10 @@ test('a paired phone counts as the dashboard, and nothing else gets through the 
     assert.equal(await open({ ...ts, ...withCookie, origin: 'https://evil.example' }), 'HTTP 403');
     assert.equal(await open({ ...ts, ...withCookie, origin: ORIGIN }), 'hello');
     assert.equal(await open({ ...ts, ...withCookie }), 'HTTP 403', 'a socket without an origin');
+    // the browser view of a task (PhoneBrowser.tsx): only a paired phone, and never the agent's DevTools address
+    assert.equal(await open({ ...ts, origin: ORIGIN }, '/ws/browser?id=t1&size=keep'), 'HTTP 401');
+    assert.equal(await open({ ...ts, ...withCookie, origin: ORIGIN }, '/ws/browser?id=t1&size=keep'), 'state');
+    assert.match(await open({ ...ts, ...withCookie, origin: ORIGIN }, '/ws/cdp/t1?key=x'), /^HTTP 40|^error/);
 
     // ---------- 5. push subscription, revoke, forget ----------
     assert.equal((await phoneReq('/api/phone/push', { body: { subscription: { endpoint: 'http://127.0.0.1:4317/api/restart', keys: { p256dh: 'a', auth: 'b' } } }, headers: withCookie })).status, 400);

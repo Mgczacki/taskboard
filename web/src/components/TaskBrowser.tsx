@@ -28,13 +28,13 @@ import { createRoot } from 'react-dom/client';
 import type { BrowserStatus, BrowserTab } from '../api';
 import { api } from '../api';
 import { mb } from '../runtimeText';
-import { countMessage } from '../perfStats';
 import { hit, keyLabel, keysText, useKeymap } from '../keys';
 import { wheelBatch } from '../browserWheel';
 import { SigninDialog, SigninNote, SigninWindowNote, useSharing, type SigninMode } from './BrowserSignins';
 import { isApp, useAppWindow } from '../appWindow';
 import { clampFloat, keepOnScreen, startFloatDrag } from '../floatWindow';
 import { PopoutWindow } from './PopoutWindow';
+import { AgentPointer, AgentStrip, Favicon, I, Icon, TabList, siteOf, tabName, urlParts, useBrowserView, type SoundCheck } from './browserView';
 
 // ---------- which browsers are popped out ----------
 // Pop out opens the view in its own window (/?browser=<id>, BrowserWindowPage below; an app window in the desktop app).
@@ -118,47 +118,12 @@ function FloatBrowser({ id, title, sub, close, host, autostart }: { id: string; 
   );
 }
 
-// ---------- icons (24 x 24 paths, drawn with the text colour) ----------
-const I = {
-  back: 'M15 6l-6 6 6 6', forward: 'M9 6l6 6-6 6', reload: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6', stop: 'M6 6l12 12M18 6L6 18',
-  plus: 'M12 5v14M5 12h14', close: 'M7 7l10 10M17 7L7 17', lock: 'M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z', info: 'M12 8h.01M11 12h1v5h1M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
-  globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9M12 3C9.5 5.6 8.2 8.6 8.2 12s1.3 6.4 3.8 9',
-  sound: 'M5 9v6h4l5 4V5L9 9H5zM17 9a4 4 0 0 1 0 6M19.5 6.5a8 8 0 0 1 0 11', muted: 'M5 9v6h4l5 4V5L9 9H5zM17 9l5 6M22 9l-5 6', unverified: 'M5 9v6h4l5 4V5L9 9H5zM19 6v8M19 18h.01',
-  popout: 'M14 4h6v6M20 4l-8 8M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5', power: 'M12 3v8M7.1 6.3a7 7 0 1 0 9.8 0',
-  more: 'M5 12h.5M12 12h.5M19 12h.5', down: 'M6 9l6 6 6-6', canvas: 'M4 5h16v14H4zM4 13h16',
-  grow: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', shrink: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5', copy: 'M9 9h10v11H9zM5 15V4h10',
-};
-function Icon({ d, size = 16, weight = 2 }: { d: string; size?: number; weight?: number }) {
-  return <svg className="bw-svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={weight} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
-}
-
-// The page icon from Chrome's tab list, or the first letter of the site when the page has none or it fails to load.
-function Favicon({ tab }: { tab: BrowserTab }) {
-  const [bad, setBad] = useState(false);
-  useEffect(() => setBad(false), [tab.faviconUrl]);
-  const host = siteOf(tab.url);
-  if (tab.faviconUrl && !bad) return <img className="bw-fav" src={tab.faviconUrl} alt="" referrerPolicy="no-referrer" onError={() => setBad(true)} />;
-  return host ? <span className="bw-fav letter">{host[0].toUpperCase()}</span> : <span className="bw-fav"><Icon d={I.globe} size={14} /></span>;
-}
-const siteOf = (url: string) => { try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? u.hostname.replace(/^www\./, '') : ''; } catch { return ''; } };
-
-// The address as Chrome shows it when the field is not focused: the host in full colour, the rest dimmed.
-function urlParts(url: string): { scheme: string; host: string; rest: string; secure: boolean | null } {
-  try {
-    const u = new URL(url);
-    if (!/^https?:$/.test(u.protocol)) return { scheme: '', host: '', rest: url, secure: null };
-    return { scheme: u.protocol === 'http:' ? 'http://' : '', host: u.host, rest: (u.pathname === '/' ? '' : u.pathname) + u.search + u.hash, secure: u.protocol === 'https:' };
-  } catch { return { scheme: '', host: '', rest: url, secure: null }; }
-}
-
 // ---------- the view ----------
 const MOD = (e: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
 const BUTTON = ['left', 'middle', 'right'] as const;
 // the copy, cut and paste keys of this computer: Cmd on a Mac, Ctrl elsewhere
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const clipKey = (e: React.KeyboardEvent) => (IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && ['v', 'c', 'x'].includes(e.key.toLowerCase());
-// the CSS cursor keywords that the page can report ('cursor' from the server); other values show the arrow
-const CURSORS = new Set(['default', 'pointer', 'text', 'vertical-text', 'move', 'grab', 'grabbing', 'crosshair', 'help', 'wait', 'progress', 'not-allowed', 'no-drop', 'copy', 'alias', 'cell', 'context-menu', 'zoom-in', 'zoom-out', 'none', 'all-scroll', 'col-resize', 'row-resize', 'n-resize', 'e-resize', 's-resize', 'w-resize', 'ne-resize', 'nw-resize', 'se-resize', 'sw-resize', 'ew-resize', 'ns-resize', 'nesw-resize', 'nwse-resize']);
 
 // onCanvas: the task panel passes it, so the More menu can show the browser in the task's Canvas window
 // remote: the name of the machine that runs the task, for the browser of a task on another machine (browser-forward.ts)
@@ -175,60 +140,26 @@ export function BrowserView({ id, title = '', autostart = false, floating = fals
 }
 
 function Live({ id, title, autostart, floating, archived, isTemplate, onCanvas, remote }: { id: string; title: string; autostart: boolean; floating: boolean; archived: boolean; isTemplate: boolean; onCanvas?: () => void; remote?: string }) {
-  const [tabs, setTabs] = useState<BrowserTab[]>([]);
-  const [active, setActive] = useState('');
-  const [state, setState] = useState<BrowserStatus | null>(null);
-  const [running, setRunning] = useState<boolean | null>(null);
-  const [agents, setAgents] = useState(0);
-  const [followAgent, setFollowAgent] = useState(false);
-  const followRef = useRef(false);
-  const [muted, setMuted] = useState<boolean | null>(null);
-  const [soundCheck, setSoundCheck] = useState<SoundCheck>({ state: null });
-  const [nav, setNav] = useState({ loading: false, canBack: false, canForward: false });
-  const [err, setErr] = useState('');
-  const [flash, setFlash] = useState('');
+  const view = useBrowserView(id, { autostart });
+  const { tabs, active, activeTab, state, setState, running, agents, muted, setMuted, soundCheck, setSoundCheck, nav, err, setErr, flash, note, framed,
+    cursor, offers, setOffers, agentEvt, ask, askNote, setAskNote, askDone, userAt, scale, inWindow, switching, unsent, setUnsent, widget, setWidget,
+    menu, setMenu, chooser, setChooser, downloads, setDownloads, tip, setTip, autoSwitch, followAgent, followRef, select,
+    dialog, promptText, setPromptText, answer, back, forward, reload, send, selection, peek, canvas, screen, frameSize, onActive } = view;
   const [addr, setAddr] = useState('');
   const [editing, setEditing] = useState(false);
-  const [framed, setFramed] = useState(false);
   const [pop, setPop] = useState<'tabs' | 'menu' | null>(null);
-  const [promptText, setPromptText] = useState('');
-  const [cursor, setCursor] = useState('default');
   const [signin, setSignin] = useState<SigninMode | null>(null);
   const [told, setTold] = useState('');
-  // autoNote: the last switch that the server made by itself. offers: new tabs that did not take the view.
+  // autoNote: the last switch that the server made by itself
   const [autoNote, setAutoNote] = useState<{ id: string; from: string; reason: string } | null>(null);
-  const [offers, setOffers] = useState<string[]>([]);
-  // What the agent did last ('agent' from the server, AgentEvent in server/task-browser.ts), and its request for help.
-  // userAt: the time of the user's last input in this view, so the strip can say that both act on the page.
-  const [agentEvt, setAgentEvt] = useState<AgentEvt | null>(null);
-  const [ask, setAsk] = useState<{ reason: string; at: string } | null>(null);
-  const [askNote, setAskNote] = useState('');
-  const userAt = useRef(0);
-  // the pixels for each point of the running browser (scale) and the ones that a start would use now (wantScale)
-  const [scale, setScale] = useState({ now: 1, want: 1 });
-  // Open in a window (server/task-browser.ts setWindow): inWindow while the browser is a normal Chrome window on this
-  // computer; switching while a change runs; unsent when the pages have text that a change would lose (the view asks).
-  const [inWindow, setInWindow] = useState(false);
-  const [switching, setSwitching] = useState<boolean | null>(null);
-  const [unsent, setUnsent] = useState<{ on: boolean; fields: number } | null>(null);
   const windowable = !remote && !isTemplate && id !== 'template' && !archived;
-  // The parts of the page that headless Chrome does not draw (WIDGETS in server/task-browser.ts): the view draws a
-  // select list (widget kind 'select'), opens a picker of its own browser (kind 'input'), shows a context menu (menu),
-  // asks for files for the page's file chooser (chooser), and lists downloads.
-  const [widget, setWidget] = useState<Widget | null>(null);
-  const [menu, setMenu] = useState<PageMenu | null>(null);
-  const [chooser, setChooser] = useState<{ multiple: boolean } | null>(null);
-  const [downloads, setDownloads] = useState<DownloadItem[]>([]);
   const [dropping, setDropping] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
-  // tip: the title of the element under the mouse ('title' from the server), shown after TIP_MS like a tooltip
-  const [tip, setTip] = useState<{ text: string; x: number; y: number; at: number } | null>(null);
   // Zoom (Cmd or Ctrl with +, - and 0): the page gets a viewport of the view's size divided by the zoom, as with
   // Chrome's page zoom, and the view draws the frames to its own size. zoomRef is read by sendSize.
   const [zoom, setZoom] = useState(1);
   const zoomRef = useRef(1);
   const toWindow = (on: boolean, force = false) => { setPop(null); setUnsent(null); send({ type: 'window', on, force }); };
-  const [autoSwitch, setAutoSwitch] = useState({ on: true, own: false });
   const [sharing, reloadSharing] = useSharing(id, isTemplate || archived, running);
   const setShared = (on: boolean) => api.signinShared(id, on).then(() => { reloadSharing(); setTold(on ? 'This browser gets shared sign-ins again.' : 'This browser gets no shared sign-ins now. It keeps the sign-ins it has: Reset gives an empty profile.'); }).catch(e => setErr(String(e.message || e)));
   const signinParts = !isTemplate && !archived && <>
@@ -236,8 +167,6 @@ function Live({ id, title, autostart, floating, archived, isTemplate, onCanvas, 
     {told && <div className="banner bw-signins">{told} <button className="btn ghost" onClick={() => setTold('')}>OK</button></div>}
     {signin && <SigninDialog id={id} mode={signin} onClose={() => setSignin(null)} onDone={text => { setSignin(null); setTold(text); reloadSharing(); }} />}
   </>;
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const screen = useRef<HTMLDivElement>(null);
   // Keys: a hidden text field in the view has the focus, so the system's IME, dead keys, the emoji picker and dictation
   // have a text field to work in. A key that one of them takes (composition) is left to the field, and its text goes to
   // the page as a composition ('ime') and then as committed text ('text'). Every other key goes as a key event.
@@ -245,127 +174,17 @@ function Live({ id, title, autostart, floating, archived, isTemplate, onCanvas, 
   const composing = useRef(false);
   const [kbAt, setKbAt] = useState({ x: 0, y: 0 });
   const urlInput = useRef<HTMLInputElement>(null);
-  const frameSize = useRef({ w: 1280, h: 800 });
-  const ws = useRef<WebSocket | null>(null);
-  const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const autoNoteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const root = useRef<HTMLDivElement>(null);
   // drafts: an address that the user typed into the address bar and did not go to, for each tab (with the tab's address
   // at that time). backTo: the tab that Go back returns to, so the view can give its draft the focus again.
   const drafts = useRef(new Map<string, { text: string; url: string }>());
   const backTo = useRef('');
-  const onActive = useRef<(id: string, auto?: { from: string; reason: string }) => void>(() => {});
-  const selection = useRef(''), peekTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const peek = () => { clearTimeout(peekTimer.current); peekTimer.current = setTimeout(() => send({ type: 'copy', peek: true }), 120); };
-  // Frames: createImageBitmap decodes one JPEG at a time off the main thread. A frame that comes during a decode waits
-  // (next), and a newer frame replaces it. The canvas draws the newest decoded frame once in each animation frame.
-  // Each frame is reported ('drawn') when its decode ends or when a newer frame replaces it: the server sends at most
-  // two frames that the view did not report, so frames never queue up here while the main thread is busy (back
-  // pressure in server/task-browser.ts). gen: clearFrames() makes the frames that are still in a decode old.
-  const frames = useRef({ shown: false, decoding: false, next: null as Blob | null, bitmap: null as ImageBitmap | null, raf: 0, gen: 0 });
-  const drawn = () => send({ type: 'drawn' });
-  const decode = (b: Blob) => {
-    const f = frames.current, gen = f.gen;
-    f.decoding = true;
-    const done = (bm: ImageBitmap | null) => {
-      f.decoding = false;
-      drawn();
-      if (bm && gen === f.gen) {
-        f.bitmap?.close();
-        f.bitmap = bm;
-        if (!f.raf) f.raf = requestAnimationFrame(paint);
-      } else bm?.close(); // a frame that does not decode: the next one replaces it
-      const n = f.next; f.next = null;
-      if (n) decode(n);
-    };
-    createImageBitmap(b).then(done, () => done(null));
-  };
-  const paint = () => {
-    const f = frames.current, c = canvas.current, bm = f.bitmap;
-    f.raf = 0; f.bitmap = null;
-    if (!bm) return;
-    if (c) {
-      if (c.width !== bm.width || c.height !== bm.height) { c.width = bm.width; c.height = bm.height; }
-      c.getContext('2d')?.drawImage(bm, 0, 0);
-    }
-    bm.close();
-    if (c && !f.shown) { f.shown = true; setFramed(true); setRunning(true); }
-  };
-  const showFrame = (b: Blob) => {
-    const f = frames.current;
-    if (!f.decoding) decode(b);
-    else { if (f.next) drawn(); f.next = b; }
-  };
-  const clearFrames = () => {
-    const f = frames.current;
-    f.shown = false; f.gen++;
-    if (f.next) { f.next = null; drawn(); }
-    f.bitmap?.close(); f.bitmap = null;
-    const c = canvas.current; c?.getContext('2d')?.clearRect(0, 0, c.width, c.height);
-  };
-  useEffect(() => () => { const f = frames.current; cancelAnimationFrame(f.raf); f.bitmap?.close(); }, []);
-  const send = (m: object) => { if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify(m)); };
-  const note = (text: string) => { setFlash(text); clearTimeout(flashTimer.current); flashTimer.current = setTimeout(() => setFlash(''), 1600); };
-
-  useEffect(() => {
-    let closed = false, retry: ReturnType<typeof setTimeout> | undefined;
-    const connect = () => {
-      const s = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/browser?id=${encodeURIComponent(id)}${autostart ? '&start=1' : ''}`);
-      ws.current = s;
-      s.binaryType = 'blob';
-      s.onmessage = ev => {
-        countMessage(ev.data);
-        // a binary message is one JPEG frame of the page
-        if (ev.data instanceof Blob) { showFrame(ev.data); return; }
-        const m = JSON.parse(ev.data);
-        if (m.type === 'frameSize') frameSize.current = { w: m.w, h: m.h };
-        // the server sends the tabs every second: an unchanged list keeps the old array, so the view does not draw again
-        else if (m.type === 'agent') setAgentEvt({ ...m, seen: Date.now() });
-        else if (m.type === 'followAgent') { followRef.current = !!m.on; setFollowAgent(!!m.on); }
-        else if (m.type === 'ask') setAsk(m.ask || null);
-        else if (m.type === 'widget') { setMenu(null); setWidget(m); }
-        else if (m.type === 'menu') { setWidget(null); setMenu(m); }
-        else if (m.type === 'fileChooser') setChooser({ multiple: !!m.multiple });
-        else if (m.type === 'download') setDownloads(prev => [...prev.filter(d => d.guid !== m.guid), m].slice(-20));
-        else if (m.type === 'windowUnsent') setUnsent({ on: !!m.on, fields: m.fields || 0 });
-        else if (m.type === 'windowSwitching') { setSwitching(!!m.on); setTimeout(() => setSwitching(null), 20000); }
-        else if (m.type === 'tabs') { setInWindow(prev => { const w = !!m.window; if (w !== prev) setSwitching(null); return w; }); if (typeof m.scale === 'number') setScale(prev => prev.now === m.scale && prev.want === m.wantScale ? prev : { now: m.scale, want: m.wantScale || 1 }); setAsk(prev => JSON.stringify(prev) === JSON.stringify(m.ask || null) ? prev : m.ask || null); setTabs(prev => JSON.stringify(prev) === JSON.stringify(m.tabs) ? prev : m.tabs); setRunning(true); setAgents(m.agents || 0); setMuted(m.muted ?? null); setSoundCheck(prev => prev.state === (m.soundState ?? null) && prev.reason === m.soundReason ? prev : { state: m.soundState ?? null, reason: m.soundReason }); setErr(''); setAutoSwitch(prev => prev.on === (m.autoSwitch !== false) && prev.own === !!m.autoSwitchOwn ? prev : { on: m.autoSwitch !== false, own: !!m.autoSwitchOwn }); }
-        else if (m.type === 'active') onActive.current(m.id, m.auto);
-        else if (m.type === 'offer') setOffers(prev => [...prev.filter(x => x !== m.id), m.id]);
-        else if (m.type === 'title') setTip(m.title ? { text: m.title, x: m.x, y: m.y, at: Date.now() } : null);
-        else if (m.type === 'cursor') setCursor(CURSORS.has(m.cursor) ? m.cursor : 'default');
-        else if (m.type === 'nav') setNav({ loading: !!m.loading, canBack: !!m.canBack, canForward: !!m.canForward });
-        else if (m.type === 'copied') {
-          const text = typeof m.text === 'string' ? m.text : '';
-          // a copy that came before the kept selection was fresh: write the fresh text (the key press still allows it)
-          if (!m.peek && text && text !== selection.current) navigator.clipboard?.writeText(text).then(() => note('Copied'), () => {});
-          selection.current = text;
-        }
-        else if (m.type === 'state') { setRunning(m.running); setState(m); setMuted(m.muted ?? null); setSoundCheck({ state: m.soundState ?? null, reason: m.soundReason }); if (!m.running) { setTabs([]); setActive(''); setFramed(false); clearFrames(); } }
-        else if (m.type === 'error') setErr(m.message);
-      };
-      s.onopen = () => { send({ type: 'hello', acks: true, dpr: devicePixelRatio, followAgent: followRef.current }); send({ type: 'visible', on: shown.current }); sendSize(); };
-      s.onclose = () => { if (!closed) retry = setTimeout(connect, 2000); };
-    };
-    connect();
-    return () => { closed = true; clearTimeout(retry); clearTimeout(flashTimer.current); clearTimeout(autoNoteTimer.current); clearTimeout(peekTimer.current); ws.current?.close(); };
-  }, [id]);
-
-  // The server streams frames only while the view is on the screen: the page is visible (not a background tab, not a
-  // minimized window) and the view intersects the viewport (not display: none, not scrolled out of a Canvas).
-  const shown = useRef(true);
-  useEffect(() => {
-    const el = screen.current; if (!el) return;
-    let inView = true;
-    const report = () => { const on = inView && document.visibilityState === 'visible'; if (on !== shown.current) { shown.current = on; send({ type: 'visible', on }); } };
-    const io = new IntersectionObserver(es => { inView = es[es.length - 1].isIntersecting; report(); });
-    io.observe(el);
-    document.addEventListener('visibilitychange', report);
-    return () => { io.disconnect(); document.removeEventListener('visibilitychange', report); };
-  }, [running]);
+  useEffect(() => () => clearTimeout(autoNoteTimer.current), []);
 
   // the page's viewport is the size of this view, so a frame fills it without bars
   const sendSize = () => { const r = screen.current?.getBoundingClientRect(), z = zoomRef.current; if (r && r.width > 100 && r.height > 100) send({ type: 'size', w: r.width / z, h: r.height / z }); };
+  view.onOpen.current = sendSize;
   const setZoomTo = (z: number) => { const n = Math.round(Math.min(3, Math.max(0.5, z)) * 100) / 100; zoomRef.current = n; setZoom(n); sendSize(); note(`Zoom ${Math.round(n * 100)}%`); };
   const zoomStep = (d: number) => { const i = ZOOMS.findIndex(x => x >= zoomRef.current - 0.001); setZoomTo(d === 0 ? 1 : ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, (i < 0 ? ZOOMS.length - 1 : i) + d))]); };
   useEffect(() => {
@@ -376,7 +195,6 @@ function Live({ id, title, autostart, floating, archived, isTemplate, onCanvas, 
     return () => { ro.disconnect(); clearTimeout(timer); };
   }, [running]);
 
-  const activeTab = tabs.find(t => t.id === active);
   // The view shows another tab. A half typed address stays with the old tab. After a switch by the server, the keys and
   // the mouse go to the new tab: the focus moves from the address bar to the page, but only when it was in this view.
   onActive.current = (next, auto) => {
@@ -390,8 +208,6 @@ function Live({ id, title, autostart, floating, archived, isTemplate, onCanvas, 
       if (next === backTo.current && draft) { setAddr(draft.text); setTimeout(() => { const el = urlInput.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 0); }
       backTo.current = '';
     }
-    setActive(next);
-    setOffers(prev => prev.includes(next) ? prev.filter(x => x !== next) : prev);
     if (auto && !followRef.current) {
       setAutoNote({ id: next, ...auto });
       clearTimeout(autoNoteTimer.current); autoNoteTimer.current = setTimeout(() => setAutoNote(null), 10000);
@@ -404,16 +220,12 @@ function Live({ id, title, autostart, floating, archived, isTemplate, onCanvas, 
     if (d && d.url !== (activeTab?.url || '')) drafts.current.delete(active);
     setAddr(drafts.current.get(active)?.text ?? (activeTab?.url === 'about:blank' ? '' : activeTab?.url || ''));
   }, [active, activeTab?.url, editing]);
-  const dialog = activeTab?.dialog;
-  useEffect(() => { setPromptText(dialog?.defaultPrompt || ''); }, [active, dialog?.type, dialog?.message]);
-  const answer = (accept: boolean) => send({ type: 'dialog', id: active, accept, ...(dialog?.type === 'prompt' ? { text: promptText } : {}) });
   // the page's select list, picker and context menu close on a click outside them, and when the tab changes
   useEffect(() => {
     if (!widget && !menu) return;
     const down = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest?.('.bw-list-pop, .bw-picker, .bw-pagemenu')) { setWidget(null); setMenu(null); } };
     addEventListener('pointerdown', down, true); return () => removeEventListener('pointerdown', down, true);
   }, [widget, menu]);
-  useEffect(() => { setWidget(null); setMenu(null); setChooser(null); }, [active]);
   // the tab list and the More menu close on a click outside them
   useEffect(() => {
     if (!pop) return;
@@ -458,9 +270,6 @@ function Live({ id, title, autostart, floating, archived, isTemplate, onCanvas, 
     screen.current = el;
     el?.addEventListener('wheel', wheelListener, { passive: false });
   }, [wheelListener]);
-  const back = () => send({ type: 'nav', action: 'back' });
-  const forward = () => send({ type: 'nav', action: 'forward' });
-  const reload = () => send({ type: 'nav', action: nav.loading ? 'stop' : 'reload' });
   const focusAddress = () => { urlInput.current?.focus(); urlInput.current?.select(); };
   // Cmd shortcuts of the browser itself; returns true when the key is handled here and must not reach the page
   const shortcut = (e: React.KeyboardEvent) => {
@@ -492,7 +301,7 @@ function Live({ id, title, autostart, floating, archived, isTemplate, onCanvas, 
   // The keys of an open select list: Up and Down move, Enter chooses, Escape closes. listAt is the marked row.
   const [listAt, setListAt] = useState(-1);
   useEffect(() => { setListAt(widget?.kind === 'select' ? widget.selectedIndex : -1); }, [widget]);
-  const choose = (value: string | number) => { send({ type: 'widgetSet', value }); setWidget(null); kb.current?.focus({ preventScroll: true }); };
+  const choose = (value: string | number) => { view.choose(value); kb.current?.focus({ preventScroll: true }); };
   const listKey = (e: React.KeyboardEvent, down: boolean) => {
     if (!widget || widget.kind !== 'select' || !['ArrowDown', 'ArrowUp', 'Enter', 'Escape', ' '].includes(e.key)) return false;
     e.preventDefault();
@@ -515,20 +324,7 @@ function Live({ id, title, autostart, floating, archived, isTemplate, onCanvas, 
       note(list.length === 1 ? `Sent ${list[0].name}` : `Sent ${list.length} files`);
     } catch (e) { setErr(`The file did not reach the page: ${(e as Error).message || e}`); }
   };
-  const menuAction = async (what: string) => {
-    const m = menu; setMenu(null); if (!m) return;
-    if (what === 'open' && m.href) send({ type: 'openLink', url: m.href });
-    else if (what === 'openImage' && m.src) send({ type: 'openLink', url: m.src });
-    else if (what === 'copyLink' && m.href) navigator.clipboard?.writeText(m.href).then(() => note('Copied the link address'), () => note('Could not copy'));
-    else if (what === 'copyImage' && m.src) navigator.clipboard?.writeText(m.src).then(() => note('Copied the image address'), () => note('Could not copy'));
-    else if (what === 'copy') { if (selection.current) navigator.clipboard?.writeText(selection.current).then(() => note('Copied'), () => note('Could not copy')); }
-    else if (what === 'paste') {
-      try { const t = await navigator.clipboard.readText(); if (t) send({ type: 'paste', text: t.slice(0, 300000), html: '', image: '' }); }
-      catch { note('Press the paste key: this browser did not allow reading the clipboard'); }
-    }
-    else if (what === 'back') back(); else if (what === 'forward') forward(); else if (what === 'reload') reload();
-    kb.current?.focus({ preventScroll: true });
-  };
+  const menuAction = async (what: string) => { if (!menu) return; await view.menuAction(what); kb.current?.focus({ preventScroll: true }); };
   // The hidden field follows the last click, so the IME shows its candidate list near the place that the user types in.
   const moveKb = (e: React.MouseEvent) => { const r = screen.current?.getBoundingClientRect(); if (r) setKbAt({ x: Math.round(e.clientX - r.left), y: Math.round(e.clientY - r.top) }); };
   // A paste: plain text, HTML and the first image, which the server puts on the page's clipboard and pastes there, so the
@@ -565,8 +361,7 @@ function Live({ id, title, autostart, floating, archived, isTemplate, onCanvas, 
     leaveBrowser(e.currentTarget as HTMLElement);
   };
   const go = () => { drafts.current.delete(active); setEditing(false); if (addr.trim()) send({ type: 'nav', action: 'go', url: addr.trim() }); screen.current?.focus(); };
-  const select = (tab: string) => { if (tab !== active && followRef.current) { followRef.current = false; setFollowAgent(false); } send({ type: 'select', id: tab }); };
-  const toggleFollow = () => { const on = !followRef.current; followRef.current = on; setFollowAgent(on); if (on) setAutoNote(null); send({ type: 'followAgent', on }); };
+  const toggleFollow = () => { if (view.toggleFollow()) setAutoNote(null); };
   const goBack = () => { if (!autoNote) return; backTo.current = autoNote.from; setAutoNote(null); select(autoNote.from); };
   const startNow = () => { setErr(''); send({ type: 'start' }); };
 
@@ -638,7 +433,6 @@ function Live({ id, title, autostart, floating, archived, isTemplate, onCanvas, 
   const compact = !floating;
   const pageTitle = activeTab && activeTab.title && activeTab.title !== activeTab.url ? activeTab.title : '';
   const waiting = tabs.some(t => t.dialog);
-  const tabName = (t: BrowserTab) => t.title && t.title !== t.url ? t.title : siteOf(t.url) || (t.url === 'about:blank' ? 'New tab' : t.url);
   const navButtons = <>
     <button className="bw-ib" onClick={back} disabled={!nav.canBack} aria-label="Back" title="Back (⌘[)"><Icon d={I.back} /></button>
     <button className="bw-ib" onClick={forward} disabled={!nav.canForward} aria-label="Forward" title="Forward (⌘])"><Icon d={I.forward} /></button>
@@ -677,7 +471,7 @@ function Live({ id, title, autostart, floating, archived, isTemplate, onCanvas, 
         <button className="btn ghost" onClick={() => setUnsent(null)}>Cancel</button></>}
   </div>;
   const agentLine = <AgentStrip evt={agentEvt} ask={ask} note={askNote} setNote={setAskNote} userAt={userAt} onWindow={windowable && !inWindow ? () => toWindow(true) : undefined}
-    onDone={() => { send({ type: 'askDone', note: askNote.trim() }); setAsk(null); setAskNote(''); note('The agent got your answer'); }} />;
+    onDone={askDone} />;
   const switchedLine = autoNote && autoNote.id === active && <div className="bw-switched" role="status">
     <span className="bw-switched-t">{autoNote.reason === 'back' ? <>The tab closed. Back to <b>{noteTab ? tabName(noteTab) : 'the earlier tab'}</b>.</> : <>Switched to the new tab: <b>{noteTab ? tabName(noteTab) : 'loading…'}</b></>}</span>
     {autoNote.reason !== 'back' && fromTab && <button className="btn ghost" onClick={goBack} title={`Show ${tabName(fromTab)} again`}>Go back</button>}
@@ -851,43 +645,6 @@ function Live({ id, title, autostart, floating, archived, isTemplate, onCanvas, 
   );
 }
 
-// The tab list of the compact row: one row for each tab, with a find field from 8 tabs. Up and Down move the
-// selection, Enter shows the selected tab, Escape closes the list.
-function TabList({ tabs, active, name, offered, onSelect, onClose, onNew, onDone }: { tabs: BrowserTab[]; active: string; name: (t: BrowserTab) => string; offered: string[]; onSelect: (id: string) => void; onClose: (id: string) => void; onNew: () => void; onDone: () => void }) {
-  const [find, setFind] = useState('');
-  const [sel, setSel] = useState(-1);
-  const box = useRef<HTMLDivElement>(null), field = useRef<HTMLInputElement>(null);
-  const q = find.trim().toLowerCase();
-  const shown = q ? tabs.filter(t => (t.title + ' ' + t.url).toLowerCase().includes(q)) : tabs;
-  const at = sel >= 0 ? Math.min(sel, shown.length - 1) : Math.max(0, shown.findIndex(t => t.id === active));
-  useEffect(() => { (field.current || box.current)?.focus(); }, []);
-  useEffect(() => { box.current?.querySelector('.bw-li.sel')?.scrollIntoView({ block: 'nearest' }); }, [at]);
-  const keys = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setSel(Math.min(shown.length - 1, at + 1)); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(0, at - 1)); }
-    else if (e.key === 'Enter' && shown[at]) { e.preventDefault(); onSelect(shown[at].id); }
-    else if (e.key === 'Escape') { e.preventDefault(); onDone(); }
-  };
-  return (
-    <div className="bw-pop bw-list" ref={box} tabIndex={-1} onKeyDown={keys} role="listbox" aria-label="Tabs">
-      <div className="bw-lh"><b>{tabs.length} {tabs.length === 1 ? 'tab' : 'tabs'}</b><span>↑ ↓ · Enter</span></div>
-      {tabs.length >= 8 && <input ref={field} className="bw-lf" value={find} onChange={e => { setFind(e.target.value); setSel(0); }} placeholder="Find a tab" aria-label="Find a tab" spellCheck={false} />}
-      <div className="bw-lb">
-        {shown.map((t, i) => (
-          <div key={t.id} role="option" aria-selected={t.id === active} className={`bw-li ${t.id === active ? 'on' : ''} ${i === at ? 'sel' : ''}`} onClick={() => onSelect(t.id)} onMouseMove={() => { if (i !== at) setSel(i); }} title={t.url}>
-            <span className="bw-li-f"><Favicon tab={t} />{t.dialog ? <i className="bw-ask" /> : offered.includes(t.id) && <i className="bw-new" />}</span>
-            <span className="t">{name(t)}<small>{siteOf(t.url) || t.url}</small></span>
-            {t.dialog && <span className="bw-tag" title={t.dialog.message}>waits for an answer</span>}
-            <button className="bw-x" onClick={e => { e.stopPropagation(); onClose(t.id); }} aria-label="Close this tab" title="Close this tab"><Icon d={I.close} size={12} /></button>
-          </div>
-        ))}
-        {!shown.length && <div className="bw-lempty">No tab matches</div>}
-      </div>
-      <button className="bw-li add" onClick={onNew}><Icon d={I.plus} size={15} /><span className="t">New tab</span></button>
-    </div>
-  );
-}
-
 // Move the focus out of a browser view: to the terminal of the same Canvas window or task panel, or else to nothing.
 export function leaveBrowser(from: HTMLElement) {
   (document.activeElement as HTMLElement | null)?.blur?.();
@@ -913,7 +670,6 @@ function BrowserMemory({ id, row = false }: { id: string; row?: boolean }) {
 // check is the state that the server read back from Chrome (checkSound): with the switch off, 'unverified' shows a
 // warning icon instead of the muted icon, and a click mutes the browser again (the server restarts it with
 // --mute-audio when the tabs cannot be muted).
-type SoundCheck = { state: 'muted' | 'on' | 'unverified' | null; reason?: string };
 function SoundSwitch({ id, muted, check, labeled = false, onChange, onDone, onError }: { id: string; muted: boolean | null; check: SoundCheck; labeled?: boolean; onChange: (muted: boolean) => void; onDone: (s: BrowserStatus) => void; onError: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
   if (muted === null) return null;
@@ -934,74 +690,6 @@ function SoundSwitch({ id, muted, check, labeled = false, onChange, onDone, onEr
     </button>
   );
 }
-
-// ---------- what the agent does ----------
-// AgentEvt: one action of the agent (server/task-browser.ts agentWatch), with the label of the element it hit and the
-// time this view got it (seen).
-interface AgentEvt { kind: 'click' | 'type' | 'key' | 'scroll' | 'navigate' | 'newTab' | 'upload' | 'look' | 'drag'; target?: string; x?: number; y?: number; url?: string; chars?: number; label?: string; shown?: boolean; seen: number }
-const STRIP_MS = 30000, BOTH_MS = 4000, POINTER_MS = 3000;
-function agentText(e: AgentEvt): string {
-  const on = e.label ? ` “${e.label}”` : '';
-  const where = e.shown === false ? ' in another tab' : '';
-  switch (e.kind) {
-    case 'click': return (on ? `Clicked${on}` : 'Clicked the page') + where;
-    case 'type': return `Typed ${e.chars || 0} ${e.chars === 1 ? 'character' : 'characters'}${on ? ` into${on}` : ''}${where}`;
-    case 'key': return `Pressed ${e.url || 'a key'}${where}`;
-    case 'scroll': return 'Scrolled the page' + where;
-    case 'navigate': { if (!e.url) return 'Reloaded the page' + where; try { return `Opened ${new URL(e.url).host || e.url}${where}`; } catch { return `Opened ${e.url}${where}`; } }
-    case 'newTab': return 'Opened a new tab';
-    case 'upload': return `Chose ${e.chars || 0} ${e.chars === 1 ? 'file' : 'files'} for an upload${where}`;
-    case 'drag': return 'Dragged on the page' + where;
-    default: return 'Looked at the page' + where;
-  }
-}
-const ago = (ms: number) => ms < 1500 ? 'now' : ms < 60000 ? `${Math.round(ms / 1000)} s ago` : `${Math.round(ms / 60000)} min ago`;
-// The strip under the address row: the agent's request for help (orange, with a note field and Done), or else the
-// agent's last action for STRIP_MS after it. When the user also acted within BOTH_MS, it says that both use the page.
-// It blocks nothing: the user and the agent can act at any time.
-function AgentStrip({ evt, ask, note, setNote, userAt, onDone, onWindow }: { evt: AgentEvt | null; ask: { reason: string; at: string } | null; note: string; setNote: (v: string) => void; userAt: React.MutableRefObject<number>; onDone: () => void; onWindow?: () => void }) {
-  const [, tick] = useState(0);
-  const live = !!evt && Date.now() - evt.seen < STRIP_MS;
-  useEffect(() => { if (!live && !ask) return; const t = setInterval(() => tick(n => n + 1), 1000); return () => clearInterval(t); }, [live, !!ask, evt?.seen]);
-  if (ask) return (
-    <div className="bw-agentline asking" role="status">
-      <span className="bw-who"><i />The agent asks you</span>
-      <span className="bw-what" title={ask.reason}>“{ask.reason}”</span>
-      <input className="bw-note" value={note} onChange={e => setNote(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') onDone(); }} placeholder="Note for the agent (optional)" aria-label="Note for the agent" />
-      <button className="btn primary" onClick={onDone} title="Tell the agent that you are done. Your note goes with it.">Done</button>
-      {onWindow && <button className="btn" onClick={onWindow} title="A normal Chrome window on this computer, with the same profile and tabs. For passkeys, password managers and hard sign-ins. The pages load again.">Open in a window</button>}
-    </div>
-  );
-  if (!live) return null;
-  const both = Math.abs(userAt.current - evt!.seen) < BOTH_MS && Date.now() - userAt.current < STRIP_MS;
-  return (
-    <div className={`bw-agentline ${both ? 'both' : ''}`} role="status">
-      <span className="bw-who"><i />{both ? 'You and the agent both use this page' : 'Agent'}</span>
-      <span className="bw-what">{both ? 'Agent: ' : ''}{agentText(evt!)} · {ago(Date.now() - evt!.seen)}</span>
-    </div>
-  );
-}
-// The agent's pointer over the page: where it clicked, scrolled or dropped last, for POINTER_MS, with a ring at a click.
-// The point is in CSS pixels of the page, like the frame size (frameSize), so it maps to the canvas in percent.
-function AgentPointer({ evt, frame, active }: { evt: AgentEvt; frame: { w: number; h: number }; active: string }) {
-  const [, tick] = useState(0);
-  useEffect(() => { const t = setTimeout(() => tick(n => n + 1), POINTER_MS + 50); return () => clearTimeout(t); }, [evt.seen]);
-  if (evt.x === undefined || evt.y === undefined || Date.now() - evt.seen > POINTER_MS || (evt.target && evt.target !== active) || !frame.w || !frame.h) return null;
-  const style = { left: `${(evt.x / frame.w) * 100}%`, top: `${(evt.y / frame.h) * 100}%` };
-  return (
-    <div className="bw-apointer" style={style} aria-hidden="true">
-      {evt.kind === 'click' && <span key={evt.seen} className="bw-aring" />}
-      <svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 2l16 9-7 2-3 7z" fill="var(--bw-agent)" stroke="#fff" strokeWidth="1.5" /></svg>
-      <span className="bw-atag">Agent</span>
-    </div>
-  );
-}
-
-// ---------- the parts of the page that the view draws ----------
-type Widget = { kind: 'select'; rect: { x: number; y: number; w: number; h: number }; selectedIndex: number; options: { text: string; disabled: boolean; group: string }[] }
-  | { kind: 'input'; rect: { x: number; y: number; w: number; h: number }; inputType: string; value: string; min?: string; max?: string; step?: string };
-interface PageMenu { x: number; y: number; href: string; src: string; selection: boolean }
-interface DownloadItem { guid: string; name: string; url: string; state: 'inProgress' | 'completed' | 'canceled'; old?: boolean; hidden?: boolean }
 
 // the zoom levels of the view, as in Chrome
 const ZOOMS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];

@@ -277,10 +277,10 @@ export function upgradeCdp(req: IncomingMessage, socket: Duplex, head: Buffer, u
   cdpWss.handleUpgrade(req, socket, head, ws => browser.proxyAgent(ws, id));
   return true;
 }
-// /ws/browser?id=<task id or "template">&start=1: the dashboard's view of a browser (after the origin check)
+// /ws/browser?id=<task id or "template">&start=1&size=keep: the dashboard's view of a browser (after the origin check)
 export function viewBrowser(ws: import('ws').WebSocket, url: URL) {
   const id = url.searchParams.get('id') || '';
   const t = store.get(id);
   if (id !== browser.TEMPLATE && !t) return ws.close(4004, 'no such task');
-  browser.attachViewer(ws, id, url.searchParams.get('start') === '1' && t?.status !== 'archived');
+  browser.attachViewer(ws, id, url.searchParams.get('start') === '1' && t?.status !== 'archived', url.searchParams.get('size') === 'keep');
 }

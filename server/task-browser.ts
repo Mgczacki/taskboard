@@ -1317,7 +1317,9 @@ const QUALITY_FAST = 50, QUALITY_STILL = 80, FAST_GAP_MS = 150, STILL_MS = 300;
 interface PageConn { ws: WebSocket; target: string; next: number; pending: Map<number, (r: any) => void>; casting?: boolean; quality: number; chain: Promise<void>; lastFrame: number; stillTimer?: NodeJS.Timeout; world?: number; chooser?: { backendNodeId: number; multiple: boolean } }
 // The switch to a new tab or popup (Settings → Task browsers, and the override of one browser in browser.json).
 export const autoSwitchOn = (id: string) => readMeta(id).autoSwitch ?? machine.get().browser?.autoSwitch ?? true;
-export function attachViewer(client: WebSocket, id: string, autostart: boolean) {
+// keepSize: the view never sets the page's size (the phone view), so the page keeps the size that the last
+// Mac view set, also after that view closed, or Chrome's own size when no view set one.
+export function attachViewer(client: WebSocket, id: string, autostart: boolean, keepSize = false) {
   // opening: the tab of the open() that runs now, so a poll does not start a second open() of it
   let page: PageConn | null = null, active = '', seeded = false, closed = false, openSeq = 0, opening = '';
   let followAgent = false, lastUserClick = 0;
@@ -1371,7 +1373,7 @@ export function attachViewer(client: WebSocket, id: string, autostart: boolean) 
   // screencast frame; only the start flag --force-device-scale-factor does (Sharp view). With the flag and a factor of
   // 1 here, the page would draw at 1x and the frame would only stretch it.
   // A browser in a window keeps the size of its window: the view does not change it.
-  const viewport = () => readMeta(id).window ? call('Emulation.clearDeviceMetricsOverride') : call('Emulation.setDeviceMetricsOverride', { width: size.w, height: size.h, deviceScaleFactor: 0, mobile: false });
+  const viewport = () => keepSize ? Promise.resolve(null) : readMeta(id).window ? call('Emulation.clearDeviceMetricsOverride') : call('Emulation.setDeviceMetricsOverride', { width: size.w, height: size.h, deviceScaleFactor: 0, mobile: false });
   // Show this tab. auto: the view switched by itself (tab-switch.ts). A later open() wins over one that still runs.
   async function open(target: string, auto?: { from: string; reason: string }) {
     const seq = ++openSeq;
