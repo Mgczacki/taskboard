@@ -130,6 +130,21 @@ Agents that work on Taskboard itself run inside the real one, so the setup keeps
   The controller can convey your direct release instruction to the release task with `tb send`.
   An approved card authorizes its command. The task runs it immediately without asking for the same approval again.
   Release help (`tb release-request --help` or `tb release-result --help`) sends no server request.
+- **Group manager releases:** a group manager is the task that you set as manager in a group's menu. Taskboard finds
+  it with `managerRole.roles()` in `server/manager-role.ts`: the group names the task as manager, the group still holds
+  the task, and the task is not archived. By default a manager cannot request a release. Settings → Approvals → Group
+  managers → **A group manager may request a Taskboard release** turns this on (`permissions.managerRelease` in
+  `~/.taskboard/machine.json`, default off). The switch asks you to confirm before it turns on.
+  When it is on, the manager runs `tb release-request --ref <branch>` and gets the normal exact-ref release card.
+  Only you decide that card, on the dashboard. Permissions auto-approve, urgent mode, the controller, delegated managers
+  and plan cards cannot decide it. After your approval, the manager runs the approved command once, as any task does.
+  A card is stale and writes no permit when the switch goes off or the task stops being the manager before you approve.
+  Rollback and stopping the server stay blocked for every agent, managers included.
+  Taskboard records each step in the manager's task log and in `~/.taskboard/approval-decisions.jsonl`:
+  - `manager-release-refused`: the switch was off when the manager asked.
+  - `manager-release-request`: the card was made.
+  - `manager-release-permit`: you approved the card and Taskboard wrote the permit.
+  - `manager-release-run`: the guard let the approved command run (only in `approval-decisions.jsonl`).
 - The guard treats literal text in `tb send` as message data for every recipient.
   Protected command names in that text do not execute commands or consume release permits.
   The server still applies its rules for message delivery and card decisions.
@@ -239,7 +254,9 @@ A move between windows never changes a task's groups. A new task goes after the 
   For this to work while you are away, the server must be running: install `scripts/install-launchd.sh`.
 - **Settings page:** whether the controller, and separately other agents, may start, type into, set aside and archive
   tasks through `tb` without an approval card (defaults: controller yes, other agents no). Taskboard checks these
-  settings for each action. Releasing, rolling back and stopping the server stay blocked for every agent.
+  settings for each action. Every release needs your approval on its release card. A group manager can request a release only
+  when Settings → Approvals → Group managers allows it (see Developing Taskboard inside Taskboard). Rolling back and
+  stopping the server stay blocked for every agent.
 - **Permissions:** Settings has a table with one row for each permission type. Each row has a Manual / Auto-approve
   dropdown. Every type starts manual, and the user can set any type to Auto-approve. Existing direct permissions remain separate settings.
   Turning on a type applies to new requests. Existing cards stay pending, including cards updated or reopened later.

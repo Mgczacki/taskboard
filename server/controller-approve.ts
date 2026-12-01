@@ -35,7 +35,7 @@ export function kindOf(a: Approval): { kind: ControllerKind } | { userOnly: stri
     case 'github-pr': return { userOnly: 'A pull request card opens a GitHub pull request. Only the user decides it, on the dashboard.' };
     case 'github-pr-ready': return { kind: 'prReady' };
     case 'github-pr-merge': return { userOnly: 'A pull request merge card merges a GitHub pull request. Only the user decides it, on the dashboard.' };
-    case 'release': return { kind: 'release' };
+    case 'release': if ((a.payload as { managerRelease?: unknown } | undefined)?.managerRelease) return { userOnly: 'A group manager asked for this release. Only the user decides this card, on the dashboard.' }; return { kind: 'release' };
     case 'restart': return { kind: 'restart' };
     case 'scope': return { kind: 'scope' };
     case 'permit': return { kind: 'permit' };

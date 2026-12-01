@@ -41,8 +41,10 @@ export function permissionType(card: { action: string; payload?: unknown }): str
 }
 export function cardNeedsManual(card: { action: string; payload?: unknown }): boolean {
   if (!known(permissionType(card))) return true;
-  const payload = card.payload as { stage?: string; managerArchive?: boolean } | undefined;
+  const payload = card.payload as { stage?: string; managerArchive?: boolean; managerRelease?: unknown } | undefined;
   if (card.action === 'kill' && payload?.managerArchive) return true;
+  // a release that a group manager requested: only the user decides it on the dashboard (server/manager-release.ts)
+  if (card.action === 'release' && payload?.managerRelease) return true;
   return card.action === 'mail-out' && (payload?.stage === 'checking' || payload?.stage === 'held');
 }
 export const permissionEnabled = (settings: PermissionAutoApprove, type: string) => known(type) && settings[type] === true;
