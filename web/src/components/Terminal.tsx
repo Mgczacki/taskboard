@@ -10,7 +10,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { terminalSocket } from '../terminalSocket';
 import { taskboardKey } from '../keys';
 import { currentTasks } from '../api';
-import { openDocumentLink, type DocumentLink } from '../documentLinks';
+import { openTerminalLink, type DocumentLink, type TerminalLink } from '../documentLinks';
 import { continues, findPaths, joinRows, type Row } from '../terminalPaths';
 import { commandAt, commandsFrom, type CellRow } from '../bangCommand';
 import { beginHold } from '../holdRun';
@@ -134,17 +134,26 @@ function TerminalView({ taskId, session, fontSize = 13, autoFocus = false, onFoc
     };
     el.addEventListener('mousedown', onHoldStart, true);
     const taskPattern = /(?:^|[\s(])(#\d+|task-\d+)(?=$|[\s),.;])/g;
-    const linkCache = new Map<string, Promise<DocumentLink | null>>();
+    // Command-click on a path (terminalPaths.ts finds them). The server resolves it (GET terminal-link, docs.ts
+    // resolveTerminalLink): a relative path from the terminal's current folder, ~ from the server user's home folder,
+    // and only an existing file in the vault or a Taskboard worktree. A task on another machine (id machine~task) asks
+    // that machine for task documents only, as before: its other files are not on this computer.
+    const remote = taskId.includes('~');
+    const linkCache = new Map<string, Promise<TerminalLink | null>>();
     const lookup = (path: string, fresh = false) => {
       if (fresh) linkCache.delete(path);
-      if (!linkCache.has(path)) linkCache.set(path, fetch(`/api/tasks/${encodeURIComponent(taskId)}/document-link?path=${encodeURIComponent(path)}`, { cache: 'no-store' })
-        .then(r => r.ok ? r.json() as Promise<DocumentLink> : null).then(doc => {
-          if (!doc) return null;
-          if (taskId.includes('~')) { doc.task = taskId.split('~')[0] + '~' + doc.task; delete doc.reviewId; }
-          return doc;
-        }).catch(() => null));
+      if (!linkCache.has(path)) linkCache.set(path, (remote
+        ? fetch(`/api/tasks/${encodeURIComponent(taskId)}/document-link?path=${encodeURIComponent(path)}`, { cache: 'no-store' })
+          .then(r => r.ok ? r.json() as Promise<DocumentLink> : null).then(doc => {
+            if (!doc) return null;
+            doc.task = taskId.split('~')[0] + '~' + doc.task; delete doc.reviewId;
+            return { kind: 'document', document: doc } as TerminalLink;
+          })
+        : fetch(`/api/tasks/${encodeURIComponent(taskId)}/terminal-link?path=${encodeURIComponent(path)}`, { cache: 'no-store' })
+          .then(r => r.ok ? r.json() as Promise<TerminalLink> : null)).catch(() => null));
       return linkCache.get(path)!;
     };
+    const openPath = (text: string) => void lookup(text, true).then(link => link && openTerminalLink(link));
     const provider = taskId && !session ? term.registerLinkProvider({ provideLinks(y, callback) {
       const buffer = term.buffer.active;
       // the rows around y that one path can run over: soft wraps, and rows that Claude Code or tmux broke (terminalPaths.ts)
@@ -187,8 +196,8 @@ function TerminalView({ taskId, session, fontSize = 13, autoFocus = false, onFoc
         if (!path) return null;
         const text = path.text, where = range(match.start, path.end);
         return { range: where, text,
-          activate: (event: MouseEvent) => { if (modified(event)) void lookup(text, true).then(now => now && openDocumentLink(now)); },
-          hover: () => { activeLink = () => { void lookup(text, true).then(now => now && openDocumentLink(now)); }; drawUnderline(where); el.title = `${mac ? 'Command' : 'Control'}-click to open in Taskboard`; },
+          activate: (event: MouseEvent) => { if (modified(event)) openPath(text); },
+          hover: () => { activeLink = () => openPath(text); drawUnderline(where); el.title = `${mac ? 'Command' : 'Control'}-click to open ${text}`; },
           leave: () => { activeLink = null; underline.replaceChildren(); el.title = ''; },
         } satisfies ILink;
       })).then(paths => {

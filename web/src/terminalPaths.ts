@@ -3,7 +3,9 @@
 // an absolute path or a file:// URL, often in quotes, parentheses or a Markdown link, or with a full stop after it.
 // Claude Code breaks a long path over two rows with its own line break and an indent, and tmux redraws a wrapped
 // row as two separate rows. So a row is joined to the next row when a path runs to the end of the row. Each match
-// then lists its candidate paths, longest first; the server lookup decides which one is a real document.
+// then lists its candidate paths, longest first; the server lookup decides which one is a real file that may open.
+// Other files count too: a path that starts with /, ~/, ./, ../ or file://, and a relative path such as docs/plan.md
+// whose last part has a file extension. A :line or :line:column suffix stays part of the candidate.
 
 export interface Row { text: string; wrapped: boolean } // wrapped: xterm marks this row as the soft-wrapped rest of the row above
 export interface Cell { row: number; col: number }
@@ -42,18 +44,31 @@ export function joinRows(rows: Row[]): Joined {
   return { text, cells, breaks };
 }
 
-// A path starts at file://, ~/, /, ./, AgentVault/, tasks/, inbox/ or outbox/. Words glued in front of it, such as
-// "path:" or "at=", are left out.
+// A path starts at file://, ~/, /, ./, ../, AgentVault/, tasks/, inbox/ or outbox/, or at the first part of a relative
+// path (docs/plan.md). Words glued in front of it, such as "path:" or "at=", are left out.
 function pathStart(word: string): number {
   const file = word.indexOf('file://');
   if (file >= 0) return file;
   if (/[a-z][\w+.-]*:\/\//i.test(word)) return -1; // a web address: the web links add-on opens it
-  const at = word.search(/(?:^|[:=])(?:~\/|\/|\.\/|AgentVault\/|tasks\/|inbox\/|outbox\/)/);
+  const at = word.search(/(?:^|[:=])(?:~\/|\/|\.\.?\/|AgentVault\/|tasks\/|inbox\/|outbox\/)/);
   if (at < 0) {
     const inner = word.search(/(?:^|\/)(?:tasks\/[^/]+\/)?(?:inbox|outbox)\//);
-    return inner < 0 ? -1 : word[inner] === '/' ? inner + 1 : inner;
+    if (inner >= 0) return word[inner] === '/' ? inner + 1 : inner;
+    const bare = /^((?:[^/]*?[:=])?)[\w@.+-]+\//.exec(word);
+    return bare ? bare[1].length : -1;
   }
   return /[:=]/.test(word[at]) ? at + 1 : at;
+}
+
+// A candidate is a task document path (as before), or a path to another file: with a start that marks it as a path,
+// or relative with a file extension on its last part. A path that ends in / names a folder and is left out.
+const marked = /^(?:file:\/\/\/?|~\/|\/|(?:\.\.?\/)+)[^/]/;
+const extension = /\/[^/]*[^/.]\.[A-Za-z][A-Za-z0-9]{0,9}$/;
+export function linkable(path: string): boolean {
+  if (documentPath.test(path.replace(/[#:][^/]*$/, ''))) return true;
+  const plain = path.replace(/#[^/]*$/, '').replace(/(?::\d+){1,2}$/, '');
+  if (!plain || plain.endsWith('/') || plain.includes('//') && !plain.startsWith('file://')) return false;
+  return marked.test(plain) || extension.test(plain);
 }
 
 function candidates(text: string, start: number, end: number, breaks: number[]): PathMatch['candidates'] {
@@ -61,7 +76,7 @@ function candidates(text: string, start: number, end: number, breaks: number[]):
   const out: PathMatch['candidates'] = [];
   for (const e of ends) {
     const path = text.slice(start, e).replace(trailing, '');
-    if (documentPath.test(path.replace(/[#:][^/]*$/, '')) && !out.some(c => c.text === path)) out.push({ text: path, end: start + path.length });
+    if (linkable(path) && !out.some(c => c.text === path)) out.push({ text: path, end: start + path.length });
   }
   return out;
 }
