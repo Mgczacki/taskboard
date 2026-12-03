@@ -180,6 +180,16 @@ export async function setManager(group: string, body: { task: string | null; pre
   await Promise.all([loadScope(group, get), loadBoards(get)]);
 }
 
+// New task form: the Group manager template also sets the role when the task starts, because the prompt alone gives no
+// role, and without it Taskboard sends no events or check-ins. Returns the text for a notice, or undefined without a
+// template. A failure keeps the started task and tells the user where to set the role.
+export interface ManagerTemplate { group: string; preset: PresetKey | 'none' }
+export async function setTemplateManager(template: ManagerTemplate | null, group: string, task: { id: string; num?: number }, set = setManager): Promise<string | undefined> {
+  if (!template || template.preset === 'none' || template.group !== group) return undefined;
+  try { await set(group, { task: task.id, preset: template.preset }); return `#${task.num ?? task.id} now manages this group.`; }
+  catch (e) { return `The task started, but it is not the group manager: ${(e as Error).message} Set its role in the group Scope view.`; }
+}
+
 // The manager item of a task menu (the ◆ button of a canvas window header, its ⋯ menu and the task panel).
 // One entry for each group of the task:
 // - make: the group has no manager. replace: another task manages it. The user confirms the replacement.

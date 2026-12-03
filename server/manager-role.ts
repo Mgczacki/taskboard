@@ -29,6 +29,7 @@ const ALLOWS: Record<ManagerPreset, ManagerAction[]> = {
   direct: ['send', 'doc', 'dep', 'park', 'resume', 'waiting', 'stop'],
   create: ['send', 'doc', 'dep', 'park', 'resume', 'waiting', 'stop', 'new', 'group-add'],
 };
+export const allows = (preset: ManagerPreset) => ALLOWS[preset];
 export const presetOf = (g: groups.Group): ManagerPreset => g.managerPreset && g.managerPreset in PRESETS ? g.managerPreset : DEFAULT_PRESET;
 
 // The group manager rule: the manager of a group and the tasks of that group may message each other, and send
@@ -160,7 +161,7 @@ export function set(group: groups.Group, task: store.Task | undefined, by: 'user
   if (task) {
     const dir = join(store.taskDir(task.id), 'outbox'); mkdirSync(dir, { recursive: true });
     const pages: Record<string, string> = {
-      'board.md': `# ${group.name} board\n\nRun \`tb board "${group.name}"\` for the current state.\n`,
+      'board.md': `# ${group.name} board\n\nRun \`tb board "${group.name}"\` for the current state.\n\n## Now\n\n## Later\n\n## Done checks\n`,
       'decisions.md': `# ${group.name} decisions\n\nRecord each user decision with its card id and date.\n`,
       'handoff.md': `# ${group.name} handoff\n\nList open waits and the next action for each task.\n`,
     };
