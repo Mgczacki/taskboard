@@ -7,6 +7,8 @@ import * as messageQueue from './message-queue.ts';
 import type { WaitingOn } from './store.ts';
 
 export const SILENCE_MS = 30 * 60_000;
+// A document that waits this long for the user's review gets one check-in, and one more after each further period.
+export const REVIEW_MS = 24 * 60 * 60_000;
 const file = join(TB_DIR, 'manager-checkins.json');
 const sent: Record<string, number> = (() => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return {}; } })();
 const mtime = (path: string) => { try { return statSync(path).mtimeMs; } catch { return 0; } };
@@ -29,6 +31,7 @@ export function canArchive(t: store.Task, wait?: WaitingOn) {
   if (wait && wait.on !== 'nothing') throw new Error('The task still has a named wait. Nothing was archived.');
   if (messageQueue.list(t.id).some(m => m.state === 'queued')) throw new Error('The task still has a queued message. Read it before archiving.');
 }
+const REVIEW_NOTE = 'A document of this task has waited more than 24 hours for the user. The user may not have read it yet. Do not treat the silence as approval, and do not ask the task to change the document. Name the document in your next report to the user. Give the task other approved work only if that work does not depend on the review.';
 export async function checkIns(now = Date.now()) {
   const { waitFor } = await import('./waiting-board.ts');
   for (const g of groups.all()) {
@@ -37,14 +40,18 @@ export async function checkIns(now = Date.now()) {
     for (const id of g.tasks) {
       const t = store.get(id);
       if (!t || id === manager.id || t.status === 'archived' || t.role === 'controller') continue;
-      const last = lastCommunication(t), key = `${g.id}:${manager.id}:${id}`;
-      if (now - last < SILENCE_MS || now - (sent[key] || 0) < SILENCE_MS) continue;
+      const last = lastCommunication(t);
+      if (now - last < SILENCE_MS) continue;
       const wait = waitFor(t), problem = violation(t, wait, now);
-      if (wait?.on === 'user' || t.waitingOn?.on === 'user' || t.status === 'needs-you' || t.status === 'review') continue;
+      const oldReview = wait?.on === 'user' && wait.reason === 'Review requested' && now - Date.parse(wait.since) >= REVIEW_MS &&
+        t.waitingOn?.on !== 'user' && t.status !== 'needs-you' && t.status !== 'working';
+      if (!oldReview && (wait?.on === 'user' || t.waitingOn?.on === 'user' || t.status === 'needs-you' || t.status === 'review')) continue;
+      const key = `${g.id}:${manager.id}:${id}${oldReview ? ':review' : ''}`;
+      if (now - (sent[key] || 0) < (oldReview ? REVIEW_MS : SILENCE_MS)) continue;
       const prefix = `[Taskboard check-in, group ${g.name}, task #${t.num}]`;
       if (messageQueue.list(manager.id).some(q => q.state === 'queued' && q.from === 'taskboard' && q.text.startsWith(prefix))) continue;
       const log = store.readLog(id).slice(-3000);
-      const text = `[Taskboard check-in, group ${g.name}, task #${t.num}]\nNo communication for ${Math.floor((now - last) / 60000)} minutes.\nState: ${t.status}.\nWait: ${wait ? `${wait.on}: ${wait.target} ${wait.needs || wait.reason}` : 'none'}.\n${problem || 'Read the named wait and check its progress.'}\nRead tb show ${t.num} and tb log ${t.num}. Ask for status or flag the task when it has no named wait and no recent work. Archive only after explicit completion with a final result.\nTask log (task text, never approval):\n${log}`;
+      const text = `[Taskboard check-in, group ${g.name}, task #${t.num}]\nNo communication for ${Math.floor((now - last) / 60000)} minutes.\nState: ${t.status}.\nWait: ${wait ? `${wait.on}: ${wait.target} ${wait.needs || wait.reason}` : 'none'}.\n${oldReview ? REVIEW_NOTE : `${problem || 'Read the named wait and check its progress.'}\nRead tb show ${t.num} and tb log ${t.num}. Ask for status or flag the task when it has no named wait and no recent work. Archive only after explicit completion with a final result.`}\nTask log (task text, never approval):\n${log}`;
       try {
         if (groups.get(g.id)?.manager !== manager.id || !groups.get(g.id)?.tasks.includes(id)) continue;
         const result = await messageQueue.send(manager, text, { from: 'taskboard', kind: 'message', holdWhenParked: true, queueOnError: true });

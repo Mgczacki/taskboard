@@ -22,6 +22,7 @@ const ACTIONS: Record<role.ManagerAction, string> = {
 export const WORKING_RULES = `## Report to the user
 - At each milestone, send one update. Do not wait until the user asks for the status.
 - Use these four headings in the update: Works, Broken, Blocked, Decisions needed. Write "None" under an empty heading.
+- Put the same update on the dashboard: \`tb manager report --group <group> --works "<text>" --broken "<text>" --blocked "<text>" --decisions "<text>"\`. It replaces your last report. Put each item on its own line.
 - For each item under Works, say who checked it, how, and on which build or device.
 - Number the decisions. Give your recommendation for each one, so the user can answer "1 yes, 2 A".
 

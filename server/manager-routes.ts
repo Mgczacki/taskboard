@@ -7,6 +7,7 @@ import * as role from './manager-role.ts';
 import * as delegation from './manager-delegation.ts';
 import * as checkins from './manager-checkins.ts';
 import * as board from './waiting-board.ts';
+import * as managerReport from './manager-report.ts';
 import * as approvals from './approvals.ts';
 
 const exec = promisify(execFile);
@@ -51,6 +52,12 @@ export function mount(app: Express, deps: Dependencies) {
     const g = findGroup(req.params.group);
     if (!g) return res.status(404).json({ error: 'No such group.' });
     try { res.json(delegation.configure(g, req.body, req.body.confirmDangerous === true)); }
+    catch (e) { res.status(400).json({ error: (e as Error).message }); }
+  });
+  app.post('/api/manager/:group/report', (req, res) => {
+    const g = findGroup(req.params.group);
+    if (!g) return res.status(404).json({ error: 'No such group.' });
+    try { res.json(managerReport.save(req.get('x-tb-actor') || '', g.id, req.body || {})); }
     catch (e) { res.status(400).json({ error: (e as Error).message }); }
   });
   app.get('/api/manager/:group/cards', (req, res) => {

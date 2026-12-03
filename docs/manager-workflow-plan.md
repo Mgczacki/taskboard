@@ -21,7 +21,7 @@ Task #1 had the title "Moments manager" but no manager role for most of the revi
 - A preset sets the actions that need no card. The presets are `watch`, `direct` and `create` (`server/manager-role.ts`).
 - Taskboard groups the events of a group for two minutes. It then sends one digest to the manager (`server/manager-events.ts`).
 - After 30 minutes without communication from a worker, Taskboard sends a check-in to the manager (`server/manager-checkins.ts`).
-- A check-in skips a worker that waits for the user. This includes a worker with a document in review.
+- A check-in skips a worker that waits for the user. Item 5 adds an exception for a document that waits 24 hours for review.
 - Claude tasks write their own log entries. Taskboard writes the entries of other agents from the last reply.
 
 ## Each observation
@@ -48,8 +48,8 @@ Size: S is less than one day. M is one to three days. L is more than three days.
 | 2 | Each manager gets `manager-guide.md` with its permissions and working rules. | S | Low. An agent can ignore a rule. | Whether the rules change what managers do. | Built |
 | 3 | A running task that gets the role or a new preset receives a message with the guide. | S | Low. It adds one message for each change. | Delivery to a real Claude or Codex session. A stand-in agent received it in a sandbox. | Built |
 | 4 | When a worker stops, the digest lists each worker without a next step. | S | Low. Digests are longer. The `sekai-router` group had 1004 events from 1 to 3 December. | The token cost for a busy group. | Built |
-| 5 | Check-ins also cover a worker whose document waits for review for more than a set time. | S | Medium. The manager can ask the worker to act before the user has read the document. | The right time limit. | Needs a user decision |
-| 6 | A `tb report` command with the fields works, broken, blocked and decisions. The dashboard shows the last report of each group. | M | Medium. It adds a second place for the status next to the log. | Whether the user wants it on the dashboard or only in chat. | Planned |
+| 5 | The manager gets a check-in when a worker's document has waited 24 hours for review. It repeats once a day. | S | Medium. The manager can ask the worker to act before the user has read the document. The check-in tells it not to. | Whether managers follow that text. | Built |
+| 6 | `tb manager report` puts the last report of each group on the dashboard, in the Report tab of the group drop-down. | M | Medium. It adds a second place for the status next to the log. | Whether managers keep the report current. | Built |
 | 7 | Done checks as data on a task. `tb complete` then asks for the result of each check. | M | Medium. It adds steps to small tasks. | Whether managers fill in the checks. | Planned |
 | 8 | `tb info` shows the current permissions: preset, caps, urgent mode and delegation. | S | Low. | Whether agents read it before they ask. | Planned |
 | 9 | A bug report form on the dashboard that fills in the platform, build and link. | L | Medium. The data is in the product, not in Taskboard. | Whether Taskboard can read the build and sign-in state. | Not planned |
@@ -73,4 +73,4 @@ Item 2 holds these rules from the review:
 
 ## Next decision
 
-The user decides on item 5 and on the place for the report in item 6.
+On 2026-12-03, the user approved item 5 and chose the dashboard for item 6. The user decides when to release the changes.

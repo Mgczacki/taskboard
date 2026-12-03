@@ -9,7 +9,9 @@ export type BoardKey = 'needsYou' | 'waitingOther' | 'running' | 'free' | 'block
 export const BOARD_COLUMNS: [BoardKey, string][] = [['needsYou', 'Needs you'], ['waitingOther', 'Waiting on other'], ['running', 'Running'], ['free', 'Free'], ['blocked', 'Blocked']];
 export interface WaitingOn { on: string; target: string; needs: string; reason: string; card: string; unblocks: string[] }
 export interface BoardRow { id: string; num: number; title: string; ageMinutes: number; source: string; violation?: string; state?: 'done' | 'superseded' | 'blocked' | 'ready'; now?: string; waitingOn?: WaitingOn }
-export interface Board { group: { id: string; name: string; manager?: string }; columns: Partial<Record<BoardKey, BoardRow[]>> }
+// The last report of the group manager (server/manager-report.ts)
+export interface ManagerReport { at: string; task: string; works: string; broken: string; blocked: string; decisions: string }
+export interface Board { group: { id: string; name: string; manager?: string }; report?: ManagerReport; columns: Partial<Record<BoardKey, BoardRow[]>> }
 
 export function boardSummary(b: Board) {
   const counts = Object.fromEntries(BOARD_COLUMNS.map(([k]) => [k, b.columns[k]?.length || 0])) as Record<BoardKey, number>;

@@ -2,7 +2,7 @@ import { isStaleMerge, REFRESH_LABEL } from '../staleCard';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { api, useStore, useStoreValue } from '../api';
 import { CONFIRM_MS, cardTime, needsConfirm } from '../clickGuard';
-import { badgeTitle, boardOf, loadBoards, boardSummary, fmtAge, loadScope, managerGroupsOf, managerMenu, managersVersion, needAction, refreshManagerDetails, rowOf, scopeOf, setManager, subscribeManagers, waitLabel, watchBoards, type Audit, type BoardRow, type FindCard, type ManagerChoice, type ManagerMenu, type PresetKey, type Scope } from '../managerBoard';
+import { badgeTitle, boardOf, loadBoards, boardSummary, fmtAge, loadScope, managerGroupsOf, managerMenu, managersVersion, needAction, refreshManagerDetails, rowOf, scopeOf, setManager, subscribeManagers, waitLabel, watchBoards, type Audit, type BoardRow, type FindCard, type ManagerReport, type ManagerChoice, type ManagerMenu, type PresetKey, type Scope } from '../managerBoard';
 import { PopMenu } from './PopMenu';
 import { DelegationSettings } from './DelegationSettings';
 
@@ -89,13 +89,23 @@ export function GroupNeeds({ group, open, toast }: { group: string; open: (id: s
   return <>
     <GroupNeedsButton count={n} groupName={b.group.name} shown={shown} buttonRef={btn} toggle={() => setShown(x => !x)} />
     {shown && <PopMenu anchor={btn.current} close={() => setShown(false)} className="need-pop" align="left" label={`${b.group.name}: need you`}>
-      <NeedsPanel group={group} rows={b.columns.needsYou || []} violations={violations} manager={b.group.manager} open={id => { setShown(false); open(id); }} toast={toast} />
+      <NeedsPanel group={group} rows={b.columns.needsYou || []} violations={violations} report={b.report} manager={b.group.manager} open={id => { setShown(false); open(id); }} toast={toast} />
     </PopMenu>}
   </>;
 }
 
-function NeedsPanel({ group, rows, violations, manager, open, toast }: { group: string; rows: BoardRow[]; violations: BoardRow[]; manager: string; open: (id: string) => void; toast: (text: string) => void }) {
-  const [tab, setTab] = useState<'need' | 'did'>('need');
+const REPORT_PARTS = [['works', 'Works'], ['broken', 'Broken'], ['blocked', 'Blocked'], ['decisions', 'Decisions needed']] as const;
+// The last report of the manager. Its text comes from a task, so it shows as plain text.
+export function ReportView({ report, who }: { report?: ManagerReport; who: string }) {
+  if (!report) return <div className="need-empty">The manager has not sent a report yet.</div>;
+  return <div className="mgr-report">
+    <small>{who} · {new Date(report.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</small>
+    {REPORT_PARTS.map(([key, name]) => <section key={key}><b>{name}</b><div>{report[key] || 'None'}</div></section>)}
+  </div>;
+}
+
+function NeedsPanel({ group, rows, violations, report, manager, open, toast }: { group: string; rows: BoardRow[]; violations: BoardRow[]; report?: ManagerReport; manager: string; open: (id: string) => void; toast: (text: string) => void }) {
+  const [tab, setTab] = useState<'need' | 'report' | 'did'>('need');
   const [audit, setAudit] = useState<Audit[] | null>(null);
   const find = useFindCard();
   const tasks = useStoreValue(s => s.tasks);
@@ -111,6 +121,7 @@ function NeedsPanel({ group, rows, violations, manager, open, toast }: { group: 
     </div>}
     <div className="need-tabs" role="tablist">
       <button role="tab" aria-selected={tab === 'need'} className={tab === 'need' ? 'on' : ''} onClick={() => setTab('need')}>Need you <span>{rows.length}</span></button>
+      <button role="tab" aria-selected={tab === 'report'} className={tab === 'report' ? 'on' : ''} onClick={() => setTab('report')}>Report <span>{report ? fmtAge(Math.max(0, Math.floor((Date.now() - Date.parse(report.at)) / 60000))) : '—'}</span></button>
       <button role="tab" aria-selected={tab === 'did'} className={tab === 'did' ? 'on' : ''} onClick={() => setTab('did')}>Manager did <span>{audit?.length ?? '…'}</span></button>
     </div>
     {tab === 'need' ? <div className="need-list">
@@ -127,7 +138,7 @@ function NeedsPanel({ group, rows, violations, manager, open, toast }: { group: 
           {act.kind === 'open' && <button className="btn" onClick={() => open(r.id)}>Open task</button>}
         </span>
       </div>; })}
-    </div> : <div className="need-list">
+    </div> : tab === 'report' ? <ReportView report={report} who={report ? num(report.task) : ''} /> : <div className="need-list">
       {audit && !audit.length && <div className="need-empty">The manager did nothing yet.</div>}
       {audit?.map((a, i) => <div key={i} className="need-row did" title={a.userRequest ? `User message: ${a.userRequest}` : undefined}>
         <span className="a">{new Date(a.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>

@@ -8,6 +8,7 @@ import type { Group } from './groups.ts';
 import * as managerCheckins from './manager-checkins.ts';
 import * as managerEvents from './manager-events.ts';
 import * as groups from './groups.ts';
+import * as managerReport from './manager-report.ts';
 
 export function waitFor(t: store.Task): store.WaitingOn | undefined {
   const card = approvals.pendingFor(t.id)[0];
@@ -53,7 +54,7 @@ export function board(g: Group) {
     else if (t.status === 'working') columns.running.push(row);
     else columns.free.push(row);
   }
-  return { group: { id: g.id, name: g.name, manager: g.manager }, heartbeat: managerEvents.heartbeat(g.id), columns };
+  return { group: { id: g.id, name: g.name, manager: g.manager }, heartbeat: managerEvents.heartbeat(g.id), report: managerReport.get(g.id), columns };
 }
 
 export function allBoards() {

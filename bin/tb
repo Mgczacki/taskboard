@@ -160,6 +160,8 @@ const HELP = `tb — Taskboard command line
   tb manager cards --group <group>   list group cards with their versions and branch heads
   tb manager approve|deny <card> --group <group> --version <version> [--head <head>] --reason "text"
   tb manager archive <task> --group <group> --reason "text"   archive only finished work with a final result
+  tb manager report --group <group> [--works "text"] [--broken "text"] [--blocked "text"] [--decisions "text"]
+                                     show your status report on the dashboard. It replaces your last report
   tb complete --result "text"        record completion and a final result for this task
   tb delegation status|audit --group <group>   read delegation settings or the decision record
   tb delegation on --group <group> --kinds <kind,...> [--dangerous <kind,...> --confirm-dangerous]
@@ -569,6 +571,13 @@ switch (cmd) {
     break;
   }
   case 'manager': {
+    if (args[1] === 'report') {
+      const group = flag('--group'), body = Object.fromEntries(['works', 'broken', 'blocked', 'decisions'].map(f => [f, flag(`--${f}`)]));
+      if (!group) { console.error('Give --group.'); process.exit(1); }
+      await call('POST', `/api/manager/${encodeURIComponent(group)}/report`, body);
+      console.log('The dashboard shows this report in the group drop-down.');
+      break;
+    }
     if (['cards', 'approve', 'deny', 'archive'].includes(args[1])) {
       const action = args[1], group = flag('--group'), reason = flag('--reason'), version = flag('--version'), head = flag('--head');
       if (!group) { console.error('Give --group.'); process.exit(1); }
