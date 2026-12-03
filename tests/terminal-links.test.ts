@@ -31,16 +31,16 @@ const link = (path: string, cwd = worktree) => docs.resolveTerminalLink('term-te
 
 test('resolves relative paths from the terminal folder', () => {
   assert.deepEqual(link('docs/plan.md'), { kind: 'local', path: join(worktree, 'docs', 'plan.md') });
-  assert.deepEqual(link('./data/a.json'), { kind: 'local', path: join(worktree, 'data', 'a.json') });
+  assert.deepEqual(link('./data/a.json'), { kind: 'source', path: join(worktree, 'data', 'a.json') });
   assert.deepEqual(link('../docs/plan.md', join(worktree, 'src')), { kind: 'local', path: join(worktree, 'docs', 'plan.md') });
-  assert.deepEqual(link('../notes', join(worktree, 'src')), { kind: 'local', path: join(worktree, 'notes') });
+  assert.deepEqual(link('../notes', join(worktree, 'src')), { kind: 'source', path: join(worktree, 'notes') });
   // the same text from another folder is another file
   assert.equal(link('docs/plan.md', join(worktree, 'src')), null);
 });
 
 test('keeps a line and column suffix apart from the path', () => {
-  assert.deepEqual(link('data/a.json:12:3'), { kind: 'local', path: join(worktree, 'data', 'a.json'), line: 12, column: 3 });
-  assert.deepEqual(link('data/a.json:7'), { kind: 'local', path: join(worktree, 'data', 'a.json'), line: 7 });
+  assert.deepEqual(link('data/a.json:12:3'), { kind: 'source', path: join(worktree, 'data', 'a.json'), line: 12, column: 3 });
+  assert.deepEqual(link('data/a.json:7'), { kind: 'source', path: join(worktree, 'data', 'a.json'), line: 7 });
   const doc = link('outbox/design.md:3:2');
   assert.equal(doc?.kind, 'document');
   assert.equal(doc?.kind === 'document' && doc.document?.line, 3);
@@ -56,7 +56,7 @@ test('resolves ~ from the home folder of the server user', () => {
 
 test('keeps absolute paths, file URLs and task documents working', () => {
   assert.deepEqual(link(join(worktree, 'docs', 'plan.md')), { kind: 'local', path: join(worktree, 'docs', 'plan.md') });
-  assert.deepEqual(link(pathToFileURL(join(worktree, 'data', 'a.json')).href), { kind: 'local', path: join(worktree, 'data', 'a.json') });
+  assert.deepEqual(link(pathToFileURL(join(worktree, 'data', 'a.json')).href), { kind: 'source', path: join(worktree, 'data', 'a.json') });
   assert.equal(link('outbox/design.md')?.kind, 'document');
   assert.equal(link(join(outbox, 'design.md'))?.kind, 'document');
 });
@@ -73,13 +73,34 @@ test('refuses paths outside the vault and the worktrees, also with ../ and symli
   assert.equal(link('secret.txt', root), null);
 });
 
-test('refuses missing files, folders, executable files and script types', () => {
+test('refuses missing files and folders', () => {
   assert.equal(link('docs/missing.md'), null);
   assert.equal(link('docs'), null);
-  assert.equal(link('src/a.ts'), null); // blockedLocal in docs.ts: the operating system could run it
-  writeFileSync(join(worktree, 'data', 'run.txt'), 'echo test');
-  chmodSync(join(worktree, 'data', 'run.txt'), 0o755);
-  assert.equal(link('data/run.txt'), null);
   assert.equal(docs.resolveTerminalLink('no-such-task', 'docs/plan.md', worktree), null);
   assert.equal(link('docs/plan.md\0'), null);
+});
+
+test('shows source files as text and never gives scripts to the operating system', () => {
+  const source = join(worktree, 'src', 'a.ts'), run = join(worktree, 'data', 'run.txt');
+  assert.deepEqual(link('./src/a.ts:12:3'), { kind: 'source', path: source, line: 12, column: 3 });
+  assert.equal(docs.readSourceFile(source), 'export {};\n');
+  assert.equal(docs.openableLocalPath(source), null);
+  writeFileSync(run, 'echo test');
+  chmodSync(run, 0o755);
+  assert.deepEqual(link('data/run.txt'), { kind: 'source', path: run });
+});
+
+test('the source window reads only text files of at most 2 MiB in the allowed folders', () => {
+  const at = (name: string, data: string | Buffer) => { const path = join(worktree, 'data', name); writeFileSync(path, data); return path; };
+  assert.equal(docs.readSourceFile(join(root, 'secret.txt')), null);
+  assert.equal(docs.readSourceFile(worktree + '/../../secret.txt'), null);
+  symlinkSync(join(root, 'secret.txt'), join(worktree, 'src', 'leak.ts'));
+  assert.equal(docs.readSourceFile(join(worktree, 'src', 'leak.ts')), null);
+  assert.equal(link('src/leak.ts'), null);
+  assert.equal(docs.readSourceFile(worktree), null);
+  assert.equal(docs.readSourceFile(at('nul.ts', 'a\0b')), null);
+  assert.equal(docs.readSourceFile(at('big.ts', 'x'.repeat(2 * 1024 * 1024 + 1))), null);
+  assert.equal(link('data/big.ts'), null);
+  // a binary file that the operating system may open keeps doing so
+  assert.deepEqual(link(at('image.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0]))), { kind: 'local', path: join(worktree, 'data', 'image.png') });
 });

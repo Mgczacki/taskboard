@@ -265,9 +265,11 @@ function linkTo(safe: string, heading?: string, line?: number): Exclude<ViewerLi
 // - any other relative path (docs/plan.md, ./src/a.ts, ../x): from cwd, the folder of the terminal
 // A :line or :line:column suffix and a #heading are kept apart from the path. The file must exist and be a regular
 // file inside the vault or a Taskboard worktree (safeLocalPath), the same rule as a link in a Markdown document.
-// A file that the operating system would open (not a task document or vault Markdown/HTML) must also pass
-// openableLocalPath. Otherwise the result is null and the terminal shows no link.
-export type TerminalLink = Exclude<ViewerLink, { kind: 'web' | 'refused' }> & { line?: number; column?: number };
+// A text file such as a.ts opens in the read-only source window (kind 'source'). The operating system opens the rest:
+// .md, .txt, .csv and .rtf outside the vault, images, PDF files. Those must pass openableLocalPath.
+// Otherwise the result is null and the terminal shows no link.
+export type TerminalLink = (Exclude<ViewerLink, { kind: 'web' | 'refused' }> | { kind: 'source'; path: string }) & { line?: number; column?: number };
+const ownApp = /\.(?:md|markdown|txt|csv|rtf)$/i;
 export function resolveTerminalLink(sourceTask: string, input: string, cwd: string): TerminalLink | null {
   if (!store.get(sourceTask) || !input || input.length > 2048 || input.includes('\0')) return null;
   let path = input.replace(/[),.;]+$/, '');
@@ -286,8 +288,26 @@ export function resolveTerminalLink(sourceTask: string, input: string, cwd: stri
   const safe = safeLocalPath(full);
   try { if (!safe || !statSync(safe).isFile()) return null; } catch { return null; }
   const link = linkTo(safe, heading, line);
-  if (link.kind === 'local' && !openableLocalPath(safe)) return null;
-  return { ...link, ...at };
+  if (link.kind !== 'local') return { ...link, ...at };
+  const openable = !!openableLocalPath(safe);
+  if (!(openable && ownApp.test(safe)) && readSourceFile(safe) !== null) return { kind: 'source', path: safe, ...at };
+  return openable ? { ...link, ...at } : null;
+}
+
+// The text of a file for the read-only source window, or null: outside the allowed folders (safeLocalPath), not a
+// regular file, larger than 2 MiB, or not UTF-8 text.
+const SOURCE_LIMIT = 2 * 1024 * 1024;
+export function readSourceFile(path: string): string | null {
+  let fd: number | undefined;
+  try {
+    const safe = safeLocalPath(path);
+    if (!safe) return null;
+    fd = openSync(safe, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > SOURCE_LIMIT) return null;
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(fd));
+    return text.includes('\0') ? null : text;
+  } catch { return null; } finally { if (fd !== undefined) closeSync(fd); }
 }
 
 const blockedLocal = /\.(?:app|command|sh|bash|zsh|fish|js|mjs|cjs|ts|tsx|py|rb|pl|php|exe|bat|cmd|ps1|scpt|applescript|jar|dmg|pkg|html?|svg)$/i;

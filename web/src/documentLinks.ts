@@ -15,12 +15,13 @@ export function openDocumentLink(link: DocumentLink) {
 
 // A path in a task terminal, as GET /api/tasks/:id/terminal-link resolves it (server/docs.ts resolveTerminalLink).
 // from: the folder a relative path started at, the terminal's current folder or the task folder.
-export type TerminalLink = ({ kind: 'document'; document: DocumentLink } | { kind: 'vault-document'; path: string; heading?: string } | { kind: 'local'; path: string })
+export type TerminalLink = ({ kind: 'document'; document: DocumentLink } | { kind: 'vault-document'; path: string; heading?: string } | { kind: 'local' | 'source'; path: string })
   & { line?: number; column?: number; from?: 'terminal' | 'task' };
 
 export function openTerminalLink(link: TerminalLink) {
   if (link.kind === 'document') openDocumentLink(link.document);
   else if (link.kind === 'vault-document') dispatchEvent(new CustomEvent('taskboard:vault-document', { detail: { path: link.path, heading: link.heading } }));
+  else if (link.kind === 'source') dispatchEvent(new CustomEvent('taskboard:source-file', { detail: { path: link.path, line: link.line } }));
   else void fetch('/api/open-local-file', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: link.path }) })
     .then(async response => { if (!response.ok) console.warn('Taskboard could not open', link.path, (await response.json().catch(() => ({}))).error); })
     .catch(() => console.warn('Taskboard could not open', link.path));

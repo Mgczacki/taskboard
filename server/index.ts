@@ -2363,6 +2363,13 @@ app.post('/api/open-local-file', (req, res) => {
     res.json({ opened: path });
   });
 });
+// The text of a source file for the read-only window (Docs.tsx readSource). A POST, so the origin rules apply to it.
+app.post('/api/source-file', (req, res) => {
+  if (!fromDashboard(req)) return res.status(403).json({ error: 'Only the dashboard can read source files.' });
+  const text = docs.readSourceFile(String(req.body?.path || ''));
+  if (text === null) return res.status(404).json({ error: 'Taskboard cannot show this file. It must be a text file of at most 2 MiB inside the vault or a Taskboard worktree.' });
+  res.set('Cache-Control', 'no-store').json({ text });
+});
 // Links between tasks (server/links.ts). x-tb-actor tells who adds a link: no header is the user.
 app.get('/api/links', (_req, res) => res.json(links.all()));
 app.get('/api/links/suggestions', (_req, res) => res.json(links.suggestions()));
