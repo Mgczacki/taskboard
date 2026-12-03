@@ -50,7 +50,8 @@ test('joins a path that Claude Code broke over two rows with an indent', () => {
 
 test('joins rows that xterm marks as soft-wrapped and rows that tmux redrew', () => {
   assert.deepEqual(paths(`A9 ~/${P.slice(0, 40)}`, [P.slice(40) + '.', true]), [[`~/${P}`]]);
-  assert.deepEqual(paths(`A9 ~/${P.slice(0, 40)}`, P.slice(40) + '.'), [[`~/${P}`]]);
+  // the first row alone starts with ~/, so it is a shorter second candidate; the longest one is tried first
+  assert.deepEqual(paths(`A9 ~/${P.slice(0, 40)}`, P.slice(40) + '.'), [[`~/${P}`, `~/${P.slice(0, 40)}`]]);
 });
 
 test('keeps a complete path when the next row starts with other text', () => {
@@ -64,4 +65,24 @@ test('maps each character back to its terminal cell', () => {
   const end = match.candidates[0].end;
   assert.deepEqual(joined.cells[match.start], { row: 1, col: 2 });
   assert.deepEqual(joined.cells[end - 1], { row: 2, col: 4 + P.length - 30 - 1 });
+});
+
+test('finds relative, ~ and ../ paths to other files with a line and column', () => {
+  assert.deepEqual(first('See docs/plan.md for the plan.'), ['docs/plan.md']);
+  assert.deepEqual(first('Error at ./src/a.ts:12:3.'), ['./src/a.ts:12:3']);
+  assert.deepEqual(first('at src/components/Terminal.tsx:148:5'), ['src/components/Terminal.tsx:148:5']);
+  assert.deepEqual(first('Moved it to ../x'), ['../x']);
+  assert.deepEqual(first('Wrote ~/AgentVault/notes.md.'), ['~/AgentVault/notes.md']);
+  assert.deepEqual(first('(.github/workflows/ci.yml)'), ['.github/workflows/ci.yml']);
+  assert.deepEqual(first('file=web/src/a.ts'), ['web/src/a.ts']);
+  assert.deepEqual(first('/Users/me/project/README'), ['/Users/me/project/README']);
+});
+
+test('leaves out folders, plain words and web addresses', () => {
+  assert.deepEqual(first('Run pnpm build in web/src/components.'), []);
+  assert.deepEqual(first('docs/ and src/ are folders'), []);
+  assert.deepEqual(first('read and/or write'), []);
+  assert.deepEqual(first('Open https://example.com/docs/plan.md now'), []);
+  assert.deepEqual(first('Open http://127.0.0.1:4317/index.html'), []);
+  assert.deepEqual(first('a // comment'), []);
 });

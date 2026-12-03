@@ -242,14 +242,72 @@ export function resolveViewerLink(source: string, href: string): ViewerLink {
   const full = resolve(path ? path.startsWith('~/') ? join(HOME, path.slice(2)) : path.startsWith('/') ? path : join(resolve(src, '..'), path) : src);
   const safe = safeLocalPath(full);
   if (!safe) return { kind: 'refused', error: `Taskboard cannot open ${full}. The file must be inside the vault or a Taskboard worktree.` };
+  return linkTo(safe, heading);
+}
+
+// How Taskboard opens a file that safeLocalPath accepted: a task document in its task, vault Markdown or HTML in the
+// reader, any other file with the operating system (POST /api/open-local-file checks openableLocalPath again).
+function linkTo(safe: string, heading?: string, line?: number): Exclude<ViewerLink, { kind: 'web' | 'refused' }> {
   const rel = relative(realpathSync(TASKS_DIR), safe).split(sep);
   if (rel.length === 3 && ['inbox', 'outbox'].includes(rel[1])) {
-    const doc = resolveDocumentLink(rel[0], join(TASKS_DIR, ...rel) + (heading ? '#' + encodeURIComponent(heading) : ''));
+    const doc = resolveDocumentLink(rel[0], join(TASKS_DIR, ...rel) + (line ? `:${line}` : '') + (heading ? '#' + encodeURIComponent(heading) : ''));
     if (doc && doc.kind !== 'other') return { kind: 'document', document: doc };
   }
   // Markdown opens in the reader, HTML in the sandboxed preview window
   if (/\.(md|markdown|html?)$/i.test(safe) && inside(safe, realpathSync(VAULT))) return { kind: 'vault-document', path: safe, ...(heading ? { heading } : {}) };
   return { kind: 'local', path: safe };
+}
+
+// A path that an agent printed in a task terminal (Terminal.tsx Command-click). The forms:
+// - a task document, as resolveDocumentLink reads it (outbox/a.md is in the task folder, as before)
+// - an absolute path or a file:// URL
+// - ~ or ~/…: the home folder of the user who runs the server
+// - any other relative path (docs/plan.md, ./src/a.ts, ../x): from cwd, the folder of the terminal
+// A :line or :line:column suffix and a #heading are kept apart from the path. The file must exist and be a regular
+// file inside the vault or a Taskboard worktree (safeLocalPath), the same rule as a link in a Markdown document.
+// A text file such as a.ts opens in the read-only source window (kind 'source'). The operating system opens the rest:
+// .md, .txt, .csv and .rtf outside the vault, images, PDF files. Those must pass openableLocalPath.
+// Otherwise the result is null and the terminal shows no link.
+export type TerminalLink = (Exclude<ViewerLink, { kind: 'web' | 'refused' }> | { kind: 'source'; path: string }) & { line?: number; column?: number };
+const ownApp = /\.(?:md|markdown|txt|csv|rtf)$/i;
+export function resolveTerminalLink(sourceTask: string, input: string, cwd: string): TerminalLink | null {
+  if (!store.get(sourceTask) || !input || input.length > 2048 || input.includes('\0')) return null;
+  let path = input.replace(/[),.;]+$/, '');
+  let heading: string | undefined, line: number | undefined, column: number | undefined;
+  const fragment = path.match(/#([^#/]+)$/);
+  if (fragment) { try { heading = decodeURIComponent(fragment[1]); } catch { return null; } path = path.slice(0, -fragment[0].length); }
+  const place = path.match(/:(\d+)(?::(\d+))?$/);
+  if (place) { line = Number(place[1]) || undefined; column = place[2] ? Number(place[2]) || undefined : undefined; path = path.slice(0, -place[0].length); }
+  if (!path) return null;
+  const at = { ...(line ? { line } : {}), ...(column ? { column } : {}) };
+  const doc = resolveDocumentLink(sourceTask, path + (line ? `:${line}` : '') + (heading ? '#' + encodeURIComponent(heading) : ''));
+  if (doc) return { kind: 'document', document: doc, ...at };
+  if (path.startsWith('file://')) { try { path = fileURLToPath(path); } catch { return null; } }
+  const full = path === '~' ? HOME : path.startsWith('~/') ? join(HOME, path.slice(2)) : path.startsWith('/') ? resolve(path) : path.startsWith('~') ? null : resolve(cwd, path);
+  if (!full) return null; // ~user/… names another user's home folder
+  const safe = safeLocalPath(full);
+  try { if (!safe || !statSync(safe).isFile()) return null; } catch { return null; }
+  const link = linkTo(safe, heading, line);
+  if (link.kind !== 'local') return { ...link, ...at };
+  const openable = !!openableLocalPath(safe);
+  if (!(openable && ownApp.test(safe)) && readSourceFile(safe) !== null) return { kind: 'source', path: safe, ...at };
+  return openable ? { ...link, ...at } : null;
+}
+
+// The text of a file for the read-only source window, or null: outside the allowed folders (safeLocalPath), not a
+// regular file, larger than 2 MiB, or not UTF-8 text.
+const SOURCE_LIMIT = 2 * 1024 * 1024;
+export function readSourceFile(path: string): string | null {
+  let fd: number | undefined;
+  try {
+    const safe = safeLocalPath(path);
+    if (!safe) return null;
+    fd = openSync(safe, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > SOURCE_LIMIT) return null;
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(fd));
+    return text.includes('\0') ? null : text;
+  } catch { return null; } finally { if (fd !== undefined) closeSync(fd); }
 }
 
 const blockedLocal = /\.(?:app|command|sh|bash|zsh|fish|js|mjs|cjs|ts|tsx|py|rb|pl|php|exe|bat|cmd|ps1|scpt|applescript|jar|dmg|pkg|html?|svg)$/i;

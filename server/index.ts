@@ -2316,6 +2316,27 @@ app.get('/api/tasks/:id/document-link', (req, res) => {
   if (!doc) return res.status(404).json({ error: 'Document not found' });
   res.json({ ...doc, reviewId: pendingForPath(doc.path)?.id });
 });
+// A path that the task's terminal shows (docs.resolveTerminalLink). A relative path starts at the current folder of the
+// terminal: tmux reports it as pane_current_path (the folder of the program in the pane). When tmux cannot report it,
+// the task folder (t.cwd, the worktree when Taskboard made one) is used. The answer says which one ("from").
+const paneFolders = new Map<string, { at: number; folder: string | null }>();
+async function terminalFolder(t: store.Task): Promise<{ folder: string; from: 'terminal' | 'task' }> {
+  let known = paneFolders.get(t.id);
+  if (!known || Date.now() - known.at > 2000) {
+    let folder: string | null = null;
+    try { folder = (await tmux.tmux('display-message', '-p', '-t', '=' + t.session + ':', '#{pane_current_path}')).trim() || null; } catch { /* no session */ }
+    if (folder && (!folder.startsWith('/') || !existsSync(folder))) folder = null;
+    paneFolders.set(t.id, known = { at: Date.now(), folder });
+  }
+  return known.folder ? { folder: known.folder, from: 'terminal' } : { folder: t.cwd, from: 'task' };
+}
+app.get('/api/tasks/:id/terminal-link', async (req, res) => {
+  const t = store.get(req.params.id); if (!t) return res.status(404).end();
+  const { folder, from } = await terminalFolder(t);
+  const link = docs.resolveTerminalLink(t.id, String(req.query.path || ''), folder);
+  if (!link) return res.status(404).json({ error: 'Taskboard cannot open this path.' });
+  res.json(link.kind === 'document' ? { ...link, document: { ...link.document!, reviewId: pendingForPath(link.document!.path)?.id }, from } : { ...link, from });
+});
 app.get('/api/tasks/:id/task-text-file', (req, res) => {
   const doc = docs.resolveTaskTextFile(String(req.params.id), String(req.query.name || ''));
   if (!doc) return res.status(404).json({ error: 'Document not found' });
@@ -2341,6 +2362,13 @@ app.post('/api/open-local-file', (req, res) => {
     if (error) return res.status(500).json({ error: 'The operating system could not open this file.' });
     res.json({ opened: path });
   });
+});
+// The text of a source file for the read-only window (Docs.tsx readSource). A POST, so the origin rules apply to it.
+app.post('/api/source-file', (req, res) => {
+  if (!fromDashboard(req)) return res.status(403).json({ error: 'Only the dashboard can read source files.' });
+  const text = docs.readSourceFile(String(req.body?.path || ''));
+  if (text === null) return res.status(404).json({ error: 'Taskboard cannot show this file. It must be a text file of at most 2 MiB inside the vault or a Taskboard worktree.' });
+  res.set('Cache-Control', 'no-store').json({ text });
 });
 // Links between tasks (server/links.ts). x-tb-actor tells who adds a link: no header is the user.
 app.get('/api/links', (_req, res) => res.json(links.all()));

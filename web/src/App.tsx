@@ -33,7 +33,7 @@ import { quietTaskIds } from './dismiss';
 import { StatsPage } from './components/Stats';
 import { PerfMonitor } from './components/PerfMonitor';
 import type { DocumentLink } from './documentLinks';
-import { previewHtml, readMarkdown } from './components/Docs';
+import { previewHtml, readMarkdown, readSource } from './components/Docs';
 import { archiveTriageTask, confirmTriageArchive } from './triageArchive';
 import { cancelHold, holdView, subscribeHold } from './holdRun';
 import { HOLD_MS, SHOW_MS } from './bangCommand';
@@ -157,10 +157,15 @@ export function App() {
       if (/\.html?$/i.test(link.path)) previewHtml(link.path, name, link.heading);
       else readMarkdown(link.path, name, { heading: link.heading });
     };
+    const onSource = (event: Event) => {
+      const { path, line } = (event as CustomEvent<{ path: string; line?: number }>).detail;
+      readSource(path, path.split('/').pop() || path, line);
+    };
+    addEventListener('taskboard:source-file', onSource);
     addEventListener('taskboard:document-link', onDocument);
     addEventListener('taskboard:task-link', onTask);
     addEventListener('taskboard:vault-document', onVaultDocument);
-    return () => { removeEventListener('taskboard:document-link', onDocument); removeEventListener('taskboard:task-link', onTask); removeEventListener('taskboard:vault-document', onVaultDocument); };
+    return () => { removeEventListener('taskboard:source-file', onSource); removeEventListener('taskboard:document-link', onDocument); removeEventListener('taskboard:task-link', onTask); removeEventListener('taskboard:vault-document', onVaultDocument); };
   });
   useEffect(() => {
     const u = new URL(location.href);

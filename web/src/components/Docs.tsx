@@ -84,7 +84,7 @@ export function DocsTab({ t, tasks, documentLink }: { t: Task; tasks: Task[]; do
 
 // ---------- floating windows (mounted outside the React tree so several can be open) ----------
 let z = 200, n = 0;
-function floating(title: string, sub: string, path: string, body: (el: HTMLElement) => void) {
+function floating(title: string, sub: string, path: string, body: (el: HTMLElement) => void, tab = true) {
   const host = document.createElement('div'); host.className = 'floatwin'; host.style.zIndex = String(++z);
   const k = n++ % 6;
   const at = clampFloat(Math.max(20, innerWidth - 960 - k * 28), 70 + k * 28, 900, 40, innerWidth, innerHeight);
@@ -94,9 +94,9 @@ function floating(title: string, sub: string, path: string, body: (el: HTMLEleme
   const fit = () => keepOnScreen(host);
   addEventListener('resize', fit);
   const close = () => { removeEventListener('resize', fit); root.unmount(); host.remove(); };
-  root.render(<FloatWin title={title} sub={sub} path={path} close={close} host={host} body={body} />);
+  root.render(<FloatWin title={title} sub={sub} path={path} close={close} host={host} body={body} tab={tab} />);
 }
-function FloatWin({ title, sub, path, close, host, body }: { title: string; sub: string; path: string; close: () => void; host: HTMLElement; body: (el: HTMLElement) => void }) {
+function FloatWin({ title, sub, path, close, host, body, tab }: { title: string; sub: string; path: string; close: () => void; host: HTMLElement; body: (el: HTMLElement) => void; tab: boolean }) {
   const inner = useRef<HTMLDivElement>(null);
   useEffect(() => { if (inner.current) body(inner.current); }, []);
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && host.style.zIndex === String(z) && !inBrowser(e)) close(); }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, []);
@@ -104,7 +104,7 @@ function FloatWin({ title, sub, path, close, host, body }: { title: string; sub:
     <>
       <div className="fw-h" onPointerDown={e => startFloatDrag(e, host)} onDoubleClick={() => host.classList.toggle('big')} onMouseDown={() => { host.style.zIndex = String(++z); }}>
         <div className="fw-t"><b>{title}</b><span>{sub}</span></div>
-        <button className="btn" onClick={() => openInBrowser(path, title)} title="Open at full size in its own browser tab">Open in new tab ↗</button>
+        {tab && <button className="btn" onClick={() => openInBrowser(path, title)} title="Open at full size in its own browser tab">Open in new tab ↗</button>}
         <button className="btn icon" onClick={close} title="Close (Esc)">✕</button>
       </div>
       <DocumentTools path={path}><div className="fw-b" ref={inner} /></DocumentTools>
@@ -118,6 +118,29 @@ export function previewHtml(path: string, name: string, heading?: string) {
 }
 export function readMarkdown(path: string, name: string, location?: { line?: number; heading?: string }) {
   floating(name, path.replace(/^\/Users\/[^/]+/, '~'), path, el => { void renderMarkdown(el, path, location); });
+}
+// A source file as plain text with line numbers, read only. It has no "Open in new tab": /api/files serves the vault only.
+export function readSource(path: string, name: string, line?: number) {
+  floating(name, path.replace(/^\/Users\/[^/]+/, '~') + (line ? `:${line}` : ''), path, el => { void renderSource(el, path, line); }, false);
+}
+async function renderSource(el: HTMLElement, path: string, line?: number) {
+  const div = document.createElement('div'); div.className = 'source';
+  try {
+    const response = await fetch('/api/source-file', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path }) });
+    const result = await response.json() as { text?: string; error?: string };
+    if (!response.ok || result.text === undefined) throw new Error(result.error);
+    const text = result.text.replace(/\r\n?/g, '\n'), count = text.replace(/\n$/, '').split('\n').length;
+    const numbers = document.createElement('pre'), code = document.createElement('pre');
+    numbers.className = 'source-n'; numbers.textContent = Array.from({ length: count }, (_, i) => i + 1).join('\n');
+    code.className = 'source-t'; code.textContent = text;
+    div.append(numbers, code);
+    el.appendChild(div);
+    if (!line || line > count) return;
+    const mark = document.createElement('div'); mark.className = 'source-l';
+    mark.style.setProperty('--line', String(line - 1));
+    div.prepend(mark);
+    mark.scrollIntoView({ block: 'center' });
+  } catch (error) { div.textContent = (error as Error).message || 'Taskboard could not read this file.'; el.appendChild(div); }
 }
 // Draws a Markdown file into el: sanitized, one section for each top-level block.
 export async function renderMarkdown(el: HTMLElement, path: string, location?: { line?: number; heading?: string }) {
