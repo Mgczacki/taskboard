@@ -9,7 +9,9 @@ export type BoardKey = 'needsYou' | 'waitingOther' | 'running' | 'free' | 'block
 export const BOARD_COLUMNS: [BoardKey, string][] = [['needsYou', 'Needs you'], ['waitingOther', 'Waiting on other'], ['running', 'Running'], ['free', 'Free'], ['blocked', 'Blocked']];
 export interface WaitingOn { on: string; target: string; needs: string; reason: string; card: string; unblocks: string[] }
 export interface BoardRow { id: string; num: number; title: string; ageMinutes: number; source: string; violation?: string; state?: 'done' | 'superseded' | 'blocked' | 'ready'; now?: string; waitingOn?: WaitingOn }
-export interface Board { group: { id: string; name: string; manager?: string }; columns: Partial<Record<BoardKey, BoardRow[]>> }
+// The last report of the group manager (server/manager-report.ts)
+export interface ManagerReport { at: string; task: string; works: string; broken: string; blocked: string; decisions: string }
+export interface Board { group: { id: string; name: string; manager?: string }; report?: ManagerReport; columns: Partial<Record<BoardKey, BoardRow[]>> }
 
 export function boardSummary(b: Board) {
   const counts = Object.fromEntries(BOARD_COLUMNS.map(([k]) => [k, b.columns[k]?.length || 0])) as Record<BoardKey, number>;
@@ -178,6 +180,16 @@ export async function setManager(group: string, body: { task: string | null; pre
   setManagerGroups(lastGroups.map(g => g.id === group ? { ...g, manager: body.task || undefined } : g));
   fetchedAt = 0;
   await Promise.all([loadScope(group, get), loadBoards(get)]);
+}
+
+// New task form: the Group manager template also sets the role when the task starts, because the prompt alone gives no
+// role, and without it Taskboard sends no events or check-ins. Returns the text for a notice, or undefined without a
+// template. A failure keeps the started task and tells the user where to set the role.
+export interface ManagerTemplate { group: string; preset: PresetKey | 'none' }
+export async function setTemplateManager(template: ManagerTemplate | null, group: string, task: { id: string; num?: number }, set = setManager): Promise<string | undefined> {
+  if (!template || template.preset === 'none' || template.group !== group) return undefined;
+  try { await set(group, { task: task.id, preset: template.preset }); return `#${task.num ?? task.id} now manages this group.`; }
+  catch (e) { return `The task started, but it is not the group manager: ${(e as Error).message} Set its role in the group Scope view.`; }
 }
 
 // The manager item of a task menu (the ◆ button of a canvas window header, its ⋯ menu and the task panel).

@@ -345,8 +345,8 @@ export function App() {
       </div>
       {selected.size > 0 && <SelectionBar ids={[...selected]} tasks={tasks} groups={groups} clear={() => setSelected(new Set())} newGroup={ids => setGroupPrompt(ids)} toast={toast} />}
       {open && <TaskPanel key={open.id + (openTab || '')} t={open} tasks={tasks} initialTab={openTab} onTab={tab => setPanelShows({ id: open.id, tab })} documentLink={documentLink?.task === open.id && !documentLink.reviewId ? documentLink : null} groups={groups} onClose={() => setOpenId(null)} onCanvas={showOnCanvas} onOpenTask={setOpenId} toast={toast} />}
-      {newOpen && <NewTask groups={groups} initialGroup={page === 'canvas' && view.startsWith('g:') && groups.some(g => g.id === view.slice(2)) ? view.slice(2) : undefined} initialFolder={spinOff?.task.folder} initialMachine={spinOff?.task.machine?.id} spinOff={spinOff?.exchange} onClose={() => { setNewOpen(false); setSpinOff(null); }} onStarted={(id, group, choice) => {
-        if (choice) toast(`Auto chose ${choice}.`);
+      {newOpen && <NewTask groups={groups} initialGroup={page === 'canvas' && view.startsWith('g:') && groups.some(g => g.id === view.slice(2)) ? view.slice(2) : undefined} initialFolder={spinOff?.task.folder} initialMachine={spinOff?.task.machine?.id} spinOff={spinOff?.exchange} onClose={() => { setNewOpen(false); setSpinOff(null); }} onStarted={(id, group, choice, managerNote) => {
+        if (choice || managerNote) toast([choice && `Auto chose ${choice}.`, managerNote].filter(Boolean).join(' '));
         setNewOpen(false); setSpinOff(null);
         if (page === 'canvas') { setView(group ? `g:${group}` : 'ungrouped'); setNewTaskToFocus(id); }
         else setOpenId(id);

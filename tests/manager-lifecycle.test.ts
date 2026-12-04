@@ -52,7 +52,10 @@ test('replacement manager gets current group and ready work without an old diges
   role.set(group, next, 'user');
   await events.flush(group.id);
   assert.equal(queued(first.id).length, 0);
-  assert.equal(messages.list(first.id).some(message => message.text.includes('You no longer manage group Lifecycle.')), true);
+  // the server sends this notice in the background
+  const told = () => messages.list(first.id).some(message => message.text.includes('You no longer manage group Lifecycle.'));
+  for (let i = 0; i < 100 && !told(); i++) await new Promise(r => setTimeout(r, 50));
+  assert.equal(told(), true);
   assert.equal(queued(next.id).length, 1);
   assert.match(queued(next.id)[0]!.text, /worker.*ready/);
   assert.equal(links.state(store.get(worker.id)!), 'ready');

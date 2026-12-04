@@ -6,6 +6,8 @@ import { TB_DIR } from './config.ts';
 import * as store from './store.ts';
 import * as groups from './groups.ts';
 import * as messageQueue from './message-queue.ts';
+import * as managerGuide from './manager-guide.ts';
+import { PRESETS, presetOf } from './manager-role.ts';
 
 export interface ManagerEvent { at: string; group: string; task: string; kind: string; text: string }
 const eventFile = join(TB_DIR, 'manager-events.jsonl');
@@ -23,7 +25,7 @@ const backoff = [60_000, 120_000, 300_000, 600_000];
 const fromManager = (event: ManagerEvent) => groups.get(event.group)?.manager === event.task;
 const waitingEvents = new Map<string, string>();
 const eventKey = (event: ManagerEvent) => `${event.group}:${event.task}:${event.kind}:${event.text}`;
-const groupSnapshot = () => new Map(groups.all().map(g => [g.id, { manager: g.manager, tasks: [...g.tasks], name: g.name }]));
+const groupSnapshot = () => new Map(groups.all().map(g => [g.id, { manager: g.manager, preset: presetOf(g), tasks: [...g.tasks], name: g.name }]));
 let lastGroups = groupSnapshot();
 const selfOnlyDigest = (text: string, manager: store.Task) => {
   if (text.includes('\nCurrent group:\n') || text.includes('\n- group: ')) return false;
@@ -54,10 +56,26 @@ export function record(task: string, kind: string, text: string, immediate = fal
   }
 }
 
+// A running manager keeps its launch instructions, so a new role or preset reaches it as a message with the guide.
+function brief(id: string, before: { manager?: string; preset: string }) {
+  const g = groups.get(id), manager = g?.manager && store.get(g.manager);
+  try {
+    if (before.manager && before.manager !== g?.manager && store.get(before.manager)) managerGuide.write(before.manager);
+    if (!g || !manager || (before.manager === g.manager && before.preset === presetOf(g))) return;
+    const file = managerGuide.write(manager.id);
+    if (!file) return;
+    const preset = PRESETS[presetOf(g)].name;
+    const first = before.manager === g.manager ? `Your preset in group ${g.name} is now ${preset}.` : `You now manage group ${g.name}. Your preset is ${preset}.`;
+    void messageQueue.send(manager, `${first} Read ${file} before you direct work. It says how to report to the user and what you may do without asking.`,
+      { from: 'taskboard', kind: 'message', holdWhenParked: true, queueOnError: true }).catch(e => console.error('manager briefing', e));
+  } catch (e) { console.error('manager briefing', e); }
+}
+
 function groupChanged() {
   const current = groupSnapshot();
   for (const [id, now] of current) {
     const before = lastGroups.get(id);
+    if (before) brief(id, before);
     if (!before || (before.manager === now.manager && before.tasks.length === now.tasks.length && before.tasks.every(task => now.tasks.includes(task)))) continue;
     const removed = before.tasks.filter(task => !now.tasks.includes(task));
     const added = now.tasks.filter(task => !before.tasks.includes(task));
@@ -94,6 +112,9 @@ function groupChanged() {
   lastGroups = current;
 }
 
+// A worker ended its turn or stopped. The digest then names each worker that has no next step.
+const stopped = (line: string) => /^- #\S+ status: working to (?:idle|unread|stopped)$/.test(line);
+
 const flushing = new Set<string>();
 export async function flush(group: string) {
   if (flushing.has(group)) { schedule(group); return; }
@@ -113,14 +134,17 @@ async function flushOnce(group: string) {
   if (!events.length) return;
   const pending = messageQueue.list(manager.id).filter(q => q.state === 'queued' && q.from === 'taskboard' &&
     q.text.startsWith('[Taskboard event digest, ') && q.text.includes(`, group ${g.name}, `));
-  const previous = pending.flatMap(q => q.text.split('\n').slice(1).join('\n').split('\nCurrent group:\n')[0].split('\nBoard: ')[0].split('\n'));
+  const previous = pending.flatMap(q => q.text.split('\n').slice(1).join('\n').split('\nCurrent group:\n')[0].split('\nNo next step:\n')[0].split('\nBoard: ')[0].split('\n'));
   const lines = [...new Set([...previous, ...events.map(x => x.task === 'taskboard' ? `- group: ${x.text}` : `- #${store.get(x.task)?.num || x.task} ${x.kind}: ${x.text}`)])];
   let snapshot = '';
-  if (events.some(x => x.task === 'taskboard' || x.kind === 'ready')) {
+  const whole = events.some(x => x.task === 'taskboard' || x.kind === 'ready');
+  if (whole || lines.some(stopped)) {
     const { board } = await import('./waiting-board.ts');
-    const current = board(g);
-    const rows = Object.values(current.columns).flat() as { num: number; title: string; status: string; state?: string; waitingOn?: { on: string; needs: string; reason: string } }[];
-    snapshot = `\nCurrent group:\n${rows.map(row => `- #${row.num} ${row.title} (${row.status}${row.state ? `, ${row.state}` : ''})${row.waitingOn && row.waitingOn.on !== 'nothing' ? `: ${row.waitingOn.on}: ${row.waitingOn.needs || row.waitingOn.reason}` : ''}`).join('\n') || '- No active tasks'}`;
+    const rows = Object.values(board(g).columns).flat() as { id: string; num: number; title: string; status: string; state?: string; violation?: string; waitingOn?: { on: string; needs: string; reason: string } }[];
+    const name = (row: typeof rows[number]) => `- #${row.num} ${row.title} (${row.status}${row.state ? `, ${row.state}` : ''})`;
+    if (whole) snapshot = `\nCurrent group:\n${rows.map(row => `${name(row)}${row.waitingOn && row.waitingOn.on !== 'nothing' ? `: ${row.waitingOn.on}: ${row.waitingOn.needs || row.waitingOn.reason}` : ''}`).join('\n') || '- No active tasks'}`;
+    const free = lines.some(stopped) ? rows.filter(row => row.id !== manager.id && row.status !== 'working' && row.violation) : [];
+    if (free.length) snapshot += `\nNo next step:\n${free.map(row => `${name(row)}: ${row.violation}`).join('\n')}`;
   }
   const count = lines.filter(line => /^- (?:group:|#)/.test(line)).length;
   const digest = `[Taskboard event digest, ${new Date().toISOString()}, group ${g.name}, ${count} events]\n${lines.join('\n')}${snapshot}\nBoard: tb board "${g.name}"`;
