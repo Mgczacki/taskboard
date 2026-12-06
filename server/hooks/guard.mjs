@@ -20,7 +20,7 @@ try { const j = JSON.parse(input || '{}'); cmd = String((agy ? j.toolCall?.args?
 
 // the real server: the one this agent's Taskboard runs (TASKBOARD_DIR is only set for test servers)
 const tbDir = process.env.TASKBOARD_DIR || join(homedir(), '.taskboard');
-// Urgent mode permits local Git writes. Protected operations still use the checks below.
+// Urgent mode permits ordinary commands, including code whose effects could not be classified.
 const urgentFile = /^[A-Za-z0-9_-]+$/.test(process.env.TASK_ID || '') && process.env.TASK_ID !== 'controller' ? join(tbDir, 'urgent', process.env.TASK_ID + '.json') : '';
 let urgent = false;
 if (urgentFile) { try { urgent = JSON.parse(readFileSync(urgentFile, 'utf8'))?.taskId === process.env.TASK_ID; } catch { /* urgent mode is off */ } }
@@ -50,6 +50,7 @@ const socket = process.env.TASKBOARD_TMUX_SOCKET || 'taskboard';
 // each part of a command line separated by ; && || | or a newline is checked on its own
 const calls = commandCalls(cmd);
 const reasons = [];
+const ownText = [];
 let attached = [];
 try {
   const value = JSON.parse(process.env.TASK_ATTACHED_WORKTREES || '[]');
@@ -59,14 +60,14 @@ const gitWrite = /^(?:add|commit|rebase|merge|reset|checkout|switch|push|pull|ch
 for (const words of calls) {
   const [bin, ...args] = words;
   const p = words.join(' ');
-  if (bin === 'unclassified-code' || bin === 'kill' && args.includes('<dynamic>'))
-    reasons.push('this evaluated code has an unknown process effect. Put local report code in a file and use tb suggest with --local-script');
+  if (!urgent && (bin === 'unclassified-code' || bin === 'kill' && args.includes('<dynamic>')))
+    ownText.push('unknown process effect rule. Put local report code in a file and use tb suggest with --local-script');
   const git = gitOperation(words);
   const match = bin === 'git' ? [p, git.sub, ' ' + git.args.join(' ')] : null;
   // `git branch --show-current` reads the branch name. Other branch forms can change refs.
   if ((!urgent || match?.[1] === 'push') && process.env.TASK_ID && process.env.TASK_ID !== 'controller' && match && gitWrite.test(match[1]) &&
       !gitReadOnly(words))
-    reasons.push((/^(?:merge|pull)$/.test(match[1]) ? 'to merge a base such as origin/main into your task branch without a rebase, run `tb git merge-from origin/main`. Otherwise, ' : '') + (attached.length
+    ownText.push('local Git write rule. ' + (/^(?:merge|pull)$/.test(match[1]) ? 'to merge a base such as origin/main into your task branch without a rebase, run `tb git merge-from origin/main`. Otherwise, ' : '') + (attached.length
       ? `run \`tb git commit\`, \`tb git rebase\`, \`tb git merge-from\`, \`tb git repair\`, or \`tb git merge-request\` for Git writes. This task has attached worktrees: ${attached.map(s => s.name).join(', ')}. Select one with \`--worktree <name>\`. The main checkouts and other tasks' worktrees are outside this task's write scope`
       : process.env.TASK_WORKTREE
       ? 'run `tb git commit`, `tb git rebase`, `tb git merge-from`, `tb git repair`, or `tb git merge-request` for Git writes in a Taskboard task. To change another repository, run `tb scope request worktree --repo <main checkout> --base origin/<branch> --branch <new branch> --reason "<why>"` and then use `tb git commit --worktree <name>`'
@@ -137,13 +138,12 @@ function releaseRefusal(taskId, now = Date.now()) {
 const release = runsShellScript(cmd, 'release') || calls.some(w => runsScript(w, 'release'));
 const rollback = runsShellScript(cmd, 'rollback') || calls.some(w => runsScript(w, 'rollback'));
 // reasons that are complete without the text about stopping the server
-const ownText = [];
 if (calls.some(w => w[0] === 'tb' && w[1] === 'git' && ['push-request', 'push-result'].includes(w[2])))
   ownText.push('use the installed tb command for a push request or result');
 if (process.env.TASK_ID && calls.some(w => w[0] === 'git' && gitOperation(w).sub === 'push'))
-  ownText.push('use `tb git push-request` for pushes. A force push gets its own approval card');
-if (calls.some(w => w[0] === 'gh' && w.some((a, i) => a === 'pr' && ['create', 'merge'].includes(w[i + 1]))))
-  ownText.push('use `tb git pr-request` or `tb git pr-merge-request`. Each one gets an approval card');
+  ownText.push('Git push rule. Use `tb git push-request` for pushes. A force push gets its own approval card');
+if (calls.some(w => w[0] === 'gh' && w.some((a, i) => a === 'pr' && ['create', 'merge', 'ready'].includes(w[i + 1]))))
+  ownText.push('pull request rule. Use `tb git pr-request`, `tb git pr-merge-request`, or `tb git pr-ready-request`');
 // Only the server writes the urgent mode records and their audit log. A command that only reads them may run.
 const urgentPaths = [join(tbDir, 'urgent'), join(tbDir, 'urgent-mode.jsonl')];
 const urgentTarget = value => /^(?:~|\$HOME|\/Users\/[^/]+)\/\.taskboard\/urgent(?:\/|-mode|$)/.test(value) || urgentPaths.some(path => value === path || value.startsWith(path + '/'));
@@ -151,7 +151,7 @@ if (process.env.TASK_ID && !readOnly && calls.some(([bin, ...args]) =>
     ['cp', 'mv', 'rm', 'tee', 'touch', 'mkdir', 'install', 'rsync', 'truncate', 'chmod', 'chown', 'ln', 'write-file'].includes(bin) && args.some(urgentTarget) ||
     args.some((arg, i) => arg === '>' && urgentTarget(args[i + 1] || ''))))
   ownText.push(`only the user or the controller turns urgent mode on or off, with Taskboard (the dashboard or \`tb urgent\` in the controller). A task cannot change the urgent mode files. ${STOP}`);
-if (release) { const why = releaseRefusal(process.env.TASK_ID || ''); if (why) ownText.push(why); }
+if (release) { const why = releaseRefusal(process.env.TASK_ID || ''); if (why) ownText.push(`release approval rule. ${why}`); }
 if (rollback) reasons.push('a Taskboard rollback needs the user to run it');
 if (runsServerStop(cmd, tbDir)) reasons.push('only the user stops the running Taskboard server. Use pnpm sandbox stop for a sandbox');
 // Only the user restarts Taskboard. The controller may run `tb restart`: it only puts an Approve card on the dashboard.
@@ -171,15 +171,13 @@ if (calls.some(([bin, ...args]) => ['rm', 'mv', 'rsync'].includes(bin) && args.s
 // whole command: killing whatever listens on the real server's port (lsof -ti tcp:4317 | xargs kill, fuser -k)
 const port = process.env.TASKBOARD_PORT || '4317';
 if (calls.some(w => w[0] === 'kill' || w[0] === 'fuser' && w.includes('-k')) && calls.filter(w => ['kill', 'lsof', 'fuser'].includes(w[0])).some(w => new RegExp(`[:=\\s]${port}\\b`).test(w.join(' ')))) reasons.push(`port ${port} is the real Taskboard server`);
-if (calls.some(productionWrite)) ownText.push('a production write or deploy needs its own user decision. Continue local tests and report preparation');
+if (calls.some(productionWrite)) ownText.push('production write or deploy rule. This action needs a separate user decision. Use tb external request');
 if (reasons.length || ownText.length) {
-  const gitOnly = reasons.length === 1 && (reasons[0].startsWith('run `tb git') || reasons[0].startsWith('to merge a base') || reasons[0].startsWith('this task has no worktree'));
-  if (gitOnly) ownText.unshift(reasons.pop());
   const stops = [...new Set(reasons)];
-  const reason = 'Blocked by Taskboard: ' + [...ownText.map(r => r + '.'), ...(stops.length ? [`${stops.join('; ')}. You are running inside Taskboard, so stopping it would cut off you and every other agent. ` +
+  const reason = 'Blocked by Taskboard: ' + [...ownText.map(r => r + '.'), ...(stops.length ? [`Taskboard server protection. ${stops.join('. ')}. You are running inside Taskboard, so stopping it would cut off you and every other agent. ` +
       'To stop a test server, kill it by the process id you started it with (for example `... & PID=$!` and later `kill $PID`), or run `pnpm stop` with that server\'s TASKBOARD_DIR set. ' +
       'Test servers must use their own TASKBOARD_PORT, TASKBOARD_DIR, TASKBOARD_VAULT and TASKBOARD_TMUX_SOCKET (see CLAUDE.md in the Taskboard repository).'] : [])].join(' ') +
-      ` Refused call: ${JSON.stringify(cmd)}. Only this call was refused. Continue authorized local work. Finish the report.\nYou may continue:\n- File reads.\n- Source edits within your scope.\n- Local tests.\n- Reports.\nFor a Node report script, use tb suggest with --local-script. Do not bypass a protected operation. A task cannot approve a card.`;
+      ` ${urgent ? 'Urgent mode is on. The rules listed above still apply.' : 'Urgent mode is off.'} Refused call: ${JSON.stringify(cmd)}. Only this call was refused. Continue authorized local work. Finish the report.\nYou may continue:\n- File reads.\n- Source edits within your scope.\n- Local tests.\n- Reports.\nDo not bypass a protected operation. A task cannot approve a card.`;
   // agy: no output means "no decision" (the normal approval question follows); so we print only a denial
   process.stdout.write(JSON.stringify(agy ? { decision: 'deny', reason }
     : { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }));

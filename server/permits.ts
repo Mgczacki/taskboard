@@ -240,7 +240,7 @@ function hardRule(argv: string[], task?: Task, localScript = false, cwd?: string
   if (!localFile && runsScript(argv, 'restart')) throw new Error('A restart of Taskboard needs the user.');
   if (!localFile && runsScript(argv, 'stop')) throw new Error('Stopping Taskboard needs its own user decision.');
   if (['pkill', 'killall', 'launchctl'].includes(bin)) throw new Error('This process command is outside permit scope.');
-  if (!approvedExternal && productionWrite([bin, ...argv.slice(1)])) throw new Error('A production write or deploy needs its own user decision. Use tb external request.');
+  if (!approvedExternal && productionWrite([bin, ...argv.slice(1)])) throw new Error('Production write or deploy rule. This rule applies in urgent mode. The action needs its own user decision. Use tb external request.');
   if (argv.some(a => /(^|\/)\.env(?:\.|$)|\.(?:pem|key|p8|p12|pfx)$/.test(a))) throw new Error('A suggestion cannot display a credential file.');
   if (bin === 'env' && argv.some(a => /^[A-Za-z_][A-Za-z0-9_]*=/.test(a))) throw new Error('Do not place environment values in the command card.');
   if (bin === 'security' && argv.includes('-p')) throw new Error('Do not place a keychain password in the command card.');
@@ -264,7 +264,7 @@ function risk(argv: string[], cwd: string, task: Task, network: boolean): string
   if (!/^(pwd|rg|ls|cat|head|tail|wc|echo|true|false|test|stat)$/.test(bin)) flags.push('Writes in task paths');
   return flags;
 }
-function scriptHash(argv: string[], cwd: string, roots: string[], otherWorktrees: string[], localScript = false): string | undefined {
+function scriptHash(argv: string[], cwd: string, roots: string[], otherWorktrees: ReturnType<typeof taskWorktrees>, localScript = false): string | undefined {
   const bin = argv[0].split('/').pop() || '';
   const name = /^(bash|sh|zsh|python|python3|node)$/.test(bin) ? argv[1] : /\.(sh|py|js|mjs)$/.test(argv[0]) ? argv[0] : undefined;
   if (!name || name.startsWith('-')) return;
@@ -294,23 +294,23 @@ function checkTaskboardAccess(argv: string[], cwd: string, ownTaskFolder: string
     checkTaskboardPath(realTarget(resolve(cwd, value)), ownTaskFolder);
   }
 }
-function checkWorktreeAccess(argv: string[], cwd: string, others: string[], task?: Task) {
-  const overlaps = (path: string) => others.some(other => inside(other, path));
-  const conflict = others.find(other => inside(cwd, other) || inside(other, cwd));
+function checkWorktreeAccess(argv: string[], cwd: string, others: ReturnType<typeof taskWorktrees>, task?: Task) {
+  const conflict = others.find(other => inside(cwd, other.path) || inside(other.path, cwd));
   if (conflict) {
-    const owner = taskWorktrees().find(w => w.path === conflict);
     const correction = task && worktreeScopes(task).length
       ? `Use --cwd with this task's attached worktree: ${worktreeScopes(task).map(s => s.path).join(' or ')}. Run tb scope to inspect the attached worktrees.`
       : `Use --cwd with a folder that does not overlap another task's worktree. Use tb scope request worktree to attach a worktree.`;
-    const diagnostic = { rule: 'cwd-overlaps-other-worktree', cwd, conflictingWorktree: conflict, conflictingTask: owner?.label || 'another task worktree', correction };
-    throw new PermitValidationError(`The working directory overlaps another task worktree. Resolved cwd: ${cwd}. Conflict: ${diagnostic.conflictingTask} (${conflict}). Rule: ${diagnostic.rule}. ${correction}`, diagnostic);
+    const diagnostic = { rule: 'cwd-overlaps-other-worktree', cwd, conflictingWorktree: conflict.path, conflictingTask: conflict.label, correction };
+    throw new PermitValidationError(`The working directory overlaps another task worktree. Resolved cwd: ${cwd}. Conflict: ${conflict.label} (${conflict.path}). Rule: ${diagnostic.rule}. This rule applies in urgent mode. ${correction}`, diagnostic);
   }
   for (const arg of argv) {
     // Options may contain a path after '='. Other arguments can be relative to cwd.
     const value = arg.startsWith('-') && arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : arg;
     if (value.startsWith('-') || value.includes('://') || !value) continue;
     const target = isAbsolute(value) ? value : resolve(cwd, value);
-    if (overlaps(realTarget(target))) throw new Error('The command accesses another task worktree.');
+    const path = realTarget(target);
+    const owner = others.find(other => inside(other.path, path));
+    if (owner) throw new Error(`Worktree access rule. This rule applies in urgent mode. The command accesses another task worktree. Conflict: ${owner.label} (${owner.path}).`);
   }
 }
 export function validate(task: Task, inputs: StepInput[], externalRequest = false): { steps: PermitStep[]; riskFlags: string[] } {
@@ -337,7 +337,7 @@ function validateSteps(task: Task, inputs: StepInput[], externalRequest = false)
     if (!existsSync(folder)) throw new Error(`Extra permit folder ${folder} does not exist. Remove or correct it in Settings.`);
     checkTaskboardPath(realpathSync(folder), undefined, false, 'Remove or replace this extra permit folder in Settings.');
   }
-  const otherWorktrees = taskWorktrees().filter(w => w.task.id !== task.id && existsSync(w.path)).map(w => w.path);
+  const otherWorktrees = taskWorktrees().filter(w => w.task.id !== task.id && existsSync(w.path));
   const steps = inputs.map(input => {
     if (input.continueOnFailure) throw new Error('Steps must stop after a failure.');
     const settings = commandSettings(input);
@@ -354,7 +354,8 @@ function validateSteps(task: Task, inputs: StepInput[], externalRequest = false)
       if (!pathSettings.has(name)) continue;
       const path = realTarget(value);
       checkTaskboardPath(path, ownTaskFolder);
-      if (otherWorktrees.some(other => path !== other && inside(path, other))) throw new Error('An environment path contains another task worktree.');
+      const owner = otherWorktrees.find(other => path !== other.path && inside(path, other.path));
+      if (owner) throw new Error(`Worktree access rule. This rule applies in urgent mode. An environment path contains another task worktree. Conflict: ${owner.label} (${owner.path}).`);
       checkWorktreeAccess([path], cwd, otherWorktrees, task);
       envPaths[name] = path;
     }
@@ -397,9 +398,9 @@ export function request(task: Task, reason: string, inputs: StepInput[], refusal
   const recent = all().filter(p => p.taskId === task.id);
   // urgent mode (server/urgent.ts) turns off both limits
   if (!urgent.active(task.id)) {
-    if (recent.some(p => ['pending', 'running'].includes(p.state))) throw new Error('This task already has a pending permit.');
+    if (recent.some(p => ['pending', 'running'].includes(p.state))) throw new Error('Pending permit limit. Urgent mode is off. This task already has a pending permit.');
     const limitBlock = requestLimitBlock(recent.map(p => p.createdAt), machine.get().permitRequestLimits);
-    if (limitBlock) throw new Error(limitBlock);
+    if (limitBlock) throw new Error(`Permit rate limit. Urgent mode is off. ${limitBlock}`);
   }
   const { steps, riskFlags } = validate(task, inputs, externalRequest);
   const id = randomUUID();

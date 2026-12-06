@@ -298,9 +298,10 @@ app.post('/api/hooks/antigravity', async (req, res) => {
   // Agy sessions with skipped permission prompts do not ask the auto reviewer. The command guard stays in the agy plugin.
   const t = store.get(taskId);
   const skip = t?.role === 'controller' ? machine.get().controller.skipPermissions.antigravity : machine.get().permissions.agySkipPermissions;
-  if (event === 'PreToolUse' && machine.get().permissions.autoReview && !skip) {
+  if (event === 'PreToolUse' && machine.get().permissions.autoReview && !skip && !urgent.active(taskId)) {
     if (t?.agent === 'antigravity') {
       const verdict = await agyReview.review(t, input);
+      if (verdict.decision !== 'allow') verdict.reason = `Taskboard Antigravity auto-review. Urgent mode is off. ${verdict.reason}`;
       const command = input.toolCall?.name === 'run_command' ? input.toolCall?.args?.CommandLine : null;
       if (verdict.decision === 'deny' && typeof command === 'string') {
         const id = String(input.toolCall?.id || createHash('sha256').update(JSON.stringify(input.toolCall)).digest('hex'));
@@ -820,7 +821,7 @@ const scopeHintText = taskGit.scopeHint;
 function refusePermitValidation(res: express.Response, task: store.Task, error: unknown): boolean {
   if (!(error instanceof permits.PermitValidationError)) return false;
   // Invalid input can contain secrets. Store the error without the submitted command or settings.
-  const message = permits.redactOutput(error.message);
+  const message = permits.redactOutput(`Permit validation applies in urgent mode. ${error.message}`);
   const correction = error.diagnostic?.correction || 'Correct this request using the error above. Continue authorized local work and finish the report.';
   const card = approvals.request({ actor: task.id, action: 'tool-refusal', summary: 'review a refused permit',
     detail: message, payload: { canPermit: false, reason: message, permitValidation: true, diagnostic: error.diagnostic, correction } }, async () => correction);
@@ -1458,7 +1459,7 @@ app.post('/api/scope/request', async (req, res) => {
   const actor = req.get('x-tb-actor') || '';
   const task = store.get(actor);
   if (!task || task.role === 'controller') return res.status(403).json({ error: 'A Taskboard task must request its own scope.' });
-  if (!urgent.active(actor) && approvals.pendingFor(actor).filter(a => a.action === 'scope').length >= 3) return res.status(429).json({ error: 'This task already has three scope requests waiting. Wait for the user to decide them.' });
+  if (!urgent.active(actor) && approvals.pendingFor(actor).filter(a => a.action === 'scope').length >= 3) return res.status(429).json({ error: 'Pending scope limit. Urgent mode is off. This task already has three scope requests waiting. Wait for the user to decide them.' });
   try {
     const body = req.body as Record<string, unknown>;
     const text = (v: unknown) => typeof v === 'string' ? v : '';
@@ -1475,7 +1476,7 @@ app.post('/api/scope/request', async (req, res) => {
     }, { onDeny: () => store.update(actor, { status: 'unread', ask: '', statusSource: 'The user denied the scope request.' }) });
     store.update(actor, { status: 'needs-you', ask: `Approve scope request ${approval.id}: ${summary}`, statusSource: 'Waiting for a scope decision on the dashboard.' });
     res.status(202).json({ approval });
-  } catch (e) { fail(res, e); }
+  } catch (e) { fail(res, new Error(`Scope validation applies in urgent mode. ${e instanceof Error ? e.message : String(e)}`)); }
 });
 app.get('/api/scope', (req, res) => {
   const actor = req.get('x-tb-actor') || '';
@@ -1541,7 +1542,7 @@ urgent.onChange(id => {
   const name = `urgent-${Date.now()}.md`;
   try { docs.uploadSystem(id, name, text); void tmux.hasSession(t.session).then(live => live ? inboxDelivery.deliver(id, name) : inboxDelivery.track(id, name)); }
   catch (e) { console.error('could not write the urgent mode notice', e); }
-  try { store.appendLog(id, r ? { did: `Urgent mode turned on by the ${r.by}. Reason: ${r.reason}`, next: 'Taskboard does not restrict this task until the user or the controller turns urgent mode off.' }
+  try { store.appendLog(id, r ? { did: `Urgent mode turned on by the ${r.by}. Reason: ${r.reason}`, next: 'Taskboard allows ordinary commands and approves eligible new requests. Protected operations still need a separate decision.' }
     : { did: `Urgent mode turned off by ${last?.by === 'taskboard' ? 'Taskboard' : `the ${last?.by || 'user'}`}.`, next: 'The Taskboard restrictions apply again.' }); } catch { /* no log folder */ }
   store.update(id, { statusSource: r ? `Urgent mode on (${r.by}).` : 'Urgent mode off.' });
 });
@@ -2449,8 +2450,8 @@ app.post('/api/docs/send', async (req, res) => {
     try { const r = await sendIt(); managerRole.reported(actor, manager, 'doc', r.delivery); return res.json(r); } catch (e) { return fail(res, e); }
   }
   if (actor && actor !== 'controller' && actor !== from) return res.status(403).json({ error: 'A task sends documents only from its own outbox.' });
-  if (machine.get().permissions.allTaskCommunication && actor === from && src.status !== 'archived' && dst.status !== 'archived' && dst.role !== 'controller' && from !== to) {
-    if (!allTaskCommunication.claim(from, to, 'document')) return res.status(429).json({ error: `This task reached its hourly limit of ${allTaskCommunication.LIMIT_PER_HOUR} documents to #${dst.num}. Wait or ask the user to send it.` });
+  if (machine.get().permissions.allTaskCommunication && !urgent.active(actor) && actor === from && src.status !== 'archived' && dst.status !== 'archived' && dst.role !== 'controller' && from !== to) {
+    if (!allTaskCommunication.claim(from, to, 'document')) return res.status(429).json({ error: `Document rate limit. Urgent mode is off. This task reached its hourly limit of ${allTaskCommunication.LIMIT_PER_HOUR} documents to #${dst.num}. Wait or ask the user to send it.` });
     try {
       const r = await sendIt();
       allTaskCommunication.record(from, to, 'document', basename(name), r.delivery);

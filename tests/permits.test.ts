@@ -71,6 +71,7 @@ test('task 774 test-name arguments and source reads pass permit checks', () => {
     'git branch --contains 34b4cc51', 'git stash list', 'git worktree list',
     `echo ${process.env.TASKBOARD_DIR}/urgent/example.json`,
     `rg '${process.env.TASKBOARD_DIR}/urgent/example.json' README.md`,
+    'aws eks update-kubeconfig --name example-prod --dry-run',
   ]) assert.doesNotThrow(() => permits.validate(task, [{ command }]), command);
   for (const command of [
     'pnpm release', 'pnpm rollback', 'node scripts/restart.mjs',
@@ -618,9 +619,9 @@ test('a safe step can run when the task folder contains another task worktree', 
   assert.equal(permits.controllerRule(production, task, true), undefined);
   permits.deny(production, 'test');
 
-  assert.throws(() => permits.validate(task, [{ command: 'pwd' }]), /working directory overlaps another task worktree/);
+  assert.throws(() => permits.validate(task, [{ command: 'pwd' }]), /working directory overlaps another task worktree.*task #2.*applies in urgent mode/);
   assert.throws(() => permits.validate(task, [{ command: 'pwd', cwd: other }]), /working directory overlaps another task worktree/);
-  assert.throws(() => permits.validate(task, [{ command: `cat ${join(other, 'data')}`, cwd: safe }]), /command accesses another task worktree/);
+  assert.throws(() => permits.validate(task, [{ command: `cat ${join(other, 'data')}`, cwd: safe }]), /applies in urgent mode.*command accesses another task worktree.*task #2/);
   assert.throws(() => permits.validate(task, [{ command: `cat --file=${join(other, 'data')}`, cwd: safe }]), /command accesses another task worktree/);
   symlinkSync(other, join(safe, 'link'));
   assert.throws(() => permits.validate(task, [{ command: 'cat link/data', cwd: safe }]), /command accesses another task worktree/);

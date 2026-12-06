@@ -137,6 +137,15 @@ test('urgent mode and Permissions approve eligible requests while protected acti
     assert.equal(result.data.steps[0].exitCode, 0);
     assert.equal(readFileSync(marker, 'utf8'), 'urgent supervised run\n');
 
+    const external = await post('/api/external/request', {
+      action: 'deploy', target: 'example@production', covers: { environment: 'production' },
+      reason: 'Check the production approval rule', steps: [{ command: 'true', cwd: w1 }],
+    }, as('t1'));
+    assert.equal(external.status, 202, JSON.stringify(external.data));
+    assert.equal((await card(external.data.permit.approvalId)).state, 'pending');
+    const withdrawn = await post(`/api/permits/${external.data.permit.id}/withdraw`, { reason: 'Test finished' }, as('t1'));
+    assert.equal(withdrawn.status, 200, JSON.stringify(withdrawn.data));
+
     // a merge into local master runs without a click
     writeFileSync(join(w1, 'one.txt'), 'one\n'); git(w1, 'add', '-A'); git(w1, 'commit', '-q', '-m', 'one');
     const m = await post('/api/git/merge-request', {}, as('t1'));
@@ -167,6 +176,24 @@ test('urgent mode and Permissions approve eligible requests while protected acti
       const response = await fetch(base + '/api/info', { method: 'PATCH', headers, body: JSON.stringify(body) });
       return { status: response.status, data: await response.json() };
     };
+    assert.equal((await patch({ allTaskCommunication: true })).status, 200);
+    const document = { from: 't1', to: 't2', name: 'status.md' };
+    const outbox = join(vault, 'tasks', 't1', 'outbox');
+    mkdirSync(outbox, { recursive: true });
+    writeFileSync(join(outbox, document.name), '# Status\n');
+    const claims = Array.from({ length: 30 }, () => JSON.stringify({
+      at: new Date().toISOString(), event: 'claimed', from: 't1', to: 't2', kind: 'document',
+    }));
+    writeFileSync(join(tbdir, 'all-task-communication.jsonl'), claims.join('\n') + '\n');
+    const limited = await post('/api/docs/send', document, as('t1'));
+    assert.equal(limited.status, 429);
+    assert.match(limited.data.error, /Document rate limit.*Urgent mode is off.*#2/);
+    assert.equal((await post('/api/tasks/t1/urgent', on, user)).status, 200);
+    const sent = await post('/api/docs/send', document, as('t1'));
+    assert.equal(sent.status, 202, JSON.stringify(sent.data));
+    assert.equal((await settled(sent.data.approval.id)).decidedBy.by, 'urgent');
+    assert.equal((await post('/api/tasks/t1/urgent', { on: false }, user)).status, 200);
+
     assert.ok(Object.values((await get('/api/info')).data.settings.permissionAutoApprove).every(on => on === false));
     assert.equal((await patch({ permissionAutoApprove: { permit: true } }, { ...as('t1'), origin: base })).status, 403);
     for (const type of ['rollback', 'tool-refusal', 'pending:choice'])
