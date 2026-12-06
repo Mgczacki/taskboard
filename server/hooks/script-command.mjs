@@ -445,7 +445,11 @@ export function productionWrite(words) {
   if (['pnpm', 'npm', 'yarn', 'bun', 'npx'].includes(bin)) return runsScript(words, 'deploy');
   if (bin === 'kubectl') return args.some(a => ['apply', 'delete', 'patch', 'replace', 'edit', 'scale', 'rollout', 'set', 'create'].includes(a));
   if (bin === 'helm') return args.some(a => ['install', 'upgrade', 'rollback', 'uninstall', 'delete'].includes(a));
-  if (bin === 'aws') return args.some(a => /^(?:update|create|delete|put|modify|execute|run|start|stop|terminate|deploy|register|deregister|send|batch-write)/.test(a));
+  if (bin === 'aws') {
+    // This command reads cluster data and updates a local file or prints it with --dry-run.
+    if (args[0] === 'eks' && args[1] === 'update-kubeconfig') return false;
+    return args.some(a => /^(?:update|create|delete|put|modify|execute|run|start|stop|terminate|deploy|register|deregister|send|batch-write)/.test(a));
+  }
   if (['psql', 'mysql', 'mongosh', 'redis-cli'].includes(bin)) return true;
   if (['gcloud', 'terraform', 'pulumi'].includes(bin)) return args.some(a => ['deploy', 'apply', 'destroy', 'delete', 'update', 'create', 'up'].includes(a));
   return false;

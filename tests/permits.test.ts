@@ -71,6 +71,7 @@ test('task 774 test-name arguments and source reads pass permit checks', () => {
     'git branch --contains 34b4cc51', 'git stash list', 'git worktree list',
     `echo ${process.env.TASKBOARD_DIR}/urgent/example.json`,
     `rg '${process.env.TASKBOARD_DIR}/urgent/example.json' README.md`,
+    'aws eks update-kubeconfig --name example-prod --dry-run',
   ]) assert.doesNotThrow(() => permits.validate(task, [{ command }]), command);
   for (const command of [
     'pnpm release', 'pnpm rollback', 'node scripts/restart.mjs',

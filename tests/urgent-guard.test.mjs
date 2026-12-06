@@ -52,13 +52,18 @@ test('urgent mode permits local Git writes and keeps protected commands blocked'
   const blocked = ['git commit -m x', 'git push origin task/x', 'git -C /tmp/main reset --hard', 'pnpm release', 'pnpm rollback', 'pkill -f "tsx server/index.ts"', 'tb restart'];
   const evaluated = 'node -e "const f = () => 42; console.log(eval(\'f()\'))"';
   const deploy = 'kubectl --context production apply -f app.yaml';
+  const kubeconfig = 'aws eks update-kubeconfig --name example-prod --kubeconfig /tmp/example-config';
   try {
     for (const c of blocked) assert.match(run(c), /permissionDecision.*deny/, `off: ${c}`);
     assert.match(run(evaluated), /unknown process effect rule.*Urgent mode is off/);
+    assert.equal(run(`${kubeconfig} --dry-run`), '');
     mkdirSync(join(dir, 'urgent'));
     writeFileSync(join(dir, 'urgent', 'task-9.json'), JSON.stringify({ taskId: 'task-9', taskNum: 9, by: 'user', reason: 'outage', startedAt: '2026-10-09T00:00:00Z' }));
     for (const c of ['git commit -m x', 'git -C /tmp/main reset --hard']) assert.equal(run(c), '', `on: ${c}`);
     assert.equal(run(evaluated), '');
+    assert.equal(run(kubeconfig), '');
+    assert.match(run(`${kubeconfig} --dry-run && ${deploy}`), /production write or deploy rule.*Urgent mode is on/);
+    assert.match(run('aws ecs update-service --cluster example-prod --service example'), /production write or deploy rule.*Urgent mode is on/);
     assert.match(run(deploy), /production write or deploy rule.*Urgent mode is on/);
     assert.match(run(`${evaluated}; ${deploy}`), /production write or deploy rule.*Urgent mode is on/);
     assert.match(run(`${evaluated}; pnpm release`), /release approval rule.*Urgent mode is on/);
