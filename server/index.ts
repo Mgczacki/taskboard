@@ -2450,8 +2450,8 @@ app.post('/api/docs/send', async (req, res) => {
     try { const r = await sendIt(); managerRole.reported(actor, manager, 'doc', r.delivery); return res.json(r); } catch (e) { return fail(res, e); }
   }
   if (actor && actor !== 'controller' && actor !== from) return res.status(403).json({ error: 'A task sends documents only from its own outbox.' });
-  if (machine.get().permissions.allTaskCommunication && actor === from && src.status !== 'archived' && dst.status !== 'archived' && dst.role !== 'controller' && from !== to) {
-    if (!allTaskCommunication.claim(from, to, 'document')) return res.status(429).json({ error: `This task reached its hourly limit of ${allTaskCommunication.LIMIT_PER_HOUR} documents to #${dst.num}. Wait or ask the user to send it.` });
+  if (machine.get().permissions.allTaskCommunication && !urgent.active(actor) && actor === from && src.status !== 'archived' && dst.status !== 'archived' && dst.role !== 'controller' && from !== to) {
+    if (!allTaskCommunication.claim(from, to, 'document')) return res.status(429).json({ error: `Document rate limit. Urgent mode is off. This task reached its hourly limit of ${allTaskCommunication.LIMIT_PER_HOUR} documents to #${dst.num}. Wait or ask the user to send it.` });
     try {
       const r = await sendIt();
       allTaskCommunication.record(from, to, 'document', basename(name), r.delivery);
