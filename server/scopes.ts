@@ -30,7 +30,7 @@ function checkScopeLimit(t: Task): void {
   const limit = machine.get().scopeLimit;
   const count = (t.scopes || []).length;
   if (limit.enabled && count >= limit.max && !urgent.active(t.id)) // urgent mode (server/urgent.ts) has no scope limit
-    throw new Error(`This task holds ${count} attached scopes. The configured maximum is ${limit.max}. Remove a scope or change Settings > Approvals > Scope requests.`);
+    throw new Error(`Attached scope limit. Urgent mode is off. This task holds ${count} attached scopes. The configured maximum is ${limit.max}. Remove a scope or change Settings > Approvals > Scope requests.`);
 }
 
 export interface WorktreeInput { repo: string; base: string; branch: string; name?: string; reason: string }
@@ -152,7 +152,7 @@ export async function planWorktree(t: Task, input: WorktreeInput): Promise<Workt
   if (existsSync(path)) throw new Error(`The folder ${path} already exists. Give another --name.`);
   if (inside(path, repo)) throw new Error('The worktree folder is inside the main checkout.');
   if (protectedRoots().some(p => overlap(path, p))) throw new Error('The worktree folder overlaps protected Taskboard files.');
-  for (const w of taskWorktrees()) if (overlap(path, w.path)) throw new Error(`The worktree folder ${path} overlaps ${w.label} (${w.path}).`);
+  for (const w of taskWorktrees()) if (overlap(path, w.path)) throw new Error(`Worktree overlap rule. This rule applies in urgent mode. The worktree folder ${path} overlaps ${w.label} (${w.path}).`);
   const listed = (await git(repo, 'worktree', 'list', '--porcelain')).split('\n').filter(l => l.startsWith('worktree ')).map(l => real(l.slice(9)));
   for (const w of listed.slice(1)) if (overlap(path, w)) throw new Error(`The worktree folder ${path} overlaps the existing worktree ${w}.`);
 

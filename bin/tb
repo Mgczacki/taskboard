@@ -951,7 +951,7 @@ switch (cmd) {
       const t = await task(args[2]);
       if (action === 'on' && process.env.TASK_ID === 'controller' && !userRequest) { console.error('tb urgent on TASK --reason "<why>" --user-request "<the user\'s exact chat message, with the word urgent and the task number>"'); process.exit(1); }
       const r = await call('POST', `/api/tasks/${encodeURIComponent(t.id)}/urgent`, { on: action === 'on', reason, ...(userRequest ? { userRequest } : {}) });
-      console.log(action === 'on' ? `Urgent mode is on for #${t.num}. Taskboard does not restrict it until the user or the controller turns it off.`
+      console.log(action === 'on' ? `Urgent mode is on for #${t.num}. Taskboard allows ordinary commands and approves eligible new requests. Protected operations still need a separate decision.`
         : r.off ? `Urgent mode is off for #${t.num}. The Taskboard restrictions apply again.` : `Urgent mode was already off for #${t.num}.`);
       break;
     }

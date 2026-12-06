@@ -269,7 +269,9 @@ A move between windows never changes a task's groups. A new task goes after the 
   - Refused tool calls. The card holds no decision.
   - Agent questions that need a choice, text, a dialog decision, a plan decision or a sign-in.
 
-  Urgent mode does not approve pull requests, force pushes, releases or restarts. A row set to Auto-approve does.
+  Urgent mode allows ordinary shell commands, including code whose process effects the guard cannot classify.
+  Pull requests, force pushes, releases, restarts, and external deployment or catalog permits use their separate approval rules.
+  The shell guard still blocks direct production writes and deploys. Use an external action request for a separate decision.
   Questions without a supported automatic answer stay manual. The command-question setting approves only these commands once:
   - `pwd`
   - `git status`, optionally with `--short` or `--porcelain`

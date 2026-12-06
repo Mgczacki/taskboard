@@ -137,6 +137,15 @@ test('urgent mode and Permissions approve eligible requests while protected acti
     assert.equal(result.data.steps[0].exitCode, 0);
     assert.equal(readFileSync(marker, 'utf8'), 'urgent supervised run\n');
 
+    const external = await post('/api/external/request', {
+      action: 'deploy', target: 'example@production', covers: { environment: 'production' },
+      reason: 'Check the production approval rule', steps: [{ command: 'true', cwd: w1 }],
+    }, as('t1'));
+    assert.equal(external.status, 202, JSON.stringify(external.data));
+    assert.equal((await card(external.data.permit.approvalId)).state, 'pending');
+    const withdrawn = await post(`/api/permits/${external.data.permit.id}/withdraw`, { reason: 'Test finished' }, as('t1'));
+    assert.equal(withdrawn.status, 200, JSON.stringify(withdrawn.data));
+
     // a merge into local master runs without a click
     writeFileSync(join(w1, 'one.txt'), 'one\n'); git(w1, 'add', '-A'); git(w1, 'commit', '-q', '-m', 'one');
     const m = await post('/api/git/merge-request', {}, as('t1'));

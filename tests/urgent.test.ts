@@ -29,10 +29,11 @@ test('urgent mode approves eligible cards and keeps protected operations manual'
   assert.equal(urgent.active('t7'), false);
   assert.equal(urgent.autoApprove({ id: 'c0', actor: 't7', action: 'permit', summary: 'x' }), false, 'off by default');
   urgent.turnOn(t, 'user', 'outage');
-  for (const action of ['permit', 'scope', 'git-merge', 'git-push', 'send', 'kill', 'external'] as const)
+  for (const action of ['permit', 'scope', 'git-merge', 'git-push', 'send', 'kill'] as const)
     assert.equal(urgent.autoApprove({ id: 'c1', actor: 't7', action, summary: 'x' }), true, action);
-  for (const action of ['mail-in', 'mail-out', 'plan', 'tool-refusal', 'github-pr', 'github-pr-merge', 'release', 'restart'] as const)
+  for (const action of ['mail-in', 'mail-out', 'plan', 'tool-refusal', 'github-pr', 'github-pr-merge', 'github-pr-ready', 'external', 'release', 'restart'] as const)
     assert.equal(urgent.autoApprove({ id: 'c2', actor: 't7', action, summary: 'x' }), false, action);
+  assert.equal(urgent.autoApprove({ id: 'force', actor: 't7', action: 'git-push', summary: 'x', payload: { state: { forcePush: true } } }), false);
   assert.equal(urgent.autoApprove({ id: 'c3', actor: 't8', action: 'permit', summary: 'x' }), false, 'another task');
   assert.throws(() => urgent.turnOn({ id: 'controller', num: 0, role: 'controller' }, 'user', 'x'), /controller/);
   urgent.load();
