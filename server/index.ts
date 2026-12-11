@@ -92,6 +92,7 @@ import * as launchLimit from './launch-limit.ts';
 import * as perf from './perf.ts';
 import * as taskToken from './task-token.ts';
 import * as waitingBoard from './waiting-board.ts';
+import * as statusToChat from './status-to-chat.ts';
 import * as managerEvents from './manager-events.ts';
 import * as agentErrorWatch from './agent-error-watch.ts';
 import * as agentExit from './agent-exit.ts';
@@ -486,6 +487,11 @@ app.post('/api/approvals/:id/notify', async (req, res) => {
     if (controller) void messageQueue.send(controller, `Card ${card.id}: ${card.summary}. The user marked Notify me. Send a short notice with Claude Code's PushNotification tool. The user approves this card through Remote Control.`, { from: 'taskboard', kind: 'approval' });
   }
   res.json(card);
+});
+// The "Status to chat" button on the Canvas (status-to-chat.ts): only the dashboard sends the status to the controller.
+app.post('/api/status-to-chat', async (req, res) => {
+  if (!fromDashboard(req)) return res.status(403).json({ error: 'Only the dashboard sends the status to the controller chat.' });
+  try { res.json(await statusToChat.sendStatus()); } catch (e) { fail(res, e); }
 });
 app.get('/api/board', (req, res) => {
   const all = groups.all();
