@@ -24,6 +24,7 @@ import { CanvasLinkTitle } from './Links';
 import { linkOrder, showLinkedWork } from '../links';
 import { GROUP_HINT, HIDE_TITLE, canHide, hiddenHere, hide, unhide, type HiddenByView } from '../hideWindow';
 import { fitToolbar, sameFit, type Fit } from '../toolbarFit';
+import { StatusToChatButton } from './StatusToChat';
 import { PopMenu } from './PopMenu';
 import { GroupNeeds, ManagerBadge, ManagerMark, ManagerRoleButton, ManagerScope, WaitLabel, useBoards } from './ManagerBoard';
 import { groupManager } from '../managerBoard';
@@ -490,6 +491,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
   if (newInSmart > 0) toolbar.push({ k: 'fresh', name: 'New windows', keep: 8, node: <button className="btn" onClick={() => { setFrozen(liveSet()); }} title="Windows never appear on their own while you work">{newInSmart} new · refresh</button> });
   if (hiddenIds.length > 0) toolbar.push({ k: 'hidden', name: 'Show hidden', keep: 5, node: <button className="btn" onClick={() => setHiddenBy(h => unhide(h, view))} title="Show the windows that you hid in this view">Show hidden ({hiddenIds.length})</button> });
   if (suspendedHere.length > 0) toolbar.push({ k: 'resume', name: 'Resume', keep: 5, end: true, node: <button className="btn" title={`Not running: ${suspendedHere.map(t => '#' + t.num + ' ' + t.title).join(', ')}. Resume starts their agents again and continues their conversations.`} onClick={() => suspendedHere.forEach(t => api.resume(t.id).catch(() => {}))}>{suspendedHere.length} suspended · Resume</button> });
+  toolbar.push({ k: 'status', name: 'Status to chat', keep: 9, end: true, node: <StatusToChatButton send={api.statusToChat} toast={toast} tight={tight} /> });
   toolbar.push({ k: 'runtime', name: 'Browsers & processes', keep: 4, end: true, node: <button className={`btn ${runtimeOpen ? 'on' : ''}`} onClick={() => setRuntimeOpen(o => !o)} title={`The browsers and processes of the tasks in this view, with their memory. Each task owns its own.${runtimeText ? ` Running now: ${runtimeText}.` : ''}`}>Browsers & processes{runtimeText && <span className="rtb-total">{runtimeText}</span>}</button> });
   toolbar.push({ k: 'focus', name: 'Focus mode', keep: 2, end: true, node: <button className="btn" onClick={() => setFocusMode(!focusMode)} title={`Focus mode (${keysText('focusMode')})`}>Focus mode {keyLabel('focusMode') && <kbd>{keyLabel('focusMode')}</kbd>}</button> });
   const inMore = (k: string) => toolFit.overflow.includes(k);
