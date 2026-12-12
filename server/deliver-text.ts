@@ -152,6 +152,31 @@ export class DeliveryUnconfirmed extends Error {}
 export class CleanupPending extends NotTyped {
   constructor(reason: string) { super(reason, 'retry'); this.message = reason; }
 }
+// Task 268: a person who scrolls back in a dashboard terminal puts the pane in tmux copy mode. Any key that Taskboard
+// sends to the pane then ends copy mode (the bindings in scripts/tmux-settings.mjs cancel it and pass the key on), and
+// "send-keys -X cancel" ends it at once, so the view jumps to the newest output. Observed on 2026-12-12: the queue of
+// Antigravity #198 tried a message every 2 to 4 s (74 to 87 tries per message), and each try ended copy mode first,
+// before it found that the box held a paste placeholder and typed nothing. So Taskboard sends no key and does not
+// resize a pane while a person reads: copy mode with the view above the newest output or with a selection, and a
+// client attached. Copy mode at the newest output with no selection hides nothing that a person reads, so Taskboard
+// ends it right before its first key. Without a client nobody reads, and copy mode ends as before.
+export const PANE_VIEW = '#{pane_mode}|#{scroll_position}|#{selection_present}|#{session_attached}';
+export interface PaneView { copy: boolean; reading: boolean }
+export function paneView(text: string): PaneView {
+  const [mode, scroll, selection, attached] = text.trim().split('|');
+  const copy = mode === 'copy-mode';
+  return { copy, reading: copy && Number(attached) > 0 && (Number(scroll) > 0 || selection === '1') };
+}
+const readView = async (io: Pick<DeliverIO, 'tmux'>, session: string) => paneView(await io.tmux('display-message', '-p', '-t', '=' + session + ':', PANE_VIEW));
+export const readingReason = (num: number) => `A person reads older output in the terminal of #${num} (scrolled back). Taskboard sends no key until the view is back at the newest output ("Back to live").`;
+// Ends copy mode before Taskboard's keys. False, with no key sent, when a person reads older output in the pane.
+async function leaveCopyMode(io: Pick<DeliverIO, 'tmux'>, session: string): Promise<boolean> {
+  const view = await readView(io, session);
+  if (view.reading) return false;
+  if (view.copy) await io.tmux('send-keys', '-X', '-t', '=' + session + ':', 'cancel');
+  return true;
+}
+
 // Why a screen does not take a message now, or null when its input box is empty.
 export function notReadyReason(screen: string, agent: PromptAgent, name: string, num: number): NotTyped | null {
   const state = boxState(screen, agent);
@@ -216,6 +241,7 @@ export async function fitUnwatched(session: string, io: DeliverIO = realIO) {
 async function clearBox(io: DeliverIO, t: Target, agent: PromptAgent, chars: number, allowed?: (screen: string) => boolean): Promise<boolean> {
   const target = '=' + t.session + ':';
   const n = String(Math.min(chars + 20, 20_000));
+  if (!await leaveCopyMode(io, t.session)) return false;
   for (let i = 0; i < Math.max(3, Math.ceil(chars / 20_000) + 1); i++) {
     const screen = await io.capture(t.session);
     const state = boxState(screen, agent, !!allowed && allowed(screen));
@@ -269,6 +295,7 @@ async function typeMessage(io: DeliverIO, t: Target, text: string, agent: Prompt
       if (t.id) recovery.write(t.id, undefined);
       throw refused || new NotTyped('A person typed before delivery started.', 'busy');
     }
+    if (!await leaveCopyMode(io, t.session)) { if (t.id) recovery.write(t.id, undefined); throw new NotTyped(readingReason(t.num), 'busy'); }
     wrote = true;
     if (pasted) await io.paste(t.session, text);
     else await io.tmux('send-keys', '-t', target, '-l', text);
@@ -375,6 +402,7 @@ export async function recoverText(t: Target, io: DeliverIO = realIO): Promise<Re
   if (io.now() - entry.at >= 5 * 60_000) entry.cleanupOnly = true;
   const save = (reason: string) => recovery.write(t.id!, { ...entry, reason });
   const pane = (await io.tmux('display-message', '-p', '-t', '=' + t.session + ':', '#{pane_id}:#{pane_pid}')).trim();
+  if ((await readView(io, t.session)).reading) { save(`Cleanup waits: ${readingReason(t.num)}`); return; }
   const screen = await io.capture(t.session);
   // The box shows only text that Taskboard typed: the whole message (or its paste placeholder), or the start of it.
   const ours = (s: string) => {
@@ -455,6 +483,7 @@ export async function recoverText(t: Target, io: DeliverIO = realIO): Promise<Re
   if (!same(last) || boxState(last, agent, true) !== 'draft') return;
   recovery.write(t.id, { ...entry, confirmed: false, attempts: entry.attempts + 1, attemptedAt: io.now(),
     reason: `Watcher Enter retry ${entry.attempts + 1} of 2. Submission is not confirmed.` });
+  if (!await leaveCopyMode(io, t.session)) { save(`Cleanup waits: ${readingReason(t.num)}`); return; }
   await io.tmux('send-keys', '-t', '=' + t.session + ':', 'Enter');
 }
 
@@ -463,7 +492,7 @@ async function putDraftBack(io: DeliverIO, t: Target, agent: PromptAgent, draft:
   let state: BoxState = 'no-box';
   // the agent may show a question right after the message (a permission prompt): keys would answer it
   for (let i = 0; i < 20; i++) { state = boxState(await io.capture(t.session), agent); if (state === 'empty') break; await io.wait(250); }
-  if (state !== 'empty') return false;
+  if (state !== 'empty' || !await leaveCopyMode(io, t.session)) return false;
   const pasted = draft.includes('\n') || draft.length > TYPE_MAX;
   if (pasted) await io.paste(t.session, draft);
   else await io.tmux('send-keys', '-t', '=' + t.session + ':', '-l', draft);
@@ -522,15 +551,16 @@ export async function deliverText(t: Target, raw: string, io: DeliverIO = realIO
   const text = raw.replace(/\r?\n/g, ' ');
   const agent = t.agent as PromptAgent;
   if (!(agent in MARK)) throw new Error('Taskboard does not know the input box of this agent.');
-  const name = agentName(t.agent), target = '=' + t.session + ':';
+  const name = agentName(t.agent);
   const pending = t.id && recovery.read(t.id);
   if (pending && (!pending.confirmed || pending.cleanupOnly)) throw new NotTyped(`Message cleanup waits in #${t.num}: ${pending.reason}`, 'busy');
   if (pending && holdsText(await io.capture(t.session), pending.text, agent, pending.text.length > TYPE_MAX))
     throw new NotTyped(`A previous message remains in the input box of #${t.num}. The watcher must check it first.`, 'busy');
   if (io.now() - io.lastKeyAt(t.session) < DRAFT_QUIET_MS)
     throw new NotTyped(`A person typed in #${t.num} within the last 3 s.`, 'busy');
-  // a pane in copy mode would take the keys as copy-mode commands
-  if ((await io.tmux('display-message', '-p', '-t', target, '#{pane_mode}')).trim() === 'copy-mode') await io.tmux('send-keys', '-X', '-t', target, 'cancel');
+  // A pane in copy mode would take the keys as copy-mode commands. A person who reads older output keeps the view:
+  // no key, no resize, and the message waits. Otherwise copy mode ends right before the first key (leaveCopyMode).
+  if ((await readView(io, t.session)).reading) throw new NotTyped(readingReason(t.num), 'busy');
   const restoreSize = await usableSize(io, t.session);
   const release = io.hold(t.session);
   if (t.id) recovery.active.add(t.id);
