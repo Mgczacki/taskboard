@@ -13,6 +13,7 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), 'tb-never-stuck-')));
 process.env.TASKBOARD_DIR = join(root, 'state');
 process.env.TASKBOARD_VAULT = join(root, 'vault');
 const resources = new TestResources();
+process.env.TASKBOARD_CLEAN_MS = '500';
 process.env.TASKBOARD_TMUX_SOCKET = resources.socket(`tb-never-stuck-${process.pid}`);
 process.env.CODEX_HOME = join(root, 'codex');
 process.env.CLAUDE_CONFIG_DIR = join(root, 'claude');
@@ -304,4 +305,34 @@ for (const agent of ['claude', 'antigravity'] as const) test(`kind 2, ${agent}: 
     assert.match(submitted(t)[0], /^Build output: step one and more/);
     assert.equal(box(t).text, '');
   } finally { await tmux.killSession(t.session); }
+});
+for (const agent of ['claude', 'antigravity'] as const) test(`kind 1, ${agent}: a box with only blank rows takes a short and a long message`, { timeout: 60000 }, async () => {
+  const t = await live(agent);
+  try {
+    const long = 'A long message after blank rows. '.repeat(50).trim();
+    for (const text of ['A short message.', long]) {
+      await tmux.paste(t.session, '\n\n', false);
+      await until(() => box(t).text === '\n\n', 'the blank rows', t);
+      assert.equal((await send(t, text)).state, 'delivered');
+      assert.equal(submitted(t).at(-1)!.trim(), text);
+      assert.equal(box(t).text, '');
+    }
+    assert.equal(submitted(t).length, 2);
+  } finally { await tmux.killSession(t.session); }
+});
+test('a leftover of Taskboard goes away without a new message, and a paste of a person stays', { timeout: 60000 }, async () => {
+  const t = await live('antigravity'), p = await live('antigravity');
+  try {
+    const old = 'An old message that expired and stayed in the box. '.repeat(40).trim();
+    for (const x of [t, p]) writeFileSync(join(store.taskDir(x.id), 'message-queue.json'), JSON.stringify([{ id: 'gone', text: old, kind: 'message', from: 'taskboard',
+      queued: new Date().toISOString(), state: 'expired', tries: 1, typingStartedAt: new Date().toISOString(), reason: 'x' }]));
+    queue.start(); queue.stop();
+    await tmux.paste(t.session, old, false);
+    await tmux.paste(p.session, block, false);
+    await until(() => /\[Pasted /.test(box(t).shown) && /\[Pasted /.test(box(p).shown), 'both placeholders', t);
+    await loopUntil(() => box(t).text === '', 'the leftover is gone', t);
+    for (let i = 0; i < 5; i++) { await queue.tick(); await wait(600); }
+    assert.equal(box(p).text, block);
+    assert.deepEqual([...submitted(t), ...submitted(p)], []);
+  } finally { await tmux.killSession(t.session); await tmux.killSession(p.session); }
 });

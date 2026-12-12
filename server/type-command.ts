@@ -138,7 +138,9 @@ export function boxState(screen: string, agent: PromptAgent = 'claude', ownText 
     ? lines.slice(from + (boxRows(plain, agent)?.length || 1)).join('\n')
     : lines.slice(span!.bottom + 1).join('\n');
   if (asks(outside)) return 'question';
-  if (!MARK[agent].test(box) || box.includes('\n')) return 'draft';
+  // Blank rows after the mark are no draft: there is nothing to keep, and the message can follow them (observed in
+  // Antigravity on 2026-12-12: task 68 took no message for hours because of two blank rows).
+  if (!MARK[agent].test(box) || (box.includes('\n') && squash(box).length > 1)) return 'draft';
   if (attachedMedia(plain, agent)) return 'draft';
   return typedText(screen, agent) ? 'draft' : 'empty';
 }
