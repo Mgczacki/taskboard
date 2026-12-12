@@ -769,6 +769,17 @@ export async function removeOwnText(io: DeliverIO, t: Target, agent: PromptAgent
   return true;
 }
 
+// Removes Taskboard's own leftover from a quiet box when no message waits, so it does not stay there until the next one.
+// The first call notes the box; a later call acts when nothing changed. Text of a person stays (removeOwnText).
+export async function cleanLeftover(t: Target, io: DeliverIO = realIO): Promise<boolean> {
+  const agent = t.agent as PromptAgent;
+  if (!t.id || recovery.active.has(t.id) || recovery.read(t.id)) return false;
+  const screen = await io.capture(t.session);
+  if (boxState(screen, agent) !== 'draft' || !draftQuiet(t.session, screen, agent, io)) return false;
+  if ((await readView(io, t.session)).reading) return false;
+  return removeOwnText(io, t, agent, screen);
+}
+
 // Claude Code and Codex set a draft aside themselves (see the note of task 287 at the top). Returns null when the agent
 // did not set the draft aside; the box then still holds it. The caller made sure the draft is quiet.
 async function aroundDraftByAgent(io: DeliverIO, t: Target, text: string, agent: PromptAgent, screen: string): Promise<Delivered | null> {

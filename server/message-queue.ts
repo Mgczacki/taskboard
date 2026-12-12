@@ -32,7 +32,7 @@ import * as tmux from './tmux.ts';
 import * as agents from './agents.ts';
 import * as docs from './docs.ts';
 import * as inboxDelivery from './inbox-delivery.ts';
-import { DeliveryUnconfirmed, draftQuiet, fitUnwatched, notReadyReason, NotTyped, oneLine, recoverText, textError, type Recovered } from './deliver-text.ts';
+import { cleanLeftover, DeliveryUnconfirmed, draftQuiet, fitUnwatched, notReadyReason, NotTyped, oneLine, recoverText, textError, type Recovered } from './deliver-text.ts';
 import * as recovery from './text-recovery.ts';
 import * as groups from './groups.ts';
 import * as terminalInput from './terminal-input.ts';
@@ -459,6 +459,8 @@ async function flushOnce(taskId: string) {
     update({ reason: e instanceof NotTyped ? e.reason : message(e), nextTryAt, triedAt: iso(), ...(typed ? { tries: q.tries + 1, retries: (current.retries || 0) + 1 } : {}) });
   }
 }
+const CLEAN_MS = Number(process.env.TASKBOARD_CLEAN_MS) || 60_000; // how often a box without waiting messages is checked
+const cleaned = new Map<string, number>();
 const checks = new Map<string, number>(); // screen checks since the file was written
 
 function markTyped(t: Task, id: string, later: boolean, r?: { draft?: 'kept' | 'warning'; warning?: string }, by?: string) {
@@ -813,6 +815,11 @@ export async function tick() {
           catch (e) { if (!(e instanceof NotTyped)) throw e; }
         }
         if (canType) resolveUnconfirmed(t);
+        if (canType && !typing.has(id) && !list(id).some(ready) && Date.now() - (cleaned.get(id) || 0) >= CLEAN_MS) {
+          cleaned.set(id, Date.now());
+          const live = (await tmux.listSessions())?.find(x => x.name === t.session);
+          if (live && !live.dead) await agents.withTaskInput(t, () => cleanLeftover(t)).catch(e => { if (!(e instanceof NotTyped)) throw e; });
+        }
         // Messages tell the supervisors in warnLate. Here only an inbox notice that waits, once for a task.
         const blocked = deliveryWait(id);
         if (blocked?.id.startsWith('inbox-') && !reported.has(id)) {
