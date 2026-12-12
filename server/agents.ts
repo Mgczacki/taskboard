@@ -1092,6 +1092,12 @@ export async function withTaskInput<T>(t: Task, run: () => Promise<T>): Promise<
 // changed the model of task 163 to gpt-6-luna while an inbox notice was typed, and a "y" asks the owner for more credit.
 export const blockingQuestion = /Usage limit reached[\s\S]*Request increase|Approaching rate limits[\s\S]*Keep current model|trust this folder|Is this a (project|directory) you created or one you trust|Do you trust the (files|contents)|Select login method|Please log in|Sign in with ChatGPT|Update available[\s\S]*(Update now|Skip)|approval requested|Allow this action|Approve this tool|\d\.\s*(Update|Upgrade|Install)( now|\s+v?\d)|\(runs `[^`]*(curl|wget)[^`]*\|[^`]*sh\b|install\.sh\b/i;
 
+// statusSource texts (events.ts, index.ts) of "needs you" that leave the input box free: a card on the dashboard waits, or
+// a command was refused. Any other text can mean a dialog in the terminal, where typed keys would answer it.
+const BOX_FREE = /^Waiting for (your approval|a permit decision|a supervised run decision|a scope decision) on the dashboard\.|^The user reopened the card with Undo|^(Pull request|Ready for review)( merge)? request | refused a tool call at /;
+// statusSource texts of a turn that ended. With "needs you", the last reply ended with a question to the user.
+export const asksInReply = (t: Pick<Task, 'status' | 'statusSource'>) => t.status === 'needs-you' && /Stop hook at|agent-turn-complete/.test(t.statusSource || '');
+
 // Resume before typing into a task whose tmux session has ended.
 // answer: the text answers the question at the end of the last turn. The caller (pending.ts typeAnswer) checked that
 // the "needs you" status is that question, so only the screen check of deliverText applies.
@@ -1131,11 +1137,12 @@ export async function sendTaskText(t: Task, text: string, opts: { answer?: boole
       }
       if (!readySince || Date.now() - readySince < 1000) throw new NotTyped(`${agentName(t.agent)} in #${t.num} was resumed, but it did not show an empty input box within 30 s.`, 'no-box');
     }
-    // A hook can know about a question that the screen check does not find, so "needs you" from the terminal types
-    // nothing. Two reasons leave the input box empty: the agent waits in a tb command for an approval card on the
-    // dashboard (the controller often does), or a command was refused. Then deliverText reads the screen.
+    // A hook can know about a dialog that the screen check does not find, so "needs you" types nothing by default.
+    // Known reasons leave the input box free, and then deliverText reads the screen: the last reply of the agent ended
+    // with a question (before task 287 this blocked all messages until the user answered, for hours on the controller),
+    // the agent waits for a card on the dashboard, or a command was refused.
     const current = store.get(t.id)!;
-    if (current.status === 'needs-you' && !opts.answer && !/^Waiting for your approval on the dashboard\.| refused a tool call at /.test(current.statusSource || ''))
+    if (current.status === 'needs-you' && !opts.answer && !asksInReply(current) && !BOX_FREE.test(current.statusSource || ''))
       throw new NotTyped(`${agentName(t.agent)} in #${t.num} asks a question in its terminal${current.ask ? ` (${current.ask.slice(0, 120)})` : ''}.`, 'question');
     const r = await deliverText(current, text);
     return { resumed, ...r };

@@ -83,7 +83,8 @@ const AGY_PASTE = Number(process.env.FAKE_AGY_PASTE || 1000);
 let shell = false;
 const add = (text, paste) => {
   const long = paste && (agent === 'codex' ? text.length > 1000 : agent === 'claude' ? text.length > 800 : text.length > AGY_PASTE);
-  parts.push({ text, shown: long ? (agent === 'codex' ? `[Pasted Content ${[...text].length} chars]` : agent === 'claude' ? `[Pasted text #${++pastes}]` : `[Pasted text #${++pastes} ${[...text].length} chars]`) : text });
+  const breaks = text.split('\n').length - 1; // Claude Code 2.1.346: "[Pasted text #4 +1 line]"
+  parts.push({ text, shown: long ? (agent === 'codex' ? `[Pasted Content ${[...text].length} chars]` : agent === 'claude' ? `[Pasted text #${++pastes}${breaks ? ` +${breaks} line${breaks > 1 ? 's' : ''}` : ''}]` : `[Pasted text #${++pastes} ${[...text].length} chars]`) : text });
 };
 function editor() {
   const file = path.join(require('node:os').tmpdir(), `fake-agy-prompt-${process.pid}-${Date.now()}.txt`);
@@ -157,8 +158,8 @@ function key(ch) {
   if (ch === '\x7f') {
     const p = parts[parts.length - 1];
     if (!p && shell) shell = false;
-    // Antigravity removes a paste placeholder with one Backspace (observed in 1.5.27)
-    else if (p && agent === 'antigravity' && p.shown !== p.text) parts.pop();
+    // Antigravity 1.5.27 and Claude Code 2.1.346 remove a paste placeholder with one Backspace (observed)
+    else if (p && agent !== 'codex' && p.shown !== p.text) parts.pop();
     else if (p) { p.text = p.text.slice(0, -1); p.shown = p.shown.slice(0, -1); if (!p.text) parts.pop(); }
     return draw();
   }

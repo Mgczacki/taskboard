@@ -32,7 +32,7 @@ import * as tmux from './tmux.ts';
 import * as agents from './agents.ts';
 import * as docs from './docs.ts';
 import * as inboxDelivery from './inbox-delivery.ts';
-import { DeliveryUnconfirmed, draftQuiet, fitUnwatched, notReadyReason, NotTyped, recoverText, textError, type Recovered } from './deliver-text.ts';
+import { DeliveryUnconfirmed, draftQuiet, fitUnwatched, notReadyReason, NotTyped, oneLine, recoverText, textError, type Recovered } from './deliver-text.ts';
 import * as recovery from './text-recovery.ts';
 import * as groups from './groups.ts';
 import * as terminalInput from './terminal-input.ts';
@@ -107,6 +107,10 @@ const sender = (from: string) => from === 'you' ? 'you' : from === 'taskboard' ?
 // The wait limit of a message starts when it was queued, or when Taskboard queued it again after a cleanup.
 const waitStart = (q: Queued) => q.requeuedAt || q.queued;
 // The text that Taskboard types: one line, with its prefix. The transcript and the recovery record hold this text.
+// The agent ended its reply with a question to the user. The message must not count as the answer, and the question must
+// stay open: a new turn ends with the last reply, which the dashboard shows.
+const NOT_ANSWER = '[Taskboard: this message is not the answer of the user to your last question. Keep that question open, and repeat it at the end of your reply.]';
+const notAnswer = (taskId: string, from: string) => { const t = store.get(taskId); return from !== 'you' && !!t && agents.asksInReply(t); };
 const typedText = (q: Pick<Queued, 'text' | 'prefix'>) => q.prefix ? `${q.prefix} ${q.text}` : q.text;
 const holding = (t: Pick<Task, 'status'>) => t.status === 'archived' || t.status === 'parked';
 const minutes = (since: string) => Math.max(0, Math.round((Date.now() - Date.parse(since)) / 60000));
@@ -241,9 +245,10 @@ export async function send(t: Task, text: string, opts: { from: string; kind: Ki
   if (t.completion) store.update(t.id, { completion: undefined });
   store.communicate(t.id);
   if (store.get(opts.from)) store.communicate(opts.from);
-  let typingStartedAt: string | undefined;
+  let typingStartedAt: string | undefined, prefix: string | undefined;
   const queue = (state: Queued['state'], reason: string): SendResult => {
     const q = enqueue(t, text, opts.from, opts.kind, state, reason, undefined, typingStartedAt);
+    if (prefix && typeof q !== 'string') patch(t.id, q.id, { prefix });
     return typeof q === 'string' ? { state: 'failed', reason: q } : { state, reason: q.reason, id: q.id } as SendResult;
   };
   if (holding(t)) {
@@ -261,7 +266,8 @@ export async function send(t: Task, text: string, opts: { from: string; kind: Ki
   }
   typingStartedAt = iso();
   try {
-    const r = await typeNow(t, text);
+    if (notAnswer(t.id, opts.from)) prefix = NOT_ANSWER;
+    const r = await typeNow(t, typedText({ text, prefix }));
     delivered(t, opts.kind, opts.from, false);
     if (r.warning) store.update(t.id, { statusSource: r.warning });
     return { state: 'delivered', resumed: r.resumed, ...(r.warning ? { warning: r.warning } : {}) };
@@ -432,6 +438,7 @@ async function flushOnce(taskId: string) {
   if (!current || !ready(current)) return;
   if (!q.prefix && Date.now() - Date.parse(q.queued) >= OLD_MS && q.kind !== 'review' && !q.sourceCard)
     q.prefix = `[Taskboard: this message was sent at ${q.queued.slice(0, 16).replace('T', ' ')} UTC and waited in the queue.]`;
+  if (notAnswer(taskId, q.from) && !q.sourceCard && !q.prefix?.includes(NOT_ANSWER)) q.prefix = [NOT_ANSWER, q.prefix].filter(Boolean).join(' ');
   try {
     update({ typingStartedAt: iso(), ...(q.prefix ? { prefix: q.prefix } : {}) }, false);
     const r = await typeNow(t, typedText(q));
@@ -637,7 +644,7 @@ const transcriptChecked = new Map<string, string>();
 
 // The user entries of the agent transcript in its last MB, and the earliest time that this part covers (0: the whole
 // file). Null when the task has no transcript or it cannot be read.
-const normalize = (text: string) => text.replace(/\r?\n/g, ' ');
+const normalize = (text: string) => oneLine(text); // a function: deliver-text.ts may still be loading here
 // Antigravity 1.5.30 writes "<USER_REQUEST>\ntext\n</USER_REQUEST>\n<ADDITIONAL_METADATA>..." (observed on 2026-12-12).
 // Before task 287 the whole entry was compared, so no Antigravity message was ever confirmed.
 const agyRequest = (content: unknown) => typeof content === 'string' ? /^<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(content)?.[1] ?? content : content;
