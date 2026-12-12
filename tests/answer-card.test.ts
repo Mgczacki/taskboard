@@ -72,9 +72,11 @@ async function askedTask() {
   return { t, card };
 }
 
-test('cause: the old path refuses to type while the status is "needs you" from the Stop hook', { timeout: 30000 }, async () => {
+test('a message that is not the answer is refused while a hook reports a dialog in the terminal', { timeout: 30000 }, async () => {
   const { t } = await askedTask();
   try {
+    // since task 287 a question at the end of a reply (Stop hook) does not block a message; a reported dialog still does
+    store.update(t.id, { statusSource: 'Claude Code PermissionRequest hook at 10:00:00 AM: Bash.' });
     await assert.rejects(agents.sendTaskText(store.get(t.id)!, 'yes'), /asks a question in its terminal \(Do you want me to send the merge request now\?\)\. Nothing was typed\./);
     assert.equal(typed(t), '');
   } finally { await tmux.killSession(t.session); }
