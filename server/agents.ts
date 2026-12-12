@@ -16,6 +16,8 @@ import type { Agent, Task } from './store.ts';
 import * as tmux from './tmux.ts';
 import * as terminalInput from './terminal-input.ts';
 import * as accounts from './accounts.ts';
+import * as agyEditor from './agy-editor.ts';
+import * as accountCopy from './account-copy.ts';
 import { failureAccountAfterMove } from './failure-account.ts';
 import { chooseAuto } from './auto-choice.ts';
 import * as machine from './machine.ts';
@@ -152,9 +154,15 @@ export async function installAgyPlugin(account?: accounts.Account) {
       mkdirSync(accounts.agyConfigDir(a), { recursive: true });
       const cfg = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : {};
       const want = { type: 'command', command: agyCmd('agy-statusline.mjs'), stack_with_default: true };
+      let changed = false;
       if (!cfg.statusLine || String(cfg.statusLine.command || '').includes('agy-statusline.mjs')) {
-        if (JSON.stringify(cfg.statusLine) !== JSON.stringify(want)) { cfg.statusLine = want; writeFileSync(f, JSON.stringify(cfg, null, 2)); }
+        if (JSON.stringify(cfg.statusLine) !== JSON.stringify(want)) { cfg.statusLine = want; changed = true; }
       }
+      // Settings > Show Feedback Survey. On, agy sometimes asks for a rating from 0 to 5 in the terminal, and the agent
+      // waits until a person answers. The /config toggle writes this key (observed in Antigravity CLI 1.5.27). A running
+      // agy keeps the value it read at start, so agy-survey.ts dismisses the survey in sessions started before this.
+      if (cfg.showFeedbackSurvey !== false) { cfg.showFeedbackSurvey = false; changed = true; }
+      if (changed) writeFileSync(f, JSON.stringify(cfg, null, 2));
     } catch (e) { console.error('agy settings.json not updated', a.id, e); }
   }
 }
@@ -1154,6 +1162,12 @@ async function launchInner(t: Task, prompt: string | null, resume: boolean) {
   if (machine.get().permissions.trustWorkspaces) workspaceTrust.trust(t, [VAULT, ...worktreeScopes(t).map(s => s.path)]);
   const codexTrust = await codexHookTrust(t);
   const env = baseEnv(t);
+  // Antigravity: Taskboard's $EDITOR lets message delivery move any draft out of the input box and back (agy-editor.ts)
+  const editor = t.agent === 'antigravity'
+    ? agyEditor.editorEnv(join(accounts.agyConfigDir(accounts.get(t.account) || accounts.defaultFor('antigravity')), 'settings.json'))
+    : null;
+  if (editor) Object.assign(env, editor);
+  if (!!editor !== !!t.agyEditor) store.update(t.id, { agyEditor: editor ? true : undefined });
   let cmd = namedCommand(t, command(t, prompt, resume, codexTrust));
   // A first prompt that makes the command too long for tmux (task 158: about 11.5 KB of instructions and a 5 KB
   // prompt) is typed into the agent's input box once it shows, by typePendingPrompt.
@@ -1290,6 +1304,8 @@ export async function moveAccount(task: Task, toId: string, instruction = '', op
     if (resume) {
       copied = accounts.copyClaudeSession(transcript!, from, to);
       prompt = instruction || 'Continue the existing task from the last unfinished step. Do not start again.';
+      // Claude Code asks who owns the copied session; the move is the request to continue it here (account-copy.ts)
+      accountCopy.expectCopy(t.id, to.name);
     } else {
       prompt = await buildHandoff({ ...t, transcript }, agentName(to.agent), instruction);
       const dir = join(store.taskDir(t.id), 'handoffs'); mkdirSync(dir, { recursive: true });
@@ -1316,6 +1332,7 @@ export async function moveAccount(task: Task, toId: string, instruction = '', op
     const current = store.get(t.id)!;
     return store.update(t.id, { statusSource: current.statusSource === source ? source : `${source} ${current.statusSource || ''}` })!;
   } catch (e) {
+    accountCopy.copyDone(t.id);
     if (stopped) {
       movingTasks.add(t.id);
       // A partial launch must end before the old fields are restored.

@@ -21,6 +21,7 @@ import { transcriptFor } from './importer.ts';
 import * as agentErrors from './agent-error-watch.ts';
 import { transcriptError } from './agent-errors.ts';
 import { CODEX_QUESTIONS, CODEX_QUESTION_OPEN, CODEX_ASYNC_OPEN } from './screen-prompts.ts';
+import * as accountCopy from './account-copy.ts';
 
 const turnStart = new Map<string, number>();   // task id -> when the current turn began
 const blockedOnce = new Set<string>();          // Stop hook already asked for a log entry this turn
@@ -108,9 +109,19 @@ export function claudeEvent(taskId: string, input: any): { output?: unknown } {
         return {};
       }
       sessionStarted.add(t.id);
-      // source is startup, resume, clear or compact; only clear starts a new conversation in the same process
-      store.update(t.id, { sessionId: input.session_id || t.sessionId, transcript: input.transcript_path, ...(t.status === 'suspended' ? { status: 'idle' as const } : {}),
-        ...(input.source === 'clear' ? clearedPatch(t, input.session_id, '/clear') : {}) });
+      // source is startup, resume, clear, compact or fork; clear and fork go on in a new session in the same process.
+      // fork: Claude Code 2.1.340 copied a session that another account started ("Copy to … and continue", after tb
+      // move; account-copy.ts). The new session holds the conversation, so the next resume uses its id.
+      {
+        const forked = input.source === 'fork' && !!input.session_id && !!t.sessionId && input.session_id !== t.sessionId;
+        if (forked) {
+          accountCopy.copyDone(t.id);
+          store.appendLog(t.id, { did: `Claude Code continues the conversation in the copied session ${input.session_id} (the earlier session was ${t.sessionId}).`, next: 'Continue the existing work.' });
+        }
+        store.update(t.id, { sessionId: input.session_id || t.sessionId, transcript: input.transcript_path, ...(t.status === 'suspended' ? { status: 'idle' as const } : {}),
+          ...(forked ? { pastSessions: [...new Set([...(t.pastSessions || []), t.sessionId!])] } : {}),
+          ...(input.source === 'clear' ? clearedPatch(t, input.session_id, '/clear') : {}) });
+      }
       break;
     case 'UserPromptSubmit':
       launchLimit.reset(t.id);

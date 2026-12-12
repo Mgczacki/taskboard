@@ -32,7 +32,9 @@ import * as machines from './machines.ts';
 import * as browserForward from './browser-forward.ts';
 import * as machine from './machine.ts';
 import * as rules from './rules.ts';
-import { boxState, readableScreen, typeCommand } from './type-command.ts';
+import { boxState, plainText, readableScreen, typeCommand } from './type-command.ts';
+import * as accountCopy from './account-copy.ts';
+import * as agySurvey from './agy-survey.ts';
 import { textError } from './deliver-text.ts';
 import * as trust from './trust.ts';
 import * as agyReview from './agy-review.ts';
@@ -3168,6 +3170,12 @@ async function reconcile(first = false) {
     // a model or API error: a stop, a retry, or a stall (agent-error-watch.ts), then auto-continue when it is due
     await agentErrorWatch.check(t, () => loopScreen(t.session, s.activity));
     { const e = store.get(t.id)!; if (e.status === 'stopped' && e.agentError) void agentErrorWatch.autoContinue(e).catch(err => console.error(`auto-continue for #${e.num}:`, err)); }
+    // Claude Code asks who owns a session that tb move copied to another account (account-copy.ts)
+    if (t.agent === 'claude' && accountCopy.copyExpected(t.id))
+      await accountCopy.answerCopy(t, plainText(await tmux.capture(t.session, 0)), { tmux: tmux.tmux, capture: s => tmux.capture(s, 0).then(plainText), wait: ms => new Promise(r => setTimeout(r, ms)), now: Date.now }).catch(e => console.error(`account copy for #${t.num}:`, e));
+    // Antigravity's feedback survey in a session started before Taskboard turned it off (agy-survey.ts)
+    if (t.agent === 'antigravity')
+      await agySurvey.dismissSurvey(t, plainText(await loopScreen(t.session, s.activity)), { tmux: tmux.tmux, capture: s => tmux.capture(s, 0).then(plainText), wait: ms => new Promise(r => setTimeout(r, ms)), now: Date.now }).catch(e => console.error(`survey for #${t.num}:`, e));
     // Questions the CLIs ask before any hook can fire (trust this folder, sign in, update) are read from the screen:
     // during the first 90 s after the agent was launched, and afterwards for as long as such a question keeps the task
     // in "needs you". Only the bottom 15 non-empty lines of the visible screen count (where a question waiting for an

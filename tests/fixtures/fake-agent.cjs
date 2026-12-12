@@ -20,6 +20,11 @@
 //   drawing: only the history rows and no box, as a screen that the agent has not finished drawing.
 //   An empty box shows its hint dim (SGR 2), as Claude Code and Codex do: Claude Code "Try ..." when hint is set, Codex
 //   "Ask Codex to do anything".
+// - Antigravity mode acts like Antigravity CLI 1.5.27 (observed on 2026-12-09): a paste over FAKE_AGY_PASTE characters
+//   (default 1000) shows "[Pasted text #n N chars]"; ctrl+g runs $EDITOR with a file that holds the whole box (pastes in
+//   full, without the "!" of shell mode) and puts the file back in the box; "!" in an empty box starts shell mode, and
+//   Backspace in an empty shell box ends it. fake-state.json media: n shows "▸ 📎 n media attached" above the box, and
+//   panel: a row shows a panel of background commands between rules below the box.
 const fs = require('node:fs'), path = require('node:path');
 const agent = process.env.FAKE_AGENT || path.basename(process.argv[1]).replace(/^agy$/, 'antigravity');
 const dir = process.env.TASK_DIR || process.cwd();
@@ -69,10 +74,20 @@ setInterval(() => {
 const DIM = '\x1b[2m', RESET = '\x1b[0m';
 const boxText = () => parts.map(p => p.shown).join('');
 const fullText = () => parts.map(p => p.text).join('');
+const AGY_PASTE = Number(process.env.FAKE_AGY_PASTE || 1000);
+let shell = false;
 const add = (text, paste) => {
-  const long = paste && (agent === 'codex' ? text.length > 1000 : agent === 'claude' ? text.length > 800 : false);
-  parts.push({ text, shown: long ? (agent === 'codex' ? `[Pasted Content ${[...text].length} chars]` : `[Pasted text #${++pastes}]`) : text });
+  const long = paste && (agent === 'codex' ? text.length > 1000 : agent === 'claude' ? text.length > 800 : text.length > AGY_PASTE);
+  parts.push({ text, shown: long ? (agent === 'codex' ? `[Pasted Content ${[...text].length} chars]` : agent === 'claude' ? `[Pasted text #${++pastes}]` : `[Pasted text #${++pastes} ${[...text].length} chars]`) : text });
 };
+function editor() {
+  const file = path.join(require('node:os').tmpdir(), `fake-agy-prompt-${process.pid}-${Date.now()}.txt`);
+  fs.writeFileSync(file, fullText());
+  const run = require('node:child_process').spawnSync(process.env.EDITOR || 'false', [file], { stdio: 'inherit' });
+  if (run.status === 0) { const text = fs.readFileSync(file, 'utf8'); parts.length = 0; if (text) parts.push({ text, shown: text }); }
+  fs.rmSync(file, { force: true });
+  draw();
+}
 function draw() {
   let lines;
   if (dialog === 'trust') lines = ['Do you trust the contents of this project?', '> Yes, I trust this folder', '  No, exit'];
@@ -91,7 +106,7 @@ function draw() {
       for (const w of line.split(/(?<= )/)) { if (row && (row + w).length > WIDTH) { rows.push(row.trimEnd()); row = w.trimStart(); } else row += w; }
       rows.push(row);
     }
-    const mark = agent === 'codex' ? '›' : agent === 'claude' ? '❯' : '>';
+    const mark = shell ? '!' : agent === 'codex' ? '›' : agent === 'claude' ? '❯' : '>';
     // the box row starts with a color code, as Claude Code ("ESC[39m❯") and Codex ("ESC[1m›ESC[0m") draw it
     const styled = agent === 'codex' ? '\x1b[1m›\x1b[0m' : '\x1b[39m' + mark;
     const hint = agent === 'codex' ? 'Ask Codex to do anything' : queued.length ? 'Press up to edit queued messages' : state.hint || '';
@@ -103,16 +118,18 @@ function draw() {
     const rule = '\x1b[38;5;244m' + RULE + '\x1b[39m';
     // claude --name draws the session name in the upper rule (Claude Code 2.1.288, observed on the controller)
     const upper = state.name ? '\x1b[38;5;244m' + '─'.repeat(60) + ` ${state.name} ─` + '\x1b[39m' : rule;
-    lines = agent === 'codex' ? ['OpenAI Codex (fake)', '', ...past, ...above, '', ...box, '', '  ? for shortcuts'] : ['Fake agent', ...past, ...above, '', upper, ...box, rule, ...(state.footer || []), state.busy ? '  ⏸ manual mode on · esc to interrupt' : '  ? for shortcuts'];
+    const media = state.media ? [`  ▸ 📎 ${state.media} media attached  (ctrl+o to expand)`] : [];
+    const panel = state.panel ? [`  ● ${state.panel}`, rule] : [];
+    lines = agent === 'codex' ? ['OpenAI Codex (fake)', '', ...past, ...above, '', ...box, '', '  ? for shortcuts'] : ['Fake agent', ...past, ...above, ...media, upper, ...box, rule, ...panel, ...(state.footer || []), state.busy ? '  ⏸ manual mode on · esc to interrupt' : '  ? for shortcuts'];
   }
   process.stdout.write('\x1b[2J\x1b[H' + lines.join('\r\n'));
   fs.writeFileSync(path.join(dir, 'box.json'), JSON.stringify({ text: fullText(), shown: boxText() }));
 }
 process.stdout.on('resize', () => draw());
 function submit() {
-  const text = fullText(); parts.length = 0;
+  const text = (shell ? '!' : '') + fullText(); parts.length = 0; shell = false;
   if (state.busy && text) { queued.push(text); return draw(); }
-  if (text) { record({ text }); history.push(text); }
+  if (text) { record({ text, ...(state.media ? { media: state.media } : {}) }); history.push(text); }
   draw();
 }
 function endBurst() { burstTimer = null; if (burst !== null) { add(burst.replace(/\r/g, '\n'), burst.length > 1); burst = null; draw(); } }
@@ -128,8 +145,17 @@ function key(ch) {
     if (droppedEnters > 0) { droppedEnters--; return draw(); }
     return submit();
   }
-  if (ch === '\x7f') { const p = parts[parts.length - 1]; if (p) { p.text = p.text.slice(0, -1); p.shown = p.shown.slice(0, -1); if (!p.text) parts.pop(); } return draw(); }
+  if (ch === '\x7f') {
+    const p = parts[parts.length - 1];
+    if (!p && shell) shell = false;
+    // Antigravity removes a paste placeholder with one Backspace (observed in 1.5.27)
+    else if (p && agent === 'antigravity' && p.shown !== p.text) parts.pop();
+    else if (p) { p.text = p.text.slice(0, -1); p.shown = p.shown.slice(0, -1); if (!p.text) parts.pop(); }
+    return draw();
+  }
   if (ch === '\x15') { parts.length = 0; return draw(); }
+  if (ch === '\x07' && agent === 'antigravity') return editor();
+  if (ch === '!' && agent === 'antigravity' && !parts.length && !shell) { shell = true; return draw(); }
   if (ch >= ' ') { add(ch, false); draw(); }
 }
 let esc = '';
