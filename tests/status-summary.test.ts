@@ -106,8 +106,8 @@ test('sendStatus gives the text to the controller queue and keeps a long status 
   assert.equal(queued[0].from, 'you');
   assert.match(queued[0].text, /^\[Taskboard status at 2026-12-11 14:05 UTC/);
   assert.match(queued[0].text, /#1 Title 1 · claude · working/);
-  assert.equal(r.state, 'failed'); // a parked controller: nothing typed, the message stays in its queue with the reason
-  assert.equal(queued[0].state, 'failed');
+  assert.equal(r.state, 'queued'); // a parked controller: nothing typed, the message stays in its queue with the reason
+  assert.equal(queued[0].state, 'queued');
   assert.match(String(r.reason), /set aside|parked/);
 
   for (let i = 0; i < 150; i++) make(`t${i}`, 10 + i, 'idle');

@@ -34,12 +34,16 @@ test('failed messages do not fill the capacity for messages waiting for delivery
   assert.ok(queue.list(t.id).some(q => q.state === 'failed'));
 });
 for (const status of ['archived', 'parked'] as const) {
-  test(`sending to a ${status} task fails with its status before an older queue can hide it`, async () => {
+  test(`a message to a ${status} task is kept and says so; a notice from Taskboard is not stored`, async () => {
     const t = task(status); fill(t, 'queued', 1);
     const result = await queue.send(t, 'New message', { from: 'you', kind: 'message' });
-    assert.equal(result.state, 'failed');
-    assert.match(result.reason!, /archived|set aside/);
-    assert.equal(queue.list(t.id).at(-1)!.state, 'failed');
+    assert.equal(result.state, 'queued');
+    assert.match(result.reason!, /(archived|set aside)[\s\S]*keeps this message/);
+    assert.equal(queue.list(t.id).at(-1)!.state, 'queued');
+    assert.equal(queue.deliveryWait(t.id), undefined, 'a kept message is not a delivery problem');
+    const notice = await queue.send(t, 'A digest', { from: 'taskboard', kind: 'message' });
+    assert.equal(notice.state, 'failed');
+    assert.equal(queue.list(t.id).length, 2);
   });
 }
 test('the queue preserves failed messages in files when it closes old failures above its display limit', () => {
@@ -50,12 +54,12 @@ test('the queue preserves failed messages in files when it closes old failures a
   assert.equal(saved.text, 'Earlier 0');
   assert.equal(saved.state, 'failed');
 });
-test('a full active queue describes automatic expiry instead of requiring manual cleanup', async () => {
+test('a full active queue says that the message was not queued, without asking for manual cleanup', async () => {
   const t = task(); fill(t, 'queued', queue.MAX_OPEN);
   const result = await queue.send(t, 'New message', { from: 'you', kind: 'message', holdWhenParked: true });
   assert.equal(result.state, 'failed');
   assert.doesNotMatch(result.reason!, /Remove some|dashboard first/);
-  assert.match(result.reason!, /five minutes|5 minutes/);
+  assert.match(result.reason!, /was not queued/);
 });
 test('an exact user message in the transcript resolves an uncertain failure without keys', async () => {
   const t = task(); fill(t, 'failed', 1);

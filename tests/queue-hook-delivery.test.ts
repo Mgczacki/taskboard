@@ -125,25 +125,26 @@ test('a message longer than one hook answer is saved to a file, and the agent ge
   assert.match(readFileSync(path, 'utf8'), /xEND\n$/);
 });
 
-test('after 5 minutes delivery stops and the sender is told once; explicit retry can deliver it', async () => {
+test('after 5 minutes the sender is told once, the message stays queued, and a hook still delivers it', async () => {
   const sender = task();
-  const t = task();
+  // open in another terminal: nothing is typed, and the message still counts as waiting
+  const t = task('claude', { status: 'working', openElsewhere: true });
   fill(t, [{ text: 'Waits a long time.', from: sender.id, queued: minutesAgo(6) }, { text: 'Recent.', from: sender.id }]);
   const view = queue.forView(t.id) as { late: boolean }[];
   assert.deepEqual(view.map(v => v.late), [true, false], 'the dashboard warns about the old one only');
   await queue.tick();
   const id = `${t.id}-0`;
-  const waiting = join(docs.inboxDir(sender.id), `message-${id}-failed.md`);
+  const waiting = join(docs.inboxDir(sender.id), `message-${id}-waiting.md`);
   assert.ok(existsSync(waiting));
-  assert.match(readFileSync(waiting, 'utf8'), /failed[\s\S]*Automatic delivery stopped/);
-  assert.ok(docs.pendingNames(sender.id).includes(`message-${id}-failed.md`), 'the sender hook gives it to the sender agent');
+  assert.match(readFileSync(waiting, 'utf8'), /not delivered yet[\s\S]*Do not send it again/);
+  assert.ok(docs.pendingNames(sender.id).includes(`message-${id}-waiting.md`), 'the sender hook gives it to the sender agent');
   assert.equal(inboxDelivery.openFor(sender.id).length, 1);
   assert.ok(queue.list(t.id)[0].warnedAt);
   await queue.tick();
-  assert.equal(docs.pendingNames(sender.id).filter(n => n.endsWith('-failed.md')).length, 1, 'once only');
-  assert.equal(queue.list(t.id)[0].state, 'failed');
-  queue.retry(t.id, id);
+  assert.equal(docs.pendingNames(sender.id).filter(n => n.endsWith('-waiting.md')).length, 1, 'once only');
+  assert.equal(queue.list(t.id)[0].state, 'queued');
   claude(t, { hook_event_name: 'PostToolUse', tool_name: 'Bash' });
+  queue.hookAnswered(t.id, true);
   assert.match(readFileSync(join(docs.inboxDir(sender.id), `message-${id}-delivered.md`), 'utf8'), /was delivered at .* \(PostToolUse hook\)/);
   assert.ok(!existsSync(join(docs.inboxDir(sender.id), `message-${t.id}-1-delivered.md`)), 'a message without a warning gets no notice');
 });
@@ -178,7 +179,7 @@ test('Antigravity: a task and the controller get queued messages at Stop; Codex 
   const out = events.antigravityEvent(t.id, 'Stop', { conversationId: t.sessionId, fullyIdle: true }).output as { decision: string; reason: string };
   assert.equal(out.decision, 'continue');
   assert.match(out.reason, /For agy\./);
-  assert.equal(queue.hookEvents({ agent: 'antigravity', role: 'controller' }), 'its turn ends');
+  assert.equal(queue.hookEvents({ agent: 'antigravity', role: 'controller' }), 'it calls its model or its turn ends');
   assert.equal(queue.hookEvents({ agent: 'codex', role: 'controller' }), 'a tool call ends, a prompt is sent or its turn ends');
   assert.equal(queue.hookEvents({ agent: 'codex' }), 'a tool call ends, a prompt is sent or its turn ends');
 });

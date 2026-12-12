@@ -56,6 +56,7 @@ export interface Task {
   links?: TaskLink[];      // links from this task to other tasks (server/links.ts); the other direction is computed
   imported?: string;       // where the session came from, when it was imported
   openElsewhere?: { pid: number; tty: string }; // imported while still open in another terminal
+  agyEditor?: boolean; // the Antigravity session runs with Taskboard's $EDITOR (agy-editor.ts), set at each launch
   moveWhenDone?: boolean;
   restartWhenDone?: boolean; // restart the agent (same conversation) as soon as its current turn ends
   restartWhenDoneAt?: string; // when restartWhenDone was set; after RESTART_WAIT_MS the task offers "Restart now" (index.ts)

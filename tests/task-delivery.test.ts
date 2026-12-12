@@ -244,7 +244,7 @@ test('a digest does not enter a stopped manager session on a limited account', a
     await waitFor(async () => (await tmux.capture(t.session, 10)).includes('Fake agent'), { description: 'the manager input box' });
     account.limited = { at: new Date().toISOString(), note: 'weekly limit' };
     const result = await messageQueue.send(t, '[Taskboard event digest, worker update]', { from: 'taskboard', kind: 'message' });
-    assert.equal(result.state, 'failed');
+    assert.equal(result.state, 'queued', 'the message waits for the account');
     assert.match(result.reason || '', /stopped at a usage limit.*weekly limit/);
     assert.equal(store.get(t.id)?.status, 'stopped');
     assert.equal(existsSync(join(store.taskDir(t.id), 'input.txt')), false);

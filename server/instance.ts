@@ -43,4 +43,8 @@ export function installRuntimeFiles() {
   // $BROWSER of task sessions (agents.ts): a program that opens a page this way opens it in the task's browser
   writeFileSync(join(RUNTIME_BIN, 'tb-open'), '#!/bin/sh\nexec "$(dirname "$0")/tb" browser open "$@"\n', { mode: 0o755 });
   chmodSync(join(RUNTIME_BIN, 'tb-open'), 0o755);
+  // $EDITOR of Antigravity tasks (agents.ts, agy-editor.ts): one path without arguments, as agy runs it
+  writeFileSync(join(RUNTIME_BIN, AGY_EDITOR_BIN), '#!/bin/sh\nexec node "$(dirname "$0")/../hooks/agy-editor.mjs" "$@"\n', { mode: 0o755 });
+  chmodSync(join(RUNTIME_BIN, AGY_EDITOR_BIN), 0o755);
 }
+export const AGY_EDITOR_BIN = 'tb-agy-editor';

@@ -23,6 +23,12 @@
 // Antigravity 1.2.16 on 2026-10-05: a bracketed paste puts a multi-line draft in the box as text, End then Delete and
 // Backspace empty it, and extra Delete and Backspace keys in an empty box do nothing). A draft that the screen does not
 // show as text (a "[Pasted text #1]" or "[Image #1]" placeholder, or shell mode "!") is not moved: the message waits.
+// Task 178 (Antigravity 1.5.27):
+// - An Antigravity session that Taskboard started with its $EDITOR (agy-editor.ts) moves every draft through a file with
+//   ctrl+g, also a pasted block, a long line, many lines and shell mode, and checks the bytes after it puts it back.
+// - A box that holds only "[Pasted text #N M chars]" where M is the length of a message that Taskboard typed into the
+//   task is Taskboard's own leftover: it is removed, and the message is typed.
+// - An image or file attached above the box ("📎 n media attached") makes the message wait: it would go along.
 //
 // A pane smaller than MIN_COLS x MIN_ROWS gets USABLE_COLS x USABLE_ROWS for the delivery (task 271: at 60x16 a 658
 // character message did not fit in the visible box, typing failed and the text stayed in the box). With no terminal
@@ -39,13 +45,27 @@
 // (recoverText) waits until the box and the keys are quiet for 3 s. When the box then shows only Taskboard's text, or
 // the start of it, the watcher removes it and the queue types the message again. It never presses Enter for such a
 // record. Text that a person added stays in the box, and the message fails once with a reason the dashboard shows.
-import { mkdirSync, writeFileSync } from 'node:fs';
+//
+// Task 287: a draft that the screen does not show as text no longer stops a message. Each agent has its own way to set
+// a draft aside without loss (observed on 2026-12-12 in Claude Code 2.1.346, Codex 0.172.0 and Antigravity 1.5.30):
+// - Claude Code: ctrl+s stashes the draft, also a pasted block or shell mode, and shows "draft stashed". The next submit
+//   puts it back by itself, so right after Enter the box shows the draft again and not an empty box.
+// - Codex: ctrl+c moves the draft into the prompt history without stopping a turn. After the message, Up shows the
+//   message and a second Up shows the draft, with its pasted block.
+// - Antigravity: ctrl+g with Taskboard's $EDITOR (task 178). A session without that editor gets the message from a hook
+//   at its next model call (events.ts antigravityEvent), and the box is not touched.
+// Every message that Taskboard starts to type leaves a mark in TASK_DIR/typed-texts.json until it is submitted or
+// removed. A box that holds only marked text is Taskboard's own leftover and is emptied, never taken for a draft.
+import { createHash } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as tmux from './tmux.ts';
 import * as store from './store.ts';
 import * as terminalInput from './terminal-input.ts';
 import * as recovery from './text-recovery.ts';
-import { boxRows, boxState, inputBox, MARK, plainText, squash, type BoxState, type PromptAgent } from './type-command.ts';
+import * as agyEditor from './agy-editor.ts';
+import type { EditorOp } from './agy-editor.ts';
+import { attachedMedia, boxRows, draftStashed, boxState, inputBox, MARK, plainText, squash, type BoxState, type PromptAgent } from './type-command.ts';
 import { agentName } from './agents.ts';
 import type { Agent } from './store.ts';
 
@@ -70,8 +90,22 @@ export function holdsText(screen: string, text: string, agent: PromptAgent, past
   if (content === squash(text)) return true;
   if (!pasted) return false;
   const codex = /^\[PastedContent(\d+)chars\]$/.exec(content);
-  if (codex) return [[...text].length, text.length].includes(Number(codex[1]));
+  if (codex) return textLengths(text).includes(Number(codex[1]));
+  const agy = agyPasteLength(screen, agent);
+  if (agy !== null) return textLengths(text).includes(agy);
   return agent !== 'codex' && /^\[Pastedtext#\d+(?:\+\d+lines)?\]$/.test(content);
+}
+const textLengths = (text: string) => [[...text].length, text.length, Buffer.byteLength(text)];
+// Antigravity 1.5.27 shows a long paste as "[Pasted text #1 4413 chars]", with the length (observed on 2026-12-09: a
+// paste of 1,500 characters or more in a 120-column pane, and of 1,007 characters in task 70). Before this, Taskboard did
+// not know this form: it took its own pasted message for other text, could not remove it, and the placeholder stayed in
+// the box as a draft that blocked every later message. Returns the length, or null when the box holds anything else.
+export function agyPasteLength(screen: string, agent: PromptAgent): number | null {
+  if (agent !== 'antigravity') return null;
+  const box = inputBox(plainText(screen), agent);
+  if (box === null || !MARK[agent].test(box)) return null;
+  const m = /^\[Pasted text #\d+ (\d+) chars\]$/.exec(box.replace(MARK[agent], '').replace(/\s+/g, ' ').trim());
+  return m ? Number(m[1]) : null;
 }
 
 // Text that the screen shows in the box but that Taskboard cannot type back: a paste or image placeholder.
@@ -84,6 +118,9 @@ export function draftText(screen: string, agent: PromptAgent, cols: number): str
   if (!rows?.length) return null;
   const first = rows[0].replace(/^\s+/, '');
   if (!MARK[agent].test(first)) return null; // shell mode "!" or no mark
+  // Antigravity scrolls a tall box and shows "↑ 5 more lines" in place of the hidden rows (observed in 1.5.27): the
+  // screen does not hold the whole draft
+  if (rows.some(r => /^(?:[❯>›]\s*)?[↑↓] \d+ more lines?\s*$/.test(r.trim()))) return null;
   // The agents wrap at word ends, so a wrapped row can end well before the edge: below WIDE_COLS every draft with more
   // than one row is read again in a wide window. There, only a row that reaches the edge can be wrapped.
   if ((rows.length > 1 && cols < WIDE_COLS) || rows.some(r => r.replace(/\s+$/, '').length >= cols - 2)) return 'wrapped';
@@ -107,7 +144,27 @@ export interface DeliverIO {
   hold: (session: string) => () => void;
   saveDraft: (taskId: string | undefined, text: string) => string | null;
   now: () => number;
+  // Antigravity sessions that Taskboard started with its $EDITOR (agy-editor.ts): runs one editor action with ctrl+g
+  editor?: (t: Target, op: EditorOp, file: string) => Promise<boolean>;
+  // a new file path in TASK_DIR/drafts/ for a draft that the editor writes
+  draftFile?: (taskId: string | undefined) => string | null;
+  // texts of messages that Taskboard started to type into this task (message-queue.json and failed-messages/)
+  typedTexts?: (taskId: string | undefined) => string[];
+  // marks of texts that Taskboard typed and that were not submitted or removed yet
+  marks?: { read: (taskId: string) => Mark[]; write: (taskId: string, marks: Mark[]) => void };
 }
+export interface Mark { at: number; lengths: number[]; hash: string; pane: string; box?: string }
+const hashOf = (text: string) => createHash('sha256').update(squash(text)).digest('hex');
+const MAX_MARKS = 20;
+const marksFile = (taskId: string) => join(store.taskDir(taskId), 'typed-texts.json');
+const fileMarks = {
+  read: (taskId: string): Mark[] => { try { return JSON.parse(readFileSync(marksFile(taskId), 'utf8')) as Mark[]; } catch { return []; } },
+  write: (taskId: string, marks: Mark[]) => {
+    if (!marks.length) return rmSync(marksFile(taskId), { force: true });
+    mkdirSync(store.taskDir(taskId), { recursive: true });
+    writeFileSync(marksFile(taskId), JSON.stringify(marks.slice(-MAX_MARKS)), { mode: 0o600 });
+  },
+};
 async function readSize(session: string): Promise<Size | null> {
   try {
     const [cols, rows, clients] = (await tmux.tmux('display-message', '-p', '-t', '=' + session + ':', '#{window_width} #{window_height} #{session_attached}')).trim().split(' ').map(Number);
@@ -123,15 +180,41 @@ function saveDraft(taskId: string | undefined, text: string): string | null {
     return path;
   } catch { return null; }
 }
+function draftFile(taskId: string | undefined): string | null {
+  if (!taskId) return null;
+  try {
+    const dir = join(store.taskDir(taskId), 'drafts'); mkdirSync(dir, { recursive: true });
+    return join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}-${++draftCount}.md`);
+  } catch { return null; }
+}
+let draftCount = 0;
+const TYPED_DAYS = 7;
+function typedTexts(taskId: string | undefined): string[] {
+  if (!taskId) return [];
+  const dir = store.taskDir(taskId), since = Date.now() - TYPED_DAYS * 86_400_000, out: string[] = [];
+  const take = (q: { text?: unknown; typingStartedAt?: unknown; state?: unknown }) => {
+    if (q?.state !== 'delivered' && typeof q?.text === 'string' && typeof q.typingStartedAt === 'string' && Date.parse(q.typingStartedAt) >= since) out.push(q.text.replace(/\r?\n/g, ' '));
+  };
+  try { for (const q of JSON.parse(readFileSync(join(dir, 'message-queue.json'), 'utf8'))) take(q); } catch { /* no queue */ }
+  try {
+    for (const f of readdirSync(join(dir, 'failed-messages'))) if (f.endsWith('.json')) {
+      try { take(JSON.parse(readFileSync(join(dir, 'failed-messages', f), 'utf8'))); } catch { /* a broken record */ }
+    }
+  } catch { /* no failed messages */ }
+  return out;
+}
 // the screen with its colors (tmux capture-pane -e): type-command.ts boxState tells a draft from a dim hint by them
 const realIO: DeliverIO = {
   tmux: tmux.tmux, capture: s => tmux.captureStyled(s), paste: (s, text) => tmux.paste(s, text, false), wait,
   size: readSize, resize: async (s, cols, rows) => { await tmux.tmux('resize-window', '-t', '=' + s + ':', '-x', String(cols), '-y', String(rows)); },
   lastKeyAt: terminalInput.lastKeyAt, hold: terminalInput.hold, saveDraft, now: Date.now,
+  editor: async (t, op, file) => !!t.id && agyEditor.swap(store.taskDir(t.id), t.session, op, file, { tmux: tmux.tmux, wait, now: Date.now }),
+  draftFile, typedTexts, marks: fileMarks,
 };
 
 export interface Delivered { submitted: boolean; warning?: string; draft?: 'kept' | 'warning' }
-export interface Target { session: string; agent: Agent; num: number; id?: string }
+// agyEditor: an Antigravity session that Taskboard started with its $EDITOR (agents.ts launchInner)
+export interface Target { session: string; agent: Agent; num: number; id?: string; agyEditor?: boolean }
 
 export function textError(text: unknown): string | null {
   if (typeof text !== 'string' || !text.trim()) return 'The text is empty. Nothing was typed and Enter was not pressed.';
@@ -148,7 +231,7 @@ export class NotTyped extends Error {
 export class DeliveryUnconfirmed extends Error {}
 // Thrown when Taskboard typed a part or all of the message, did not press Enter, and could not remove the text at once.
 // The agent did not get the message. The watcher (recoverText) removes Taskboard's own text when the box is quiet, and
-// the caller keeps the message for one more typing try. A retry, so the queue counts it against MAX_RETRIES.
+// the caller keeps the message for one more typing try. A retry, so the queue makes a longer pause before the next one.
 export class CleanupPending extends NotTyped {
   constructor(reason: string) { super(reason, 'retry'); this.message = reason; }
 }
@@ -258,13 +341,18 @@ async function clearBox(io: DeliverIO, t: Target, agent: PromptAgent, chars: num
 
 // Types the text into an empty box and presses Enter. On a failure after typing, removes the typed text when the box
 // shows only text, and throws NotTyped 'retry'; otherwise throws an Error that says that a part may be in the box.
-async function typeMessage(io: DeliverIO, t: Target, text: string, agent: PromptAgent): Promise<Delivered> {
+// before: what the box held before Taskboard set the draft aside. Claude Code puts a stashed draft back right after Enter.
+async function typeMessage(io: DeliverIO, t: Target, text: string, agent: PromptAgent, before?: string): Promise<Delivered> {
   const name = agentName(t.agent), target = '=' + t.session + ':';
   const keyAt = io.lastKeyAt(t.session);
   const entry: recovery.Recovery = { text, session: t.session,
     pane: (await io.tmux('display-message', '-p', '-t', target, '#{pane_id}:#{pane_pid}')).trim(),
     keyAt, at: io.now(), reason: 'Taskboard has not confirmed submission.', attempts: 0 };
   if (t.id) recovery.write(t.id, entry);
+  const hash = hashOf(text);
+  const mark = (box?: string) => { if (t.id && io.marks) io.marks.write(t.id, [...io.marks.read(t.id).filter(m => m.hash !== hash), { at: io.now(), lengths: textLengths(text), hash, pane: entry.pane, ...(box ? { box } : {}) }]); };
+  const unmark = () => { if (t.id && io.marks) io.marks.write(t.id, io.marks.read(t.id).filter(m => m.hash !== hash)); };
+  let stashed = false; // Claude Code held a stashed draft when Taskboard pressed Enter
   // Clear only our own text. A changed draft or a question must receive no keys.
   const ours = (screen: string) => {
     if (io.lastKeyAt(t.session) !== keyAt) return false;
@@ -278,9 +366,10 @@ async function typeMessage(io: DeliverIO, t: Target, text: string, agent: Prompt
   const stateOf = (screen: string) => boxState(screen, agent, holdsText(screen, text, agent, text.length > TYPE_MAX));
   const asks = (screen: string) => stateOf(screen) === 'question';
   const question = `${name} in #${t.num} asks a question or shows a dialog in its terminal. Answer it there, then send again.`;
-  const partly = `Enter was not pressed. The input box of #${t.num} may hold a part of the text: clear it in the terminal, then send again.`;
+  const partly = `Enter was not pressed. The input box of #${t.num} may hold a part of the text. Taskboard removes it when the box is quiet.`;
   const removeAndRetry = async (why: string, enterPressed = false): Promise<never> => {
     if (await clearBox(io, t, agent, [...text].length + 10, ours)) {
+      unmark();
       if (t.id) recovery.write(t.id, undefined);
       throw new NotTyped(`${why} Taskboard removed the text from the box and tries again.`, 'retry');
     }
@@ -297,6 +386,7 @@ async function typeMessage(io: DeliverIO, t: Target, text: string, agent: Prompt
     }
     if (!await leaveCopyMode(io, t.session)) { if (t.id) recovery.write(t.id, undefined); throw new NotTyped(readingReason(t.num), 'busy'); }
     wrote = true;
+    mark();
     if (pasted) await io.paste(t.session, text);
     else await io.tmux('send-keys', '-t', target, '-l', text);
     let arrived = false, screen = '';
@@ -307,6 +397,7 @@ async function typeMessage(io: DeliverIO, t: Target, text: string, agent: Prompt
       arrived = holdsText(screen, text, agent, pasted);
       if (arrived) {
         entry.box = squash(inputBox(plainText(screen), agent)!);
+        mark(entry.box);
         if (t.id) recovery.write(t.id, entry);
       }
     }
@@ -321,6 +412,7 @@ async function typeMessage(io: DeliverIO, t: Target, text: string, agent: Prompt
     const unchanged = (screen: string) => holdsText(screen, text, agent, pasted) && squash(inputBox(plainText(screen), agent)!) === enteredBox;
     entry.box = enteredBox;
     entry.entered = true;
+    stashed = draftStashed(screen, agent);
     if (t.id) recovery.write(t.id, entry);
     await io.tmux('send-keys', '-t', target, 'Enter');
     const unconfirmed = () => new Error(`Taskboard could not confirm that the message to ${name} in #${t.num} was submitted. Enter was pressed. Check the terminal before sending again.`);
@@ -328,6 +420,11 @@ async function typeMessage(io: DeliverIO, t: Target, text: string, agent: Prompt
     // A question or changed text stops delivery without clearing text or sending more keys.
     const submitted = (screen: string): boolean => {
       if (io.lastKeyAt(t.session) !== keyAt) throw unconfirmed();
+      // Claude Code submitted the message and put the stashed draft back in the same redraw
+      if (stashed && !draftStashed(screen, agent)) {
+        const box = squash(inputBox(plainText(screen), agent) || '');
+        if (box && box !== enteredBox && (before ? box === before : box.length > 1)) return true;
+      }
       const state = stateOf(screen);
       if (state === 'question') throw unconfirmed();
       if (state === 'no-box') return false;
@@ -340,7 +437,7 @@ async function typeMessage(io: DeliverIO, t: Target, text: string, agent: Prompt
     for (let i = 0; i < ENTER_CHECKS; i++) {
       await io.wait(ENTER_CHECK_MS);
       screen = await io.capture(t.session);
-      if (submitted(screen)) { if (t.id) recovery.write(t.id, { ...entry, confirmed: true }); return { submitted: true }; }
+      if (submitted(screen)) { unmark(); if (t.id) recovery.write(t.id, { ...entry, confirmed: true }); return { submitted: true }; }
       if (!unchanged(screen)) { unchangedSince = undefined; continue; }
       unchangedSince ??= io.now();
       if (retries >= MAX_ENTER_RETRIES || io.now() - unchangedSince < ENTER_RETRY_MS) continue;
@@ -348,7 +445,7 @@ async function typeMessage(io: DeliverIO, t: Target, text: string, agent: Prompt
       if (i + ENTER_RETRY_MS / ENTER_CHECK_MS >= ENTER_CHECKS) continue;
       // Read again just before the retry. A question can replace the box while the message waits.
       screen = await io.capture(t.session);
-      if (submitted(screen)) { if (t.id) recovery.write(t.id, { ...entry, confirmed: true }); return { submitted: true }; }
+      if (submitted(screen)) { unmark(); if (t.id) recovery.write(t.id, { ...entry, confirmed: true }); return { submitted: true }; }
       if (!unchanged(screen)) { unchangedSince = undefined; continue; }
       retries++;
       await io.tmux('send-keys', '-t', target, 'Enter');
@@ -365,6 +462,7 @@ async function typeMessage(io: DeliverIO, t: Target, text: string, agent: Prompt
     if (!wrote) { if (t.id) recovery.write(t.id, undefined); throw error; }
     const reason = error instanceof Error ? error.message : String(error);
     const cleared = await clearBox(io, t, agent, [...text].length + 10, ours).catch(() => false);
+    if (cleared) unmark();
     if (!entry.entered) {
       // Enter was not pressed, so the agent did not get the message: it can be typed again without a duplicate.
       const why = reason.replace(` ${partly}`, '');
@@ -393,7 +491,10 @@ async function typeMessage(io: DeliverIO, t: Target, text: string, agent: Prompt
 // empty and no dashboard key reached the pane: the caller checks the transcript before it types again), 'unknown' (the
 // box became empty after a key: a person may have submitted or deleted the text), 'mixed' (the box holds other text
 // with or instead of Taskboard's text, and Taskboard does not change it).
-export type Recovered = 'submitted' | 'cleared' | 'retype' | 'emptied' | 'unknown' | 'mixed';
+// For a record with Enter pressed: 'unconfirmed' (the text is not in the box any more and nothing shows whether the agent
+// got it: the caller checks the transcript). Every record ends: a wait needs a question, a hidden box, a person who
+// reads or types, or keys that Taskboard sent less than 3 s ago.
+export type Recovered = 'submitted' | 'cleared' | 'retype' | 'emptied' | 'unknown' | 'mixed' | 'unconfirmed';
 export async function recoverText(t: Target, io: DeliverIO = realIO): Promise<Recovered | void> {
   if (!t.id || recovery.active.has(t.id)) return;
   const entry = recovery.read(t.id);
@@ -401,6 +502,11 @@ export async function recoverText(t: Target, io: DeliverIO = realIO): Promise<Re
   const agent = t.agent as PromptAgent;
   if (io.now() - entry.at >= 5 * 60_000) entry.cleanupOnly = true;
   const save = (reason: string) => recovery.write(t.id!, { ...entry, reason });
+  // The record ends. The mark of the text ends with it, except when the text is still in the box.
+  const end = (left = false) => {
+    recovery.write(t.id!, undefined);
+    if (!left && io.marks) io.marks.write(t.id!, io.marks.read(t.id!).filter(m => m.hash !== hashOf(entry.text)));
+  };
   const pane = (await io.tmux('display-message', '-p', '-t', '=' + t.session + ':', '#{pane_id}:#{pane_pid}')).trim();
   if ((await readView(io, t.session)).reading) { save(`Cleanup waits: ${readingReason(t.num)}`); return; }
   const screen = await io.capture(t.session);
@@ -423,37 +529,41 @@ export async function recoverText(t: Target, io: DeliverIO = realIO): Promise<Re
   }
   const state = boxState(screen, agent, io.lastKeyAt(t.session) === entry.keyAt &&
     holdsText(screen, entry.text, agent, entry.text.length > TYPE_MAX));
+  // a new agent process has a new input box: the old text is gone
   if (entry.session !== t.session || entry.pane !== pane) {
-    if (state === 'empty') recovery.write(t.id, undefined);
-    else recovery.write(t.id, { ...entry, exhausted: true, reason: 'The agent session changed. Submission is unknown. Review the message before retrying.' });
-    return;
+    end();
+    return entry.confirmed ? undefined : entry.entered === false ? 'retype' : 'unconfirmed';
   }
   if (state === 'empty' && entry.entered === false) {
-    recovery.write(t.id, undefined);
+    end();
     return entry.confirmed ? undefined : keyed ? 'unknown' : 'emptied';
   }
   if (state === 'empty') {
-    if (!entry.confirmed || entry.cleanupOnly || io.now() - entry.at >= 60_000) recovery.write(t.id, undefined);
-    if (entry.attempts && !entry.confirmed && !entry.cleanupOnly && io.lastKeyAt(t.session) === entry.keyAt) return 'submitted';
-    return;
+    if (!entry.confirmed || entry.cleanupOnly || io.now() - entry.at >= 60_000) end();
+    if (entry.confirmed) return;
+    return entry.attempts && !entry.cleanupOnly && io.lastKeyAt(t.session) === entry.keyAt ? 'submitted' : 'unconfirmed';
   }
-  if (entry.exhausted) return;
   if (state === 'question' || state === 'no-box') { save(`Cleanup waits: ${state === 'question' ? 'the agent shows a question or dialog' : 'the input box is hidden'}.`); return; }
   if (entry.entered === false) {
     // Enter was never pressed: remove only Taskboard's text, and never press Enter here. The queue types it again.
     if (!quiet) { save('Cleanup waits: a person typed or the input box changed.'); return; }
     const mine = (s: string) => io.lastKeyAt(t.session) === entry.keyAt && ours(s);
     if (mine(screen)) {
-      if (await clearBox(io, t, agent, [...entry.text].length + 10, mine)) { recovery.write(t.id, undefined); return entry.confirmed ? undefined : 'retype'; }
+      if (await clearBox(io, t, agent, [...entry.text].length + 10, mine)) { end(); return entry.confirmed ? undefined : 'retype'; }
+      // after 5 minutes the record ends; the mark stays, so the next delivery removes the text or types around it
+      if (entry.cleanupOnly) { end(true); return entry.confirmed ? undefined : 'mixed'; }
       save('Cleanup waits: Taskboard could not empty the input box.'); return;
     }
     // Other text is in the box, and nobody changed it for 3 s. Taskboard cannot remove only its own part. The record
     // ends, so it blocks no later message: the box text counts as a draft (saved and put back around each message).
-    recovery.write(t.id, undefined);
+    end();
     return entry.confirmed ? undefined : 'mixed';
   }
-  if (io.lastKeyAt(t.session) !== entry.keyAt || !quiet) {
-    save('Cleanup waits: a person typed or the input box changed.'); return;
+  if (!quiet) { save('Cleanup waits: a person typed or the input box changed.'); return; }
+  if (io.lastKeyAt(t.session) !== entry.keyAt) {
+    // the box was quiet for 3 s and does not hold Taskboard's text: what it holds is a person's draft
+    end();
+    return entry.confirmed ? undefined : 'unconfirmed';
   }
   const same = (s: string) => io.lastKeyAt(t.session) === entry.keyAt &&
     holdsText(s, entry.text, agent, entry.text.length > TYPE_MAX) &&
@@ -466,17 +576,16 @@ export async function recoverText(t: Target, io: DeliverIO = realIO): Promise<Re
       return io.lastKeyAt(t.session) === entry.keyAt && !!content && squash(entry.text).startsWith(content);
     };
     if (!entry.confirmed && partial(screen) && await clearBox(io, t, agent, entry.text.length, partial)) {
-      recovery.write(t.id, undefined); return 'cleared';
+      end(); return 'cleared';
     }
-    if (entry.confirmed) recovery.write(t.id, undefined);
-    else save('Cleanup waits: the input box holds different text. Submission is unknown.');
-    return;
+    end();
+    return entry.confirmed ? undefined : 'unconfirmed';
   }
   if (entry.attemptedAt && io.now() - entry.attemptedAt < ENTER_RETRY_MS) return;
   if (entry.attempts >= 2 || entry.cleanupOnly) {
-    if (await clearBox(io, t, agent, [...entry.text].length + 10, same)) { recovery.write(t.id, undefined); return entry.confirmed ? undefined : 'cleared'; }
-    else recovery.write(t.id, { ...entry, exhausted: true, reason: 'Two watcher retries failed. The input box still needs review.' });
-    return;
+    // When the keys do not empty the box, the mark of the text stays, and the next delivery tries again.
+    end(!await clearBox(io, t, agent, [...entry.text].length + 10, same));
+    return entry.confirmed ? undefined : 'cleared';
   }
   // Read again immediately before Enter. A message is never an answer to a question.
   const last = await io.capture(t.session);
@@ -520,7 +629,7 @@ async function aroundDraft(io: DeliverIO, t: Target, text: string, agent: Prompt
       await settled(io, t.session);
     }
     if (draft === null || draft === 'wrapped')
-      throw new NotTyped(`The input box of ${name} in #${t.num} holds text that Taskboard cannot type back exactly (a pasted block, an image, a shell command, or a line longer than ${WIDE_COLS - 2} characters). The message waits until the person sends or clears that text.`, 'draft');
+      throw new NotTyped(`The input box of ${name} in #${t.num} holds text that Taskboard cannot type back exactly (a pasted block, an image, a shell command, or a line longer than ${WIDE_COLS - 2} characters). The text stays in the box. Taskboard tries again, and a hook of the agent can deliver the message without the box.`, 'draft');
     // the box must still show the same text: the screen was read before the hold started
     if (squash(inputBox(plainText(await io.capture(t.session)), agent) || '') !== squash(inputBox(plainText(screen), agent) || ''))
       throw new NotTyped(`The input box of ${name} in #${t.num} changed while Taskboard read the draft.`, 'draft');
@@ -533,6 +642,11 @@ async function aroundDraft(io: DeliverIO, t: Target, text: string, agent: Prompt
     let result: Delivered | undefined, failure: unknown;
     try { result = await typeMessage(io, t, text, agent); } catch (e) { failure = e; }
     // after a failure that left text in the box, the draft cannot go back without mixing with it
+    // Claude Code held an older stashed draft, and the submit put it in the box: stash it again before this draft returns
+    if (!failure && draftStashed(screen, agent)) {
+      const s = await boxBecomes(io, t, agent, x => !draftStashed(x, agent) && boxState(x, agent) === 'draft');
+      if (s && await leaveCopyMode(io, t.session)) await io.tmux('send-keys', '-t', '=' + t.session + ':', 'C-s');
+    }
     const back = failure && (!(failure instanceof NotTyped) || failure instanceof CleanupPending) ? false : await putDraftBack(io, t, agent, draft).catch(() => false);
     const warning = back ? undefined : `Taskboard took a draft out of the input box of ${name} in #${t.num} to type a message, and could not put it back as it was.${kept || ' Taskboard could not save it.'}`;
     if (failure) {
@@ -541,6 +655,149 @@ async function aroundDraft(io: DeliverIO, t: Target, text: string, agent: Prompt
     }
     return { ...result!, draft: back ? 'kept' : 'warning', ...(warning ? { warning } : {}) };
   } finally { release(); }
+}
+
+// Waits until the box shows `want` (at most 5 s). The agent redraws the box after the editor ends.
+async function boxBecomes(io: DeliverIO, t: Target, agent: PromptAgent, want: (screen: string) => boolean): Promise<string | null> {
+  for (let i = 0; i < 20; i++) { const s = await io.capture(t.session); if (want(s)) return s; await io.wait(250); }
+  return null;
+}
+const shellBox = (screen: string, agent: PromptAgent) => {
+  const box = inputBox(plainText(screen), agent);
+  return box !== null && /^!(?:\s|$)/.test(box);
+};
+// Antigravity started with Taskboard's $EDITOR (agy-editor.ts): the editor script takes the whole draft out of the box
+// into TASK_DIR/drafts/, Taskboard types the message, and the script puts the draft back. Then a third ctrl+g reads
+// the box again, and the bytes must be the same as the saved draft. Shell mode ("!") is left with Backspace and
+// entered again with "!" before the draft goes back.
+async function aroundDraftByEditor(io: DeliverIO, t: Target, text: string, agent: PromptAgent, screen: string): Promise<Delivered> {
+  const name = agentName(t.agent);
+  const release = io.hold(t.session);
+  try {
+    const file = io.draftFile?.(t.id), check = io.draftFile?.(t.id);
+    if (!file || !check || !io.editor) throw new NotTyped(`Taskboard cannot save the draft of #${t.num}. The message waits until the person sends or clears that text.`, 'draft');
+    if (squash(inputBox(plainText(await io.capture(t.session)), agent) || '') !== squash(inputBox(plainText(screen), agent) || ''))
+      throw new NotTyped(`The input box of ${name} in #${t.num} changed while Taskboard read the draft.`, 'draft');
+    const shell = shellBox(screen, agent);
+    if (!await io.editor(t, 'take', file))
+      throw new NotTyped(`${name} in #${t.num} did not run Taskboard's editor (ctrl+g), so Taskboard did not move the draft. The text stays in the box. Taskboard tries again, and a hook of the agent can deliver the message without the box.`, 'draft');
+    const kept = ` It is saved in ${file}.`;
+    const putBack = async (): Promise<boolean> => {
+      const draft = readFileSync(file, 'utf8');
+      if (!draft.length) return true;
+      if (!await boxBecomes(io, t, agent, s => boxState(s, agent) === 'empty')) return false;
+      if (shell) {
+        await io.tmux('send-keys', '-t', '=' + t.session + ':', '-l', '!');
+        if (!await boxBecomes(io, t, agent, s => shellBox(s, agent))) return false;
+      }
+      if (!await io.editor!(t, 'put', file) || !await io.editor!(t, 'read', check)) return false;
+      return readFileSync(check, 'utf8').replace(/\s+$/, '') === draft.replace(/\s+$/, '');
+    };
+    // the box is empty now; an empty shell box shows only "!", and Backspace leaves shell mode
+    let emptied = await boxBecomes(io, t, agent, s => boxState(s, agent) === 'empty' || (shell && squash(inputBox(plainText(s), agent) || '') === '!'));
+    if (emptied && shell && boxState(emptied, agent) !== 'empty') {
+      await io.tmux('send-keys', '-t', '=' + t.session + ':', 'BSpace');
+      emptied = await boxBecomes(io, t, agent, s => boxState(s, agent) === 'empty');
+    }
+    if (!emptied) {
+      // put whatever the editor took back: the editor replaces the whole box, so nothing is doubled
+      const back = await io.editor(t, 'put', file).catch(() => false);
+      throw new Error(`Taskboard could not empty the input box of ${name} in #${t.num} to type the message. ${back ? 'The draft is back in the box.' : 'The box may not show the draft as it was.'}${kept}`);
+    }
+    let result: Delivered | undefined, failure: unknown;
+    try { result = await typeMessage(io, t, text, agent); } catch (e) { failure = e; }
+    const back = failure && (!(failure instanceof NotTyped) || failure instanceof CleanupPending) ? false : await putBack().catch(() => false);
+    const warning = back ? undefined : `Taskboard took a draft out of the input box of ${name} in #${t.num} to type a message, and could not put it back as it was.${kept}`;
+    if (failure) {
+      if (warning && failure instanceof Error) failure.message += ` ${warning}`;
+      throw failure;
+    }
+    return { ...result!, draft: back ? 'kept' : 'warning', ...(warning ? { warning } : {}) };
+  } finally { release(); }
+}
+
+// Text that Taskboard itself left in the box: an earlier try typed or pasted a message and could not remove it. The box
+// counts as Taskboard's when it holds only
+// - the box text that a mark of this agent process recorded (also "[Pasted text #5]", whose number is used once), or
+// - the whole text of a marked message, or
+// - a placeholder with the length of a marked message, or of a message in the queue files that was typed and not
+//   delivered in the last 7 days (texts from before the marks existed).
+// Taskboard removes it and logs it. Returns true when the box is empty after that.
+export async function removeOwnText(io: DeliverIO, t: Target, agent: PromptAgent, screen: string): Promise<boolean> {
+  const box = inputBox(plainText(screen), agent);
+  if (!box || !MARK[agent].test(box) || attachedMedia(screen, agent)) return false;
+  const whole = squash(box), content = whole.slice(1);
+  if (!content) return false;
+  const pane = (await io.tmux('display-message', '-p', '-t', '=' + t.session + ':', '#{pane_id}:#{pane_pid}')).trim();
+  const marks = (t.id && io.marks?.read(t.id) || []).filter(m => m.pane === pane);
+  const codex = /^\[PastedContent(\d+)chars\]$/.exec(content);
+  const n = codex ? Number(codex[1]) : agyPasteLength(screen, agent);
+  const hash = hashOf(content);
+  const own = marks.find(m => m.box === whole || m.hash === hash || (n !== null && m.lengths.includes(n)));
+  if (!own && !(n !== null && (io.typedTexts?.(t.id) || []).some(text => textLengths(text).includes(n)))) return false;
+  const keyBefore = io.lastKeyAt(t.session);
+  const same = (s: string) => io.lastKeyAt(t.session) === keyBefore && (squash(inputBox(plainText(s), agent) || '') === whole);
+  // one Backspace removes a placeholder; text needs one key for each character
+  if (!await clearBox(io, t, agent, content.startsWith('[Pasted') ? 10 : [...box].length + 10, same)) return false;
+  if (t.id && own && io.marks) io.marks.write(t.id, io.marks.read(t.id).filter(m => m.hash !== own.hash));
+  if (t.id) store.appendLog(t.id, {
+    did: `Removed ${n !== null ? `"[Pasted text ${n} chars]"` : 'unsent text'} from the input box of ${agentName(t.agent)}. It was an earlier message from Taskboard that was typed and not submitted.`,
+    next: 'Type the waiting message.',
+  });
+  return true;
+}
+
+// Claude Code and Codex set a draft aside themselves (see the note of task 287 at the top). Returns null when the agent
+// did not set the draft aside; the box then still holds it. The caller made sure the draft is quiet.
+async function aroundDraftByAgent(io: DeliverIO, t: Target, text: string, agent: PromptAgent, screen: string): Promise<Delivered | null> {
+  const name = agentName(t.agent), target = '=' + t.session + ':';
+  const before = squash(inputBox(plainText(screen), agent) || '');
+  const boxOf = (s: string) => squash(inputBox(plainText(s), agent) || '');
+  const isEmpty = (s: string) => boxState(s, agent) === 'empty';
+  if (!before || draftStashed(screen, agent)) return null; // a second stash would replace the person's first one
+  const now = await io.capture(t.session);
+  if (boxOf(now) !== before || boxState(now, agent) !== 'draft') throw new NotTyped(`The input box of ${name} in #${t.num} changed while Taskboard read the draft.`, 'draft');
+  if (!await leaveCopyMode(io, t.session)) throw new NotTyped(readingReason(t.num), 'busy');
+  // Exactly one key. A second ctrl+c in an empty Codex box would stop the turn or end Codex.
+  await io.tmux('send-keys', '-t', target, agent === 'claude' ? 'C-s' : 'C-c');
+  if (!await boxBecomes(io, t, agent, isEmpty)) {
+    if (boxOf(await io.capture(t.session)) === before) return null;
+    throw new NotTyped(`${name} in #${t.num} did not show an empty input box after Taskboard set the draft aside.`, 'draft');
+  }
+  const restore = async (): Promise<boolean> => {
+    if (agent === 'claude') {
+      const shown = await boxBecomes(io, t, agent, s => boxOf(s) === before || (isEmpty(s) && draftStashed(s, agent)));
+      if (!shown) return false;
+      if (boxOf(shown) === before) return true;
+      if (!await leaveCopyMode(io, t.session)) return false;
+      await io.tmux('send-keys', '-t', target, 'C-s');
+      return !!await boxBecomes(io, t, agent, s => boxOf(s) === before);
+    }
+    if (!await boxBecomes(io, t, agent, isEmpty)) return false;
+    let last = boxOf(await io.capture(t.session));
+    for (let i = 0; i < 4; i++) { // the message, then the draft
+      const s = await io.capture(t.session);
+      if (boxState(s, agent) === 'question' || !await leaveCopyMode(io, t.session)) return false;
+      await io.tmux('send-keys', '-t', target, 'Up');
+      const shown = await boxBecomes(io, t, agent, x => boxOf(x) !== last);
+      if (!shown) break;
+      last = boxOf(shown);
+      if (last === before) return true;
+    }
+    // an older prompt must not stay in the box
+    if (boxState(await io.capture(t.session), agent) === 'draft') await io.tmux('send-keys', '-t', target, 'C-c');
+    return false;
+  };
+  let result: Delivered | undefined, failure: unknown;
+  try { result = await typeMessage(io, t, text, agent, before); } catch (e) { failure = e; }
+  const leftText = failure && (!(failure instanceof NotTyped) || failure instanceof CleanupPending);
+  const back = leftText ? false : await restore().catch(() => false);
+  const warning = back ? undefined : `Taskboard set a draft in ${name} #${t.num} aside to type a message, and the box does not show it again yet. ${agent === 'claude' ? 'Press ctrl+s in an empty input box to get it back.' : 'Press Up in the empty input box to get it back.'}`;
+  if (failure) {
+    if (warning && failure instanceof Error) failure.message += ` ${warning}`;
+    throw failure;
+  }
+  return { ...result!, draft: back ? 'kept' : 'warning', ...(warning ? { warning } : {}) };
 }
 
 export interface DeliverOptions { keepDraft?: boolean } // false: a draft makes the message wait (default true)
@@ -571,6 +828,17 @@ export async function deliverText(t: Target, raw: string, io: DeliverIO = realIO
     if (state === 'draft' && opts.keepDraft !== false) {
       if (!draftQuiet(t.session, screen, agent, io))
         throw new NotTyped(`The input box of ${name} in #${t.num} holds a draft. Taskboard types the message when the draft has not changed and no key was typed for 3 s, and puts the draft back after it.`, 'draft');
+      if (attachedMedia(screen, agent))
+        throw new NotTyped(`${name} in #${t.num} has an image or file attached to its next message ("media attached" above the input box). A message from Taskboard would take it along, so the message waits until the person sends or removes the attachment.`, 'draft');
+      if (await removeOwnText(io, t, agent, screen)) return await typeMessage(io, t, text, agent);
+      if (agent === 'antigravity' && t.agyEditor && io.editor) return await aroundDraftByEditor(io, t, text, agent, screen);
+      if (agent !== 'antigravity') {
+        const plain = draftText(screen, agent, (await io.size(t.session))?.cols || 80);
+        if (plain === null || plain === 'wrapped') {
+          const done = await aroundDraftByAgent(io, t, text, agent, screen);
+          if (done) return done;
+        }
+      }
       return await aroundDraft(io, t, text, agent, screen);
     }
     const notReady = notReadyReason(screen, agent, name, t.num);

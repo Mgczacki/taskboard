@@ -1,7 +1,7 @@
 // Files that the server puts in a task's Taskboard inbox for its agent: a comment from a mail card that the user sent
 // back, a message or file routed to the task, a notice for the controller about a new message. Each one must reach the
-// agent. Claude Code reads new inbox files at its next prompt (UserPromptSubmit hook), Antigravity at the end of a turn
-// (Stop hook), and Codex only when Taskboard types a notice into its terminal.
+// agent. Claude Code and Codex read new inbox files at their next tool call or prompt, and Antigravity at its next model
+// call or at the end of a turn (hooks, events.ts). An idle agent gets a notice that Taskboard types into its terminal.
 // deliver() types the notice at once with agents.sendTaskText, which resumes a stopped or suspended task first and waits
 // for its input prompt. Codex and Claude Code queue text typed during a turn. When the notice cannot be typed, the file
 // stays in the inbox's .pending.json, the reason is saved in TB_DIR/inbox-deliveries.json, and Taskboard types the notice
@@ -17,7 +17,6 @@ import * as docs from './docs.ts';
 import * as store from './store.ts';
 import * as tmux from './tmux.ts';
 import * as recovery from './text-recovery.ts';
-import { DeliveryUnconfirmed } from './deliver-text.ts';
 
 export interface Delivery {
   task: string; name: string; queued: string;
@@ -25,7 +24,7 @@ export interface Delivery {
   // why the last try did not type the notice; cleared on delivery
   problem?: string; triedAt?: string;
   tries?: number;
-  blocked?: boolean;
+  blocked?: boolean; // set by versions before task 287, which stopped after 5 minutes: tried again when the session runs
 }
 const FILE = join(TB_DIR, 'inbox-deliveries.json');
 const items = new Map<string, Delivery>();
@@ -62,12 +61,14 @@ docs.onInboxTold((task, names) => {
 
 // One try at a time for each task: a second try waits for the first and then finds nothing left to send.
 const chains = new Map<string, Promise<void>>();
-function attempt(taskId: string): Promise<void> {
-  const next = (chains.get(taskId) || Promise.resolve()).then(() => tryOnce(taskId));
+function attempt(taskId: string, box?: string): Promise<void> {
+  const next = (chains.get(taskId) || Promise.resolve()).then(() => tryOnce(taskId, box));
   chains.set(taskId, next);
   return next.finally(() => { if (chains.get(taskId) === next) chains.delete(taskId); });
 }
-async function tryOnce(taskId: string) {
+// The pause after a failed try. It ends early when the input box is in another state than at that try.
+const pauses = new Map<string, { until: number; box: string }>();
+async function tryOnce(taskId: string, box = '') {
   const waiting = [...items.values()].filter(d => d.task === taskId && !d.deliveredAt);
   if (!waiting.length) return;
   const pending = docs.pendingInboxNotice(taskId);
@@ -77,14 +78,20 @@ async function tryOnce(taskId: string) {
   const open = waiting.filter(d => !d.deliveredAt);
   const fail = (problem: string) => { for (const d of open) { d.problem = problem; d.triedAt = now(); } save(); };
   if (!open.length || !pending) return save();
-  if (open.some(d => d.blocked)) return;
-  if (open.some(d => Date.now() - Date.parse(d.queued) >= 5 * 60_000 || (d.tries || 0) >= 5)) {
-    for (const d of open) d.blocked = true;
-    return fail(`Automatic inbox delivery stopped after five minutes or five attempts. ${open[0].problem || 'The notice has not arrived.'}`);
-  }
   const t = store.get(taskId);
   if (!t) return fail('The task no longer exists.');
-  if (t.agent === 'antigravity' && t.status === 'working') return fail('The agent is working. Antigravity reads new inbox files when its turn ends.');
+  if (t.agent === 'antigravity' && t.status === 'working') return fail('The agent is working. Antigravity reads new inbox files at its next model call or when its turn ends.');
+  // Each failed try makes the pause before the next one longer. A file that arrives in the pause has had no try yet.
+  const tries = Math.min(...open.map(d => d.tries || 0));
+  const paused = pauses.get(taskId);
+  if (tries && paused && Date.now() < paused.until && (!box || paused.box === box)) return;
+  // A notice from before task 287 stopped for good. It does not start an agent that does not run.
+  if (open.some(d => d.blocked)) {
+    const s = (await tmux.listSessions())?.find(x => x.name === t.session);
+    if (!s || s.dead) return;
+    for (const d of open) { delete d.blocked; d.tries = 0; }
+  }
+  pauses.set(taskId, { until: Date.now() + Math.min(5 * 60_000, 4000 * 2 ** tries), box });
   try {
     for (const d of open) d.tries = (d.tries || 0) + 1;
     save();
@@ -98,7 +105,6 @@ async function tryOnce(taskId: string) {
     docs.acknowledgeInboxNotice(taskId, pending.names);
     store.update(taskId, { status: 'working', ask: '', statusSource: `Inbox notice sent to the agent${result.resumed ? ' after resuming the task' : ''} at ${new Date().toLocaleTimeString()}.` });
   } catch (e) {
-    if (e instanceof DeliveryUnconfirmed) for (const d of open) d.blocked = true;
     fail(e instanceof Error ? e.message : String(e));
   }
 }
@@ -114,7 +120,7 @@ export async function deliver(task: string, name: string): Promise<Delivery> {
 // when the input box is empty, and the dashboard shows them on the task).
 export const openTasks = () => [...new Set([...items.values()].filter(d => !d.deliveredAt).map(d => d.task))];
 export const openFor = (task: string) => [...items.values()].filter(d => d.task === task && !d.deliveredAt);
-export const retry = (task: string) => attempt(task);
+export const retry = (task: string, box?: string) => attempt(task, box);
 
 export function recovered(task: string, text: string) {
   const pending = docs.pendingInboxNotice(task);

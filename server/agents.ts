@@ -16,6 +16,8 @@ import type { Agent, Task } from './store.ts';
 import * as tmux from './tmux.ts';
 import * as terminalInput from './terminal-input.ts';
 import * as accounts from './accounts.ts';
+import * as agyEditor from './agy-editor.ts';
+import * as accountCopy from './account-copy.ts';
 import { failureAccountAfterMove } from './failure-account.ts';
 import { chooseAuto } from './auto-choice.ts';
 import * as machine from './machine.ts';
@@ -152,9 +154,15 @@ export async function installAgyPlugin(account?: accounts.Account) {
       mkdirSync(accounts.agyConfigDir(a), { recursive: true });
       const cfg = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : {};
       const want = { type: 'command', command: agyCmd('agy-statusline.mjs'), stack_with_default: true };
+      let changed = false;
       if (!cfg.statusLine || String(cfg.statusLine.command || '').includes('agy-statusline.mjs')) {
-        if (JSON.stringify(cfg.statusLine) !== JSON.stringify(want)) { cfg.statusLine = want; writeFileSync(f, JSON.stringify(cfg, null, 2)); }
+        if (JSON.stringify(cfg.statusLine) !== JSON.stringify(want)) { cfg.statusLine = want; changed = true; }
       }
+      // Settings > Show Feedback Survey. On, agy sometimes asks for a rating from 0 to 5 in the terminal, and the agent
+      // waits until a person answers. The /config toggle writes this key (observed in Antigravity CLI 1.5.27). A running
+      // agy keeps the value it read at start, so agy-survey.ts dismisses the survey in sessions started before this.
+      if (cfg.showFeedbackSurvey !== false) { cfg.showFeedbackSurvey = false; changed = true; }
+      if (changed) writeFileSync(f, JSON.stringify(cfg, null, 2));
     } catch (e) { console.error('agy settings.json not updated', a.id, e); }
   }
 }
@@ -793,16 +801,18 @@ const codexHookSetting = () => `hooks.PreToolUse=[{matcher="^Bash$",hooks=[{type
 // reason (observed in test runs). hooks/list names them userPromptSubmit, postToolUse and stop.
 export const CODEX_CONTROLLER_HOOKS = ['UserPromptSubmit', 'PostToolUse', 'Stop'] as const;
 const codexControllerHookCommand = () => 'node "$TB_HOOKS_DIR/codex-hook.mjs"';
-const codexControllerHookSettings = (t: Pick<Task, 'role'>) =>
-  t.role === 'controller' ? CODEX_CONTROLLER_HOOKS.map(e => `hooks.${e}=[{hooks=[{type="command",command=${JSON.stringify(codexControllerHookCommand())},timeout=10}]}]`) : [];
+// Commit f30d073 (computer use) limited them to the controller by accident, while trust.ts and message-queue.ts
+// hookEvents still counted on them for every Codex task. Task 287 gives them back.
+const codexControllerHookSettings = () =>
+  CODEX_CONTROLLER_HOOKS.map(e => `hooks.${e}=[{hooks=[{type="command",command=${JSON.stringify(codexControllerHookCommand())},timeout=10}]}]`);
 // the hooks that Codex must trust, as hooks/list reports them
-function codexExpectedHooks(t: Pick<Task, 'role'>) {
+function codexExpectedHooks() {
   return [{ eventName: 'preToolUse', command: codexHookCommand() },
-    ...(t.role === 'controller' ? CODEX_CONTROLLER_HOOKS.map(e => ({ eventName: e[0].toLowerCase() + e.slice(1), command: codexControllerHookCommand() })) : [])];
+    ...CODEX_CONTROLLER_HOOKS.map(e => ({ eventName: e[0].toLowerCase() + e.slice(1), command: codexControllerHookCommand() }))];
 }
 async function codexHookTrust(t: Task): Promise<string[]> {
   if (t.agent !== 'codex') return [];
-  const settings = [codexHookSetting(), ...codexControllerHookSettings(t)];
+  const settings = [codexHookSetting(), ...codexControllerHookSettings()];
   return new Promise((resolve, reject) => {
     const child = spawn('codex', ['app-server', ...settings.flatMap(x => ['-c', x])], { cwd: t.cwd, env: { ...process.env, ...accounts.envFor(accounts.get(t.account)) }, stdio: ['pipe', 'pipe', 'ignore'] });
     let buffer = '', done = false;
@@ -828,7 +838,7 @@ async function codexHookTrust(t: Task): Promise<string[]> {
         }
         if (msg.id === 2) {
           const hooks = (msg.result?.data || []).flatMap((row: any) => row.hooks || []);
-          for (const want of codexExpectedHooks(t)) {
+          for (const want of codexExpectedHooks()) {
             const hook = hooks.find((h: any) => h.source === 'sessionFlags' && h.eventName === want.eventName && h.command === want.command);
             if (!hook?.key || !/^sha256:[a-f0-9]{64}$/.test(hook.currentHash || '')) return finish(new Error(`Codex did not report the hash of the Taskboard ${want.eventName} hook.`));
             try { workspaceTrust.trustCodexHook(t, hook.key, hook.currentHash); }
@@ -849,7 +859,7 @@ export function codexFlags(t: Pick<Task, 'role'>): string[] {
     '-c', 'tui.notifications=["approval-requested"]',
     '-c', 'tui.notification_method="bel"',
     '-c', codexHookSetting(),
-    ...codexControllerHookSettings(t).flatMap(x => ['-c', x]),
+    ...codexControllerHookSettings().flatMap(x => ['-c', x]),
     // Codex shows "Update available" at start, and its default answer "Update now" runs an installer; Enter from
     // tb send chose it once. Taskboard does not update Codex.
     '-c', 'check_for_update_on_startup=false',
@@ -1154,6 +1164,12 @@ async function launchInner(t: Task, prompt: string | null, resume: boolean) {
   if (machine.get().permissions.trustWorkspaces) workspaceTrust.trust(t, [VAULT, ...worktreeScopes(t).map(s => s.path)]);
   const codexTrust = await codexHookTrust(t);
   const env = baseEnv(t);
+  // Antigravity: Taskboard's $EDITOR lets message delivery move any draft out of the input box and back (agy-editor.ts)
+  const editor = t.agent === 'antigravity'
+    ? agyEditor.editorEnv(join(accounts.agyConfigDir(accounts.get(t.account) || accounts.defaultFor('antigravity')), 'settings.json'))
+    : null;
+  if (editor) Object.assign(env, editor);
+  if (!!editor !== !!t.agyEditor) store.update(t.id, { agyEditor: editor ? true : undefined });
   let cmd = namedCommand(t, command(t, prompt, resume, codexTrust));
   // A first prompt that makes the command too long for tmux (task 158: about 11.5 KB of instructions and a 5 KB
   // prompt) is typed into the agent's input box once it shows, by typePendingPrompt.
@@ -1290,6 +1306,8 @@ export async function moveAccount(task: Task, toId: string, instruction = '', op
     if (resume) {
       copied = accounts.copyClaudeSession(transcript!, from, to);
       prompt = instruction || 'Continue the existing task from the last unfinished step. Do not start again.';
+      // Claude Code asks who owns the copied session; the move is the request to continue it here (account-copy.ts)
+      accountCopy.expectCopy(t.id, to.name);
     } else {
       prompt = await buildHandoff({ ...t, transcript }, agentName(to.agent), instruction);
       const dir = join(store.taskDir(t.id), 'handoffs'); mkdirSync(dir, { recursive: true });
@@ -1316,6 +1334,7 @@ export async function moveAccount(task: Task, toId: string, instruction = '', op
     const current = store.get(t.id)!;
     return store.update(t.id, { statusSource: current.statusSource === source ? source : `${source} ${current.statusSource || ''}` })!;
   } catch (e) {
+    accountCopy.copyDone(t.id);
     if (stopped) {
       movingTasks.add(t.id);
       // A partial launch must end before the old fields are restored.

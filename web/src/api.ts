@@ -46,8 +46,7 @@ export interface QueuedMessage {
   id: string; kind: 'message' | 'review' | 'permit' | 'inbox'; from: string; text: string; state: 'queued' | 'failed'; reason: string; queued: string;
   // messages only: screen checks of the typing loop and what the last one saw, typing tries, older than 5 minutes,
   // the user chose Deliver by hook, and the hook events of this agent that deliver it (none for Codex)
-  checks?: number; seen?: string; checkedAt?: string; tries?: number; late?: boolean; via?: 'hook'; hook?: string;
-}
+  checks?: number; seen?: string; checkedAt?: string; tries?: number; late?: boolean; via?: 'hook'; hook?: string; unconfirmed?: boolean; nextTryAt?: string }
 export type NoticeResult = { delivery: 'delivered' | 'queued' | 'failed'; reason?: string; resumed?: boolean };
 
 export interface ImportCandidate {

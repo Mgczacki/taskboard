@@ -67,12 +67,35 @@ export function boxRows(screen: string, agent: PromptAgent = 'claude'): string[]
     if (below(lines, end) > FOOTER_ROWS) return null;
     return lines.slice(top, end);
   }
-  let bottom = -1;
-  for (let i = lines.length - 1; i >= 0; i--) if (RULE.test(lines[i])) { bottom = i; break; }
-  let top = -1;
-  for (let i = bottom - 1; i >= 0; i--) if (RULE.test(lines[i])) { top = i; break; }
-  if (top < 0 || bottom - top < 2 || below(lines, bottom + 1) > FOOTER_ROWS) return null;
-  return lines.slice(top + 1, bottom);
+  const span = boxSpan(lines);
+  return span ? lines.slice(span.top + 1, span.bottom) : null;
+}
+// The rules above and below the input box of Claude Code or Antigravity, as row indexes. Usually the last two rules.
+// Antigravity 1.5.27 draws a second panel between rules below the box while a background command runs (observed in
+// task 70 on 2026-12-09):
+//   ─────
+//   >
+//   ─────
+//     ● [02:12:25] tb inbox wait --timeout 3000 running
+//   ─────
+//   ? for shortcuts                       auto · Gemini 4 Neon · xhigh · 1 task(s) · /tasks
+// Before this, Taskboard read that panel as the box. It has no prompt mark, so the empty box counted as a draft that
+// cannot be typed back, and every message waited until it failed after 5 minutes (tasks 54, 68, 70 and 139).
+// So a pair of rules higher up is the box when its first row starts with the prompt mark or "!" (shell mode) and the
+// last pair does not. At most PANEL_ROWS rows may sit between the box and the footer.
+const PANEL_ROWS = 12;
+const PROMPT_ROW = /^[❯>!](?:\s|$)/;
+function boxSpan(lines: string[]): { top: number; bottom: number } | null {
+  const rules = lines.flatMap((l, i) => RULE.test(l) ? [i] : []);
+  if (rules.length < 2) return null;
+  const last = rules.length - 1;
+  const fits = (k: number) => rules[k] - rules[k - 1] >= 2;
+  let k = last;
+  if (fits(last) && !PROMPT_ROW.test(lines[rules[last - 1] + 1]) && rules.length >= 3 && fits(last - 1) &&
+      PROMPT_ROW.test(lines[rules[last - 2] + 1]) && rules[last] - rules[last - 1] - 1 <= PANEL_ROWS) k = last - 1;
+  const top = rules[k - 1], bottom = rules[k];
+  if (bottom - top < 2 || below(lines, rules[last] + 1) > FOOTER_ROWS) return null;
+  return { top, bottom };
 }
 // The text in the agent's input box, its rows trimmed and joined, or null when the screen does not end with one.
 export function inputBox(screen: string, agent: PromptAgent = 'claude'): string | null {
@@ -103,18 +126,41 @@ export function boxState(screen: string, agent: PromptAgent = 'claude', ownText 
   if (box === null) return asks(plain.split('\n').filter(l => l.trim()).slice(-15).join('\n')) ? 'question' : 'no-box';
   // the box and the rows below it: from the box row (Codex) or from the upper of the last two rules
   const lines = plain.replace(/\s+$/, '').split('\n');
-  const rules = lines.flatMap((l, i) => RULE.test(l) ? [i] : []);
-  const from = agent === 'codex' ? lastIndex(lines, l => /^[›!](?:\s|$)/.test(l)) : rules[rules.length - 2];
+  // inputBox found a box, so boxSpan finds the same rules here (the screen already went through inputScreen)
+  const span = agent === 'codex' ? null : boxSpan(lines);
+  const from = agent === 'codex' ? lastIndex(lines, l => /^[›!](?:\s|$)/.test(l)) : span!.top;
   const area = lines.slice(from).join('\n');
   if (!ownText && asks(area)) return 'question';
   if (/^\s*[❯>›]\s*\d+\.\s/m.test(box)) return 'question';
-  // Words in ordinary message text are not a dialog. Questions outside the box still block keys.
+  // Words in ordinary message text are not a dialog. Questions outside the box (below it, also in a panel of
+  // background commands) still block keys.
   const outside = !MARK[agent].test(box) ? area : agent === 'codex'
     ? lines.slice(from + (boxRows(plain, agent)?.length || 1)).join('\n')
-    : lines.slice(rules.at(-1)! + 1).join('\n');
+    : lines.slice(span!.bottom + 1).join('\n');
   if (asks(outside)) return 'question';
   if (!MARK[agent].test(box) || box.includes('\n')) return 'draft';
+  if (attachedMedia(plain, agent)) return 'draft';
   return typedText(screen, agent) ? 'draft' : 'empty';
+}
+// Antigravity 1.5.27 shows an image or file that waits to go with the next message in a row right above the input box,
+// "  ▸ 📎 2 media attached  (ctrl+o to expand)", and the box itself stays empty (observed on 2026-12-09 after a pasted
+// image path). A message typed into that box would take the attachment with it, so the box counts as a draft.
+export function attachedMedia(screen: string, agent: PromptAgent): boolean {
+  if (agent !== 'antigravity') return false;
+  const lines = plainText(inputScreen(screen)).replace(/\s+$/, '').split('\n');
+  const span = boxSpan(lines);
+  if (!span) return false;
+  for (let i = span.top - 1; i >= 0; i--) if (lines[i].trim()) return /📎\s*\d+\s+media attached/.test(lines[i]);
+  return false;
+}
+// Claude Code 2.1.346 shows "draft stashed" in the row above the input box while it keeps a draft that ctrl+s set aside.
+export function draftStashed(screen: string, agent: PromptAgent): boolean {
+  if (agent !== 'claude') return false;
+  const lines = plainText(inputScreen(screen)).replace(/\s+$/, '').split('\n');
+  const span = boxSpan(lines);
+  if (!span) return false;
+  for (let i = span.top - 1; i >= 0 && i >= span.top - 3; i--) if (lines[i].trim()) return /(?:^|\s{2,}|·\s*)draft stashed\s*$/.test(lines[i]);
+  return false;
 }
 // True when the box is empty: no question, and the box row has no text or only a hint.
 export const readyForInput = (screen: string, agent: PromptAgent = 'claude') => boxState(screen, agent) === 'empty';

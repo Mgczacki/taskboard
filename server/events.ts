@@ -21,6 +21,7 @@ import { transcriptFor } from './importer.ts';
 import * as agentErrors from './agent-error-watch.ts';
 import { transcriptError } from './agent-errors.ts';
 import { CODEX_QUESTIONS, CODEX_QUESTION_OPEN, CODEX_ASYNC_OPEN } from './screen-prompts.ts';
+import * as accountCopy from './account-copy.ts';
 
 const turnStart = new Map<string, number>();   // task id -> when the current turn began
 const blockedOnce = new Set<string>();          // Stop hook already asked for a log entry this turn
@@ -108,9 +109,19 @@ export function claudeEvent(taskId: string, input: any): { output?: unknown } {
         return {};
       }
       sessionStarted.add(t.id);
-      // source is startup, resume, clear or compact; only clear starts a new conversation in the same process
-      store.update(t.id, { sessionId: input.session_id || t.sessionId, transcript: input.transcript_path, ...(t.status === 'suspended' ? { status: 'idle' as const } : {}),
-        ...(input.source === 'clear' ? clearedPatch(t, input.session_id, '/clear') : {}) });
+      // source is startup, resume, clear, compact or fork; clear and fork go on in a new session in the same process.
+      // fork: Claude Code 2.1.340 copied a session that another account started ("Copy to … and continue", after tb
+      // move; account-copy.ts). The new session holds the conversation, so the next resume uses its id.
+      {
+        const forked = input.source === 'fork' && !!input.session_id && !!t.sessionId && input.session_id !== t.sessionId;
+        if (forked) {
+          accountCopy.copyDone(t.id);
+          store.appendLog(t.id, { did: `Claude Code continues the conversation in the copied session ${input.session_id} (the earlier session was ${t.sessionId}).`, next: 'Continue the existing work.' });
+        }
+        store.update(t.id, { sessionId: input.session_id || t.sessionId, transcript: input.transcript_path, ...(t.status === 'suspended' ? { status: 'idle' as const } : {}),
+          ...(forked ? { pastSessions: [...new Set([...(t.pastSessions || []), t.sessionId!])] } : {}),
+          ...(input.source === 'clear' ? clearedPatch(t, input.session_id, '/clear') : {}) });
+      }
       break;
     case 'UserPromptSubmit':
       launchLimit.reset(t.id);
@@ -322,6 +333,13 @@ export function antigravityEvent(taskId: string, ev: string, input: any): { outp
         agyPendingTool.delete(t.id);
         store.update(t.id, { status: 'working', ask: '', stopReason: undefined, interrupted: undefined, statusSource: `Antigravity PreInvocation hook at ${clock()}.` });
       }
+      // agy runs this hook before every model call, and puts each step of injectSteps in the conversation before the call
+      // (observed with agy 1.5.30: the text arrived in the middle of a turn, and a draft with a pasted block stayed in
+      // the input box). So a working agent gets inbox files and queued messages without its input box (task 287).
+      {
+        const text = agyText(t.id, 'PreInvocation');
+        if (text) return { output: { injectSteps: [{ userMessage: text }] } };
+      }
       break;
     case 'PreToolUse':
       agyPendingTool.set(t.id, describeAgyTool(input.toolCall));
@@ -331,20 +349,22 @@ export function antigravityEvent(taskId: string, ev: string, input: any): { outp
       if (t.status === 'needs-you') store.update(t.id, { status: 'working', ask: '', statusSource: `Approved; tool ran at ${clock()}.` });
       break;
     case 'Stop': {
-      if (input.fullyIdle === false) break; // agy still has work queued
-      agyPendingTool.delete(t.id);
       const err = String(input.error || '');
+      // fullyIdle false: a background command still runs. The turn is over, and agy takes a message here too (observed
+      // with agy 1.5.30). Before task 287 such a task got nothing from this hook: #198 always waits in a "tb wait".
+      if (input.fullyIdle === false) {
+        const text = err ? null : agyText(t.id, 'Stop');
+        if (text) return { output: { decision: 'continue', reason: text } };
+        break;
+      }
+      agyPendingTool.delete(t.id);
       if (err) {
         if (/rate|limit|quota|exhaust|billing|credits/i.test(err)) accounts.markLimited(t.account || accounts.defaultFor(t.agent).id, `${err.slice(0, 80)} on #${t.num}`);
         store.update(t.id, { status: 'stopped', stopReason: err.slice(0, 200), statusSource: `Antigravity Stop hook at ${clock()}: ${input.terminationReason || 'error'}.` });
         break;
       }
-      // agy has no event that adds context to a prompt: files that arrived in the inbox are passed on here instead
-      // (also for the controller on Antigravity, which gets no other hook text)
-      const notice = docs.takeInboxNotice(t.id);
-      // and so are queued messages (message-queue.ts hookEvents)
-      const messages = messageQueue.takeForHook(t.id, 'Stop', messageQueue.HOOK_ROOM - (notice?.length || 0));
-      if (notice || messages) return { output: { decision: 'continue', reason: [notice, messages].filter(Boolean).join('\n\n') } };
+      const text = agyText(t.id, 'Stop');
+      if (text) return { output: { decision: 'continue', reason: text } };
       accounts.clearLimited(t.account);
       const msg = (t.transcript ? external.readState('antigravity', t.transcript)?.text : undefined) || '';
       store.update(t.id, { ...finishedStatus(t, msg), now: firstPara(msg) || t.now, statusSource: `Antigravity Stop hook at ${clock()}.` });
@@ -353,6 +373,12 @@ export function antigravityEvent(taskId: string, ev: string, input: any): { outp
     }
   }
   return {};
+}
+// New inbox files and queued messages (message-queue.ts hookEvents) for one hook answer, or null.
+function agyText(taskId: string, event: 'PreInvocation' | 'Stop'): string | null {
+  const notice = docs.takeInboxNotice(taskId);
+  const messages = messageQueue.takeForHook(taskId, event, messageQueue.HOOK_ROOM - (notice?.length || 0));
+  return [notice, messages].filter(Boolean).join('\n\n') || null;
 }
 // agy's approval questions differ by tool ("Run this command?", "Allow creation of this file?"), but each one ends
 // with a numbered list of answers from "1. Yes, …" to "No, cancel" or "No, deny …" (observed with agy 1.2.12).

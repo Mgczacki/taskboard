@@ -170,8 +170,8 @@ const item = (id: string, text: string, extra: object = {}) => ({ id, text, kind
   queued: new Date(Date.now() - 6 * 3600_000).toISOString(), state: 'failed', tries: 1, reason: 'x', ...extra });
 const legacyReason = 'A dashboard terminal sent a key while Taskboard typed the message. Enter was not pressed. The input box of #17 may hold a part of the text: clear it in the terminal, then send again. Cleanup waits for a safe input box. Taskboard recorded the text for its watcher.';
 
-test('stuck messages from before the fix: each is queued again once, in order, when the transcript does not show it', async () => {
-  const t = task();
+test('stuck messages from before the fix: each from a task is queued again once, in order, when the transcript does not show it', async () => {
+  const t = task(), from = task().id;
   const transcript = join(root, `${t.id}.jsonl`);
   const start = Date.now() - 7 * 3600_000;
   writeFileSync(transcript, [
@@ -180,10 +180,12 @@ test('stuck messages from before the fix: each is queued again once, in order, w
   ].map(r => JSON.stringify(r)).join('\n') + '\n');
   store.update(t.id, { transcript });
   writeQueue(t.id, [
-    item('one', 'First digest', { reason: legacyReason, blockedAt: new Date().toISOString() }),
-    item('two', 'Second digest', { reason: legacyReason, blockedAt: new Date().toISOString() }),
-    item('three', 'Third digest', { reason: 'Message three waited for 5 minutes. Automatic delivery stopped. Message cleanup waits in #17: Cleanup waits: a person typed or the input box changed.', blockedAt: new Date().toISOString() }),
-    item('four', 'Other failure', { reason: 'The task is archived or set aside.' }),
+    item('one', 'First digest', { from, reason: legacyReason, blockedAt: new Date().toISOString() }),
+    item('two', 'Second digest', { from, reason: legacyReason, blockedAt: new Date().toISOString() }),
+    item('three', 'Third digest', { from, reason: 'Message three waited for 5 minutes. Automatic delivery stopped. Message cleanup waits in #17: Cleanup waits: a person typed or the input box changed.', blockedAt: new Date().toISOString() }),
+    item('four', 'Other failure', { from, reason: 'The task is archived or set aside.' }),
+    item('five', 'An old digest', { reason: legacyReason, blockedAt: new Date().toISOString() }),
+    item('six', 'Two days old', { from, reason: legacyReason, blockedAt: new Date().toISOString(), queued: new Date(Date.now() - 48 * 3600_000).toISOString() }),
   ]);
   // the tick runs resumeStuck for a task that can take input, then types; here only the first step runs
   queue.resumeStuck(store.get(t.id)!);
@@ -192,6 +194,8 @@ test('stuck messages from before the fix: each is queued again once, in order, w
   assert.equal(byId.two.state, 'delivered', 'the transcript shows it: never typed again');
   assert.equal(byId.three.state, 'queued', 'it waited behind the cleanup and was never typed');
   assert.equal(byId.four.state, 'failed', 'other failures stay as they are');
+  assert.equal(byId.five.state, 'failed', 'a newer digest replaces an old one');
+  assert.equal(byId.six.state, 'failed', 'a message older than a day is not sent late');
   assert.deepEqual(queue.list(t.id).filter(q => q.state === 'queued').map(q => q.id), ['one', 'three'], 'the order stays');
   assert.deepEqual(queue.forView(t.id).filter(m => m.state === 'queued').map(m => 'late' in m && m.late), [false, false], 'the late check counts from the new queue time');
   // a second run changes nothing more: no message is queued twice
@@ -200,15 +204,13 @@ test('stuck messages from before the fix: each is queued again once, in order, w
   assert.equal(queue.list(t.id).find(q => q.id === 'one')!.requeues, 1);
 });
 
-test('a stuck message without a readable transcript is not typed again: the user is told once', async () => {
+test('a stuck message whose Enter was never pressed is queued again, also without a readable transcript', async () => {
   const t = task();
-  writeQueue(t.id, [item('lone', 'Digest', { reason: legacyReason, blockedAt: new Date().toISOString() })]);
+  writeQueue(t.id, [item('lone', 'Digest', { from: task().id, reason: legacyReason, blockedAt: new Date().toISOString() })]);
   queue.resumeStuck(store.get(t.id)!);
   const q = queue.list(t.id)[0];
-  assert.equal(q.state, 'failed');
-  assert.match(q.reason, /Submission is unknown/);
-  assert.doesNotMatch(q.reason, /Cleanup waits/);
-  assert.match(queue.deliveryWait(t.id)!.reason, /Submission is unknown/);
+  assert.equal(q.state, 'queued');
+  assert.equal(q.requeues, 1);
   const reason = q.reason;
   queue.resumeStuck(store.get(t.id)!);
   assert.equal(queue.list(t.id)[0].reason, reason);

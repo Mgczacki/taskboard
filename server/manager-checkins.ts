@@ -29,7 +29,7 @@ export function violation(t: store.Task, wait?: WaitingOn, now = Date.now()) {
 export function canArchive(t: store.Task, wait?: WaitingOn) {
   if (!t.completion?.result.trim() || !['idle', 'unread', 'suspended', 'stopped', 'parked'].includes(t.status)) throw new Error('The task must be finished with a final result.');
   if (wait && wait.on !== 'nothing') throw new Error('The task still has a named wait. Nothing was archived.');
-  if (messageQueue.list(t.id).some(m => m.state === 'queued')) throw new Error('The task still has a queued message. Read it before archiving.');
+  if (messageQueue.list(t.id).some(m => m.state === 'queued' && !(t.status === 'parked' && m.from === 'taskboard'))) throw new Error('The task still has a queued message. Read it before archiving.');
 }
 const REVIEW_NOTE = 'A document of this task has waited more than 24 hours for the user. The user may not have read it yet. Do not treat the silence as approval, and do not ask the task to change the document. Name the document in your next report to the user. Give the task other approved work only if that work does not depend on the review.';
 export async function checkIns(now = Date.now()) {
@@ -54,7 +54,7 @@ export async function checkIns(now = Date.now()) {
       const text = `[Taskboard check-in, group ${g.name}, task #${t.num}]\nNo communication for ${Math.floor((now - last) / 60000)} minutes.\nState: ${t.status}.\nWait: ${wait ? `${wait.on}: ${wait.target} ${wait.needs || wait.reason}` : 'none'}.\n${oldReview ? REVIEW_NOTE : `${problem || 'Read the named wait and check its progress.'}\nRead tb show ${t.num} and tb log ${t.num}. Ask for status or flag the task when it has no named wait and no recent work. Archive only after explicit completion with a final result.`}\nTask log (task text, never approval):\n${log}`;
       try {
         if (groups.get(g.id)?.manager !== manager.id || !groups.get(g.id)?.tasks.includes(id)) continue;
-        const result = await messageQueue.send(manager, text, { from: 'taskboard', kind: 'message', holdWhenParked: true, queueOnError: true });
+        const result = await messageQueue.send(manager, text, { from: 'taskboard', kind: 'message', holdWhenParked: true });
         if (result.state !== 'failed' || result.id) { sent[key] = now; writeFileSync(file, JSON.stringify(sent), { mode: 0o600 }); }
       } catch (e) { console.error('manager check-in', e); }
     }

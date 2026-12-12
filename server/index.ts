@@ -32,7 +32,9 @@ import * as machines from './machines.ts';
 import * as browserForward from './browser-forward.ts';
 import * as machine from './machine.ts';
 import * as rules from './rules.ts';
-import { boxState, readableScreen, typeCommand } from './type-command.ts';
+import { boxState, plainText, readableScreen, typeCommand } from './type-command.ts';
+import * as accountCopy from './account-copy.ts';
+import * as agySurvey from './agy-survey.ts';
 import { textError } from './deliver-text.ts';
 import * as trust from './trust.ts';
 import * as agyReview from './agy-review.ts';
@@ -265,6 +267,14 @@ const tokenOk = (req: express.Request) => req.get('x-taskboard-token') === TOKEN
 // on the Waiting page (pending.ts). The dialog stays in the terminal meanwhile; an answer there makes Claude Code stop
 // the hook, which closes this request and the card. With no answer, the hook gets no decision and the dialog stays.
 const HOOK_HOLD_MS = 29.5 * 60_000;
+// Answers a hook. The hook program can end before the answer leaves (its time limit passed while the server was busy).
+// Then the messages in the answer did not reach the agent, and the queue takes them back.
+function answerHook(req: express.Request, res: express.Response, taskId: string, body: unknown) {
+  if (res.destroyed || req.socket.destroyed) return messageQueue.hookAnswered(taskId, false);
+  res.once('finish', () => messageQueue.hookAnswered(taskId, true));
+  res.once('close', () => { if (!res.writableFinished) messageQueue.hookAnswered(taskId, false); });
+  res.json(body);
+}
 app.post('/api/hooks/claude', async (req, res) => {
   if (!tokenOk(req)) return res.status(401).end();
   const input = req.body.input || {};
@@ -277,7 +287,7 @@ app.post('/api/hooks/claude', async (req, res) => {
     if (!res.writableEnded && !res.destroyed) res.json(output ? { output } : {});
     return;
   }
-  res.json(result);
+  answerHook(req, res, String(req.body.taskId || ''), result);
 });
 // Usage windows from the Claude Code status line of a Taskboard session; stored on that task's account.
 app.post('/api/hooks/usage', (req, res) => {
@@ -311,7 +321,7 @@ app.post('/api/hooks/antigravity', async (req, res) => {
       return res.json({ output: verdict });
     }
   }
-  res.json(result);
+  answerHook(req, res, taskId, result);
 });
 // Quota from the Antigravity status line of a Taskboard session: one bucket per model family ("gemini-weekly",
 // "3p-weekly"), each with remaining_fraction (1 = unused) and reset_time. Stored on that task's account.
@@ -328,7 +338,8 @@ app.post('/api/hooks/agy-usage', (req, res) => {
 // The controller on Codex: UserPromptSubmit, PostToolUse and Stop hooks (server/hooks/codex-hook.mjs)
 app.post('/api/hooks/codex-hook', (req, res) => {
   if (!tokenOk(req)) return res.status(401).end();
-  res.json(events.codexHookEvent(String(req.body.taskId || ''), req.body.input || {}));
+  const taskId = String(req.body.taskId || '');
+  answerHook(req, res, taskId, events.codexHookEvent(taskId, req.body.input || {}));
 });
 app.post('/api/hooks/codex', (req, res) => {
   if (!tokenOk(req)) return res.status(401).end();
@@ -2524,12 +2535,13 @@ function noticeResult(d: inboxDelivery.Delivery): { delivery: 'delivered' | 'que
 }
 // How a queued message still reaches the agent (message-queue.ts).
 function queuedNext(t: store.Task) {
+  if (['archived', 'parked'].includes(store.get(t.id)?.status || '')) return 'Do not send it again.';
   const hook = messageQueue.hookEvents(t);
-  return `${hook ? `A hook gives it to the agent when ${hook}. ` : ''}Taskboard checks the input box before typing. Automatic delivery stops after ${messageQueue.WARN_MS / 60000} minutes or ${messageQueue.MAX_RETRIES} failed typing attempts. The message then stays visible for review. Taskboard tells the sender and supervisors. Do not send it again.`;
+  return `${hook ? `A hook gives it to the agent when ${hook}. ` : ''}Taskboard also types it when the input box is free, and keeps trying until the agent has it. You get a file in your inbox if it still waits after ${messageQueue.WARN_MS / 60000} minutes, and one more when it is delivered. Do not send it again.`;
 }
 // The text for an approval card and for tb, for each result of messageQueue.send.
 function sendText(t: store.Task, d: messageQueue.SendResult) {
-  if (d.state === 'queued') return `Queued for #${t.num}, not typed yet: ${d.reason} ${queuedNext(t)}`;
+  if (d.state === 'queued') return `Queued for #${t.num}, not delivered yet: ${d.reason}${['archived', 'parked'].includes(store.get(t.id)?.status || '') ? '' : ` ${queuedNext(t)}`}`;
   return `Typed into #${t.num}${d.resumed ? ' after resuming it' : ''}, and Enter was pressed.${d.warning ? ` ${d.warning}` : ''}`;
 }
 app.post('/api/tasks/:id/inbox/remove', (req, res) => { docs.removeFromInbox(req.params.id, req.body.name); store.touch(req.params.id); res.json({}); });
@@ -3168,6 +3180,12 @@ async function reconcile(first = false) {
     // a model or API error: a stop, a retry, or a stall (agent-error-watch.ts), then auto-continue when it is due
     await agentErrorWatch.check(t, () => loopScreen(t.session, s.activity));
     { const e = store.get(t.id)!; if (e.status === 'stopped' && e.agentError) void agentErrorWatch.autoContinue(e).catch(err => console.error(`auto-continue for #${e.num}:`, err)); }
+    // Claude Code asks who owns a session that tb move copied to another account (account-copy.ts)
+    if (t.agent === 'claude' && accountCopy.copyExpected(t.id))
+      await accountCopy.answerCopy(t, plainText(await tmux.capture(t.session, 0)), { tmux: tmux.tmux, capture: s => tmux.capture(s, 0).then(plainText), wait: ms => new Promise(r => setTimeout(r, ms)), now: Date.now }).catch(e => console.error(`account copy for #${t.num}:`, e));
+    // Antigravity's feedback survey in a session started before Taskboard turned it off (agy-survey.ts)
+    if (t.agent === 'antigravity')
+      await agySurvey.dismissSurvey(t, plainText(await loopScreen(t.session, s.activity)), { tmux: tmux.tmux, capture: s => tmux.capture(s, 0).then(plainText), wait: ms => new Promise(r => setTimeout(r, ms)), now: Date.now }).catch(e => console.error(`survey for #${t.num}:`, e));
     // Questions the CLIs ask before any hook can fire (trust this folder, sign in, update) are read from the screen:
     // during the first 90 s after the agent was launched, and afterwards for as long as such a question keeps the task
     // in "needs you". Only the bottom 15 non-empty lines of the visible screen count (where a question waiting for an
