@@ -17,6 +17,7 @@ import * as docs from './docs.ts';
 import * as store from './store.ts';
 import * as tmux from './tmux.ts';
 import * as recovery from './text-recovery.ts';
+import { oneLine } from './deliver-text.ts';
 
 export interface Delivery {
   task: string; name: string; queued: string;
@@ -124,7 +125,7 @@ export const retry = (task: string, box?: string) => attempt(task, box);
 
 export function recovered(task: string, text: string) {
   const pending = docs.pendingInboxNotice(task);
-  if (pending?.notice.replace(/\r?\n/g, ' ') === text) docs.acknowledgeInboxNotice(task, pending.names);
+  if (pending && oneLine(pending.notice) === text) docs.acknowledgeInboxNotice(task, pending.names);
 }
 
 // Tries again when a task's turn ends or the task resumes, and at server start for tasks that wait for input.

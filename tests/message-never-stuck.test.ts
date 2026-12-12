@@ -260,3 +260,48 @@ test('a hook that ends before it reads the answer does not lose the message', { 
     assert.equal(recovery.read(t.id)?.confirmed ?? true, true);
   } finally { await tmux.killSession(t.session); }
 });
+
+// Found on the live system right after the first release of task 287.
+test('kind 3: a last reply that ended with a question does not block a message, and the message says that it is not the answer', { timeout: 60000 }, async () => {
+  const t = await live('claude');
+  try {
+    const ask = () => store.update(t.id, { status: 'needs-you', ask: 'Do you want me to check the permit?', statusSource: 'Claude Code Stop hook at 6:46:00 AM.' });
+    ask();
+    assert.equal((await send(t, 'A permit changed.')).state, 'delivered');
+    assert.match(submitted(t)[0], /^\[Taskboard: this message is not the answer of the user[\s\S]*A permit changed\.$/);
+    ask();
+    await queue.send(store.get(t.id)!, 'Yes, check it.', { from: 'you', kind: 'message' });
+    await loopUntil(() => submitted(t).length === 2, 'the message of the user', t);
+    assert.equal(submitted(t)[1], 'Yes, check it.');
+    // a dialog that a hook reported still blocks every key, also when the screen does not show it
+    store.update(t.id, { status: 'needs-you', ask: 'Run: rm', statusSource: 'Claude Code PermissionRequest hook at 6:46:00 AM: Bash.' });
+    const before = read(t, 'input.txt');
+    assert.equal((await send(t, 'Wait for the dialog.')).state, 'queued');
+    assert.equal(read(t, 'input.txt'), before);
+  } finally { await tmux.killSession(t.session); }
+});
+const output = `Build output: \x1b[32mok\x1b[0m\r\tstep one\x04 ${'and more output of the command '.repeat(40)}end`;
+for (const agent of ['claude', 'codex', 'antigravity'] as const) test(`kind 2, ${agent}: a message with terminal codes arrives without them, and nothing stays in the box`, { timeout: 60000 }, async () => {
+  const t = await live(agent);
+  try {
+    assert.equal((await send(t, output)).state, 'delivered');
+    assert.equal(submitted(t).length, 1);
+    assert.match(submitted(t)[0], /^Build output: ok {2}step one and more/);
+    assert.equal(box(t).text, '');
+  } finally { await tmux.killSession(t.session); }
+});
+for (const agent of ['claude', 'antigravity'] as const) test(`kind 2, ${agent}: a text with terminal codes that an older version left in the box is removed`, { timeout: 60000 }, async () => {
+  const t = await live(agent);
+  try {
+    const raw = `Build output:\rstep one\x04 ${'and more output of the command '.repeat(40)}end`;
+    writeFileSync(join(store.taskDir(t.id), 'message-queue.json'), JSON.stringify([{ id: 'odd', text: raw, kind: 'approval', from: 'taskboard',
+      queued: new Date().toISOString(), state: 'queued', tries: 3, retries: 3, typingStartedAt: new Date().toISOString(), reason: 'x' }]));
+    await tmux.paste(t.session, raw.replace('\x04', ''), false);
+    await until(() => (agent === 'claude' ? /\[Pasted text #1 \+1 line\]/ : /\[Pasted text #1 \d+ chars\]/).test(box(t).shown), 'the leftover', t);
+    queue.start(); queue.stop();
+    await loopUntil(() => item(t).state === 'delivered', 'delivered', t);
+    assert.equal(submitted(t).length, 1);
+    assert.match(submitted(t)[0], /^Build output: step one and more/);
+    assert.equal(box(t).text, '');
+  } finally { await tmux.killSession(t.session); }
+});

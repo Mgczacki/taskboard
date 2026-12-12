@@ -93,7 +93,24 @@ export function holdsText(screen: string, text: string, agent: PromptAgent, past
   if (codex) return textLengths(text).includes(Number(codex[1]));
   const agy = agyPasteLength(screen, agent);
   if (agy !== null) return textLengths(text).includes(agy);
-  return agent !== 'codex' && /^\[Pastedtext#\d+(?:\+\d+lines)?\]$/.test(content);
+  return agent !== 'codex' && /^\[Pastedtext#\d+(?:\+\d+lines?)?\]$/.test(content);
+}
+// The text as Taskboard types it: one line, without terminal codes. Output of a command in a message can hold escape
+// codes, carriage returns, tabs and ctrl+d. The agents change these on a paste: Antigravity showed 9463 characters for a
+// text of 9450, and Claude Code "[Pasted text #4 +1 line]" for a text without a line end (tasks 130 and 279, 2026-12-12).
+// Taskboard then did not know its own text and left it in the box.
+const ESCAPES = /\x1b(?:\[[0-9;:?<=>]*[ -\/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\^_]|[()][A-Za-z0-9])/g;
+export const oneLine = (text: string) => text.replace(ESCAPES, '').replace(/\r?\n|[\r\t]/g, ' ').replace(/[\x00-\x1f\x7f-\x9f]/g, '');
+const controls = (text: string) => text.match(/[\x00-\x1f\x7f-\x9f]/g)?.length || 0;
+// True for a placeholder of a text that an older version typed with its control characters: see oneLine. A text without
+// control characters never matches, so the paste of a person is not taken for it.
+function oddPaste(content: string, n: number | null, texts: string[]): boolean {
+  const lines = /^\[Pastedtext#\d+\+(\d+)lines?\]$/.exec(content);
+  return texts.some(text => {
+    const odd = controls(text); if (!odd) return false;
+    if (n !== null) return Math.abs(n - [...text].length) <= odd;
+    return !!lines && Number(lines[1]) === (text.match(/\r/g)?.length || 0);
+  });
 }
 const textLengths = (text: string) => [[...text].length, text.length, Buffer.byteLength(text)];
 // Antigravity 1.5.27 shows a long paste as "[Pasted text #1 4413 chars]", with the length (observed on 2026-12-09: a
@@ -192,8 +209,12 @@ const TYPED_DAYS = 7;
 function typedTexts(taskId: string | undefined): string[] {
   if (!taskId) return [];
   const dir = store.taskDir(taskId), since = Date.now() - TYPED_DAYS * 86_400_000, out: string[] = [];
-  const take = (q: { text?: unknown; typingStartedAt?: unknown; state?: unknown }) => {
-    if (q?.state !== 'delivered' && typeof q?.text === 'string' && typeof q.typingStartedAt === 'string' && Date.parse(q.typingStartedAt) >= since) out.push(q.text.replace(/\r?\n/g, ' '));
+  const take = (q: { text?: unknown; prefix?: unknown; typingStartedAt?: unknown; state?: unknown }) => {
+    if (typeof q?.text !== 'string' || typeof q.typingStartedAt !== 'string' || Date.parse(q.typingStartedAt) < since) return;
+    const raw = q.text.replace(/\r?\n/g, ' ');
+    // a delivered text can also have left copies of earlier tries, when it has control characters
+    if (q.state === 'delivered' && !controls(raw)) return;
+    for (const text of [raw, ...(typeof q.prefix === 'string' ? [`${q.prefix} ${raw}`] : [])]) out.push(text);
   };
   try { for (const q of JSON.parse(readFileSync(join(dir, 'message-queue.json'), 'utf8'))) take(q); } catch { /* no queue */ }
   try {
@@ -733,8 +754,9 @@ export async function removeOwnText(io: DeliverIO, t: Target, agent: PromptAgent
   const codex = /^\[PastedContent(\d+)chars\]$/.exec(content);
   const n = codex ? Number(codex[1]) : agyPasteLength(screen, agent);
   const hash = hashOf(content);
+  const texts = io.typedTexts?.(t.id) || [];
   const own = marks.find(m => m.box === whole || m.hash === hash || (n !== null && m.lengths.includes(n)));
-  if (!own && !(n !== null && (io.typedTexts?.(t.id) || []).some(text => textLengths(text).includes(n)))) return false;
+  if (!own && !(n !== null && texts.some(text => textLengths(text).includes(n))) && !oddPaste(content, n, texts)) return false;
   const keyBefore = io.lastKeyAt(t.session);
   const same = (s: string) => io.lastKeyAt(t.session) === keyBefore && (squash(inputBox(plainText(s), agent) || '') === whole);
   // one Backspace removes a placeholder; text needs one key for each character
@@ -805,7 +827,8 @@ export async function deliverText(t: Target, raw: string, io: DeliverIO = realIO
   const error = textError(raw);
   if (error) throw new Error(error);
   // one line, as before: a newline in the text must not act as Enter in an agent that reads the paste as typing
-  const text = raw.replace(/\r?\n/g, ' ');
+  const text = oneLine(raw);
+  if (!text.trim()) throw new Error('The text holds only control characters. Nothing was typed.');
   const agent = t.agent as PromptAgent;
   if (!(agent in MARK)) throw new Error('Taskboard does not know the input box of this agent.');
   const name = agentName(t.agent);
