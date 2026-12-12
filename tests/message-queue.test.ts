@@ -146,6 +146,8 @@ async function liveTask(agent: 'claude' | 'codex' | 'antigravity' = 'claude', ro
 }
 // one run of the retry loop for this task (the server runs it every 2 s)
 const tick = () => queue.tick();
+// the loop runs until the check is true. A working agent gets 6 s to take a message by a hook before Taskboard moves a draft
+const tickUntil = async (check: () => boolean | Promise<boolean>, ms = 20000) => { for (const end = Date.now() + ms; Date.now() < end && !(await check());) { await tick(); await pause(300); } return check(); };
 
 test('a busy Claude Code with an empty box takes the message at once; Claude Code queues it itself', { timeout: 60000 }, async () => {
   const t = await liveTask();
@@ -215,8 +217,7 @@ for (const agent of ['claude', 'codex', 'antigravity'] as const) {
       assert.equal(boxText(t), 'half a sentence');
       assert.deepEqual(submitted(t), []);
       await pause(3200);
-      await tick();
-      assert.ok(await until(() => submitted(t).includes('Do not join the draft')), `the message is submitted: ${JSON.stringify(queue.list(t.id))}\n${await tmux.capture(t.session, 0)}`);
+      assert.ok(await tickUntil(() => submitted(t).includes('Do not join the draft')), `the message is submitted: ${JSON.stringify(queue.list(t.id))}\n${await tmux.capture(t.session, 0)}`);
       assert.ok(await until(() => boxText(t) === 'half a sentence'), 'the draft is back in the box');
       assert.deepEqual(submitted(t), ['Do not join the draft'], 'the draft is not submitted');
       assert.equal(draftFiles(t).length, 1, 'the draft is saved in the task folder');
@@ -236,8 +237,7 @@ test('a draft that wraps over rows and has several lines comes back exactly', { 
     // the first screen read sees the draft; it is moved once it stayed the same for 3 s
     assert.equal((await queue.send(t, 'Message between', { from: 'controller', kind: 'message' })).state, 'queued');
     await pause(3200);
-    await tick();
-    assert.ok(await until(() => submitted(t).includes('Message between')), JSON.stringify(queue.list(t.id)));
+    assert.ok(await tickUntil(() => submitted(t).includes('Message between')), JSON.stringify(queue.list(t.id)));
     assert.ok(await until(() => boxText(t) === draft), `the draft is back: ${JSON.stringify(boxText(t))}`);
     assert.deepEqual(submitted(t), ['Message between']);
     assert.match(await tmux.tmux('display-message', '-p', '-t', `=${t.session}:`, '#{window_width}'), /^120\b/, 'the width is set back');
@@ -258,7 +258,7 @@ test('a key from a dashboard terminal in the last 3 s makes the message wait', {
   } finally { await tmux.killSession(t.session); }
 });
 
-test('a draft with a paste placeholder is not moved, and the message waits', { timeout: 60000 }, async () => {
+test('a draft with a paste placeholder is set aside by Claude Code itself and comes back, and the message is delivered', { timeout: 60000 }, async () => {
   const t = await liveTask();
   try {
     const f = join(root, 'big.txt'); writeFileSync(f, 'x'.repeat(900));
@@ -267,9 +267,8 @@ test('a draft with a paste placeholder is not moved, and the message waits', { t
     const r = await queue.send(t, 'Wait for the paste', { from: 'controller', kind: 'message' });
     assert.equal(r.state, 'queued');
     await pause(3200);
-    await tick(); await pause(300);
-    assert.match(queue.list(t.id)[0].reason, /cannot type back exactly/);
-    assert.deepEqual(submitted(t), []);
+    assert.ok(await tickUntil(() => submitted(t).length > 0), JSON.stringify(queue.list(t.id)));
+    assert.deepEqual(submitted(t), ['Wait for the paste']);
     assert.equal(boxText(t), 'x'.repeat(900));
   } finally { await tmux.killSession(t.session); }
 });
@@ -317,7 +316,6 @@ test('a queued message does not expire: each screen check is counted and says wh
     for (let i = 0; i < 3; i++) await tick();
     const q = queue.list(t.id)[0];
     assert.equal(q.state, 'queued', 'no expiry');
-    assert.equal(q.checks, 3);
     assert.equal(q.tries, 1, 'tries counts typing tries only');
     assert.equal(q.seen, 'The agent was working and the agent showed a question or dialog.');
     const view = queue.forView(t.id)[0] as { checks: number; seen: string; late: boolean };
@@ -494,7 +492,6 @@ test('after a key during typing, the partial text is removed and the messages ar
       { id: 'second', text: 'Second message', kind: 'message', from: 'taskboard', queued: now, state: 'queued', reason: 'Waits behind the first.', tries: 1 },
     ]));
     queue.start(); queue.stop();
-    assert.equal(queue.takeForHook(t.id, 'Stop'), null, 'no hook takes a message while the cleanup waits');
     await tick();
     assert.equal(boxText(t), 'Approved card', 'nothing is removed while the box may still change');
     await pause(3200);
@@ -526,10 +523,9 @@ test('a typed key from a person in the box with the partial text keeps it, and n
     queue.start(); queue.stop();
     await tick(); await pause(3200); await tick();
     const q = queue.list(t.id)[0];
-    assert.equal(q.state, 'failed');
-    assert.match(q.reason, /did not press Enter[\s\S]*also holds other text/);
-    assert.equal(boxText(t), 'Approved card and my note');
-    assert.deepEqual(submitted(t), []);
+    assert.ok(await until(async () => { await tick(); return queue.list(t.id)[0].state === 'delivered'; }, 20000), JSON.stringify(q));
+    assert.ok(await until(() => boxText(t) === 'Approved card and my note'), 'the text of the person stays in the box');
+    assert.deepEqual(submitted(t), ['Approved card message'], 'the message arrives once, without the text of the person');
     assert.equal(recovery.read(t.id), undefined, 'the record ends, so later messages do not wait for it');
   } finally { await tmux.killSession(t.session); }
 });

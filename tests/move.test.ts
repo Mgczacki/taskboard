@@ -89,7 +89,8 @@ if (agent === 'codex' && process.argv.includes('app-server')) {
   rl.on('line', line => {
     const msg = JSON.parse(line);
     if (msg.id === 1) console.log(JSON.stringify({ id: 1, result: {} }));
-    if (msg.id === 2) console.log(JSON.stringify({ id: 2, result: { data: [{ hooks: [{ source: 'sessionFlags', eventName: 'preToolUse', command: 'node "$TB_HOOKS_DIR/guard.mjs"', key: '/<session-flags>/config.toml:pre_tool_use:0:0', currentHash: 'sha256:' + 'a'.repeat(64) }] }] } }));
+    if (msg.id === 2) console.log(JSON.stringify({ id: 2, result: { data: [{ hooks: [{ source: 'sessionFlags', eventName: 'preToolUse', command: 'node "$TB_HOOKS_DIR/guard.mjs"', key: '/<session-flags>/config.toml:pre_tool_use:0:0', currentHash: 'sha256:' + 'a'.repeat(64) },
+      ...[['userPromptSubmit', 'user_prompt_submit'], ['postToolUse', 'post_tool_use'], ['stop', 'stop']].map(([eventName, key]) => ({ source: 'sessionFlags', eventName, command: 'node "$TB_HOOKS_DIR/codex-hook.mjs"', key: '/<session-flags>/config.toml:' + key + ':0:0', currentHash: 'sha256:' + 'b'.repeat(64) }))] }] } }));
   });
 } else {
 if (process.argv.includes('status')) { console.log(agent === 'claude' ? '{"loggedIn":true}' : 'Logged in'); process.exit(0); }

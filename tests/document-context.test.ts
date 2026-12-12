@@ -158,13 +158,13 @@ test('a comment on a document that is not a review item goes to the inbox of the
   } finally { await tmux.killSession(t.session); }
 });
 
-test('a comment that cannot be delivered leaves no file, so the same draft can be sent again', async () => {
+test('a comment on a document of a set aside task is kept in its queue with the file, and it is sent once', async () => {
   const t = task({ status: 'parked' });
   const path = write(docs.outboxDir(t.id), 'page.md', '# Page\n');
   const r = await call('POST', '/api/document-feedback', { path, text: 'A comment' });
-  assert.equal(r.status, 409);
-  assert.match(r.data.error, /set aside/);
-  assert.deepEqual(inboxFiles(t.id), []);
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.match(JSON.stringify(r.data), /set aside/);
+  assert.equal(inboxFiles(t.id).length, 1);
 });
 
 test('a comment on a review item uses the review path with its version; Accept is separate', { timeout: 60000 }, async () => {

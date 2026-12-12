@@ -801,16 +801,18 @@ const codexHookSetting = () => `hooks.PreToolUse=[{matcher="^Bash$",hooks=[{type
 // reason (observed in test runs). hooks/list names them userPromptSubmit, postToolUse and stop.
 export const CODEX_CONTROLLER_HOOKS = ['UserPromptSubmit', 'PostToolUse', 'Stop'] as const;
 const codexControllerHookCommand = () => 'node "$TB_HOOKS_DIR/codex-hook.mjs"';
-const codexControllerHookSettings = (t: Pick<Task, 'role'>) =>
-  t.role === 'controller' ? CODEX_CONTROLLER_HOOKS.map(e => `hooks.${e}=[{hooks=[{type="command",command=${JSON.stringify(codexControllerHookCommand())},timeout=10}]}]`) : [];
+// Commit f30d073 (computer use) limited them to the controller by accident, while trust.ts and message-queue.ts
+// hookEvents still counted on them for every Codex task. Task 287 gives them back.
+const codexControllerHookSettings = () =>
+  CODEX_CONTROLLER_HOOKS.map(e => `hooks.${e}=[{hooks=[{type="command",command=${JSON.stringify(codexControllerHookCommand())},timeout=10}]}]`);
 // the hooks that Codex must trust, as hooks/list reports them
-function codexExpectedHooks(t: Pick<Task, 'role'>) {
+function codexExpectedHooks() {
   return [{ eventName: 'preToolUse', command: codexHookCommand() },
-    ...(t.role === 'controller' ? CODEX_CONTROLLER_HOOKS.map(e => ({ eventName: e[0].toLowerCase() + e.slice(1), command: codexControllerHookCommand() })) : [])];
+    ...CODEX_CONTROLLER_HOOKS.map(e => ({ eventName: e[0].toLowerCase() + e.slice(1), command: codexControllerHookCommand() }))];
 }
 async function codexHookTrust(t: Task): Promise<string[]> {
   if (t.agent !== 'codex') return [];
-  const settings = [codexHookSetting(), ...codexControllerHookSettings(t)];
+  const settings = [codexHookSetting(), ...codexControllerHookSettings()];
   return new Promise((resolve, reject) => {
     const child = spawn('codex', ['app-server', ...settings.flatMap(x => ['-c', x])], { cwd: t.cwd, env: { ...process.env, ...accounts.envFor(accounts.get(t.account)) }, stdio: ['pipe', 'pipe', 'ignore'] });
     let buffer = '', done = false;
@@ -836,7 +838,7 @@ async function codexHookTrust(t: Task): Promise<string[]> {
         }
         if (msg.id === 2) {
           const hooks = (msg.result?.data || []).flatMap((row: any) => row.hooks || []);
-          for (const want of codexExpectedHooks(t)) {
+          for (const want of codexExpectedHooks()) {
             const hook = hooks.find((h: any) => h.source === 'sessionFlags' && h.eventName === want.eventName && h.command === want.command);
             if (!hook?.key || !/^sha256:[a-f0-9]{64}$/.test(hook.currentHash || '')) return finish(new Error(`Codex did not report the hash of the Taskboard ${want.eventName} hook.`));
             try { workspaceTrust.trustCodexHook(t, hook.key, hook.currentHash); }
@@ -857,7 +859,7 @@ export function codexFlags(t: Pick<Task, 'role'>): string[] {
     '-c', 'tui.notifications=["approval-requested"]',
     '-c', 'tui.notification_method="bel"',
     '-c', codexHookSetting(),
-    ...codexControllerHookSettings(t).flatMap(x => ['-c', x]),
+    ...codexControllerHookSettings().flatMap(x => ['-c', x]),
     // Codex shows "Update available" at start, and its default answer "Update now" runs an installer; Enter from
     // tb send chose it once. Taskboard does not update Codex.
     '-c', 'check_for_update_on_startup=false',

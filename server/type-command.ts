@@ -153,6 +153,15 @@ export function attachedMedia(screen: string, agent: PromptAgent): boolean {
   for (let i = span.top - 1; i >= 0; i--) if (lines[i].trim()) return /📎\s*\d+\s+media attached/.test(lines[i]);
   return false;
 }
+// Claude Code 2.1.346 shows "draft stashed" in the row above the input box while it keeps a draft that ctrl+s set aside.
+export function draftStashed(screen: string, agent: PromptAgent): boolean {
+  if (agent !== 'claude') return false;
+  const lines = plainText(inputScreen(screen)).replace(/\s+$/, '').split('\n');
+  const span = boxSpan(lines);
+  if (!span) return false;
+  for (let i = span.top - 1; i >= 0 && i >= span.top - 3; i--) if (lines[i].trim()) return /(?:^|\s{2,}|·\s*)draft stashed\s*$/.test(lines[i]);
+  return false;
+}
 // True when the box is empty: no question, and the box row has no text or only a hint.
 export const readyForInput = (screen: string, agent: PromptAgent = 'claude') => boxState(screen, agent) === 'empty';
 

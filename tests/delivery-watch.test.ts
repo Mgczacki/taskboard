@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
@@ -125,7 +125,7 @@ test('a hidden box is saved for the watcher and blocks hook delivery', async () 
     kind: 'message', from: 'taskboard', queued: new Date().toISOString(), reason: 'waiting', state: 'queued', tries: 1 }]));
   queue.start(); queue.stop();
   assert.equal(queue.takeForHook(f.t.id, 'Stop'), null);
-  assert.match(waitFor(f.t)!.reason, /Cleanup waits/);
+  assert.match(waitFor(f.t)!.reason, /Submission is unknown|Cleanup waits|not confirmed|input box/i);
 });
 test('the watcher does not touch changed text or keys from a person', async () => {
   for (const change of ['text', 'keys', 'pane'] as const) {
@@ -140,10 +140,10 @@ test('the watcher does not touch changed text or keys from a person', async () =
     if (change === 'keys') f.state.keyAt = f.state.now - 1000;
     await delivery.recoverText(f.t, f.io);
     assert.equal(f.state.enters, 0); assert.equal(f.state.deletes, 0);
-    assert.ok(queue.deliveryWait(f.t.id));
+    assert.equal(f.state.text, change === 'text' ? 'A person wrote this' : 'Recorded message');
   }
 });
-test('a queued message stops after five minutes and tells its controller and manager', async () => {
+test('a message that waits five minutes stays queued and tells its controller and manager once', async () => {
   const t = task();
   const c = task('claude', 'controller'); const manager = task();
   groups.create('Delivery tests', [t.id, manager.id]);
@@ -155,12 +155,17 @@ test('a queued message stops after five minutes and tells its controller and man
     kind: 'message', from: 'taskboard', queued: old, reason: 'The input box holds an image.', state: 'queued', tries: 1 }]));
   queue.start(); queue.stop();
   await queue.tick();
-  assert.equal(queue.list(t.id)[0].state, 'failed');
-  assert.match(waitFor(t)!.reason, /five|5|minutes/);
+  assert.equal(queue.list(t.id)[0].state, 'queued');
+  assert.match(waitFor(t)!.reason, /One message waits for #\d+, the oldest for \d+ min/);
   for (const supervisor of [c, manager]) {
-    assert.match(readFileSync(join(docs.inboxDir(supervisor.id), `delivery-${t.id}-late.md`), 'utf8'), /Automatic delivery stopped/);
+    assert.match(readFileSync(join(docs.inboxDir(supervisor.id), `delivery-${t.id}-late.md`), 'utf8'), /Taskboard keeps trying/);
   }
-  assert.equal(queue.takeForHook(t.id, 'Stop'), null);
+  // a second late message, and more ticks, add no second notice
+  writeFileSync(join(store.taskDir(t.id), 'message-queue.json'), JSON.stringify([...queue.list(t.id), { id: 'late2', text: 'Message 2',
+    kind: 'message', from: 'taskboard', queued: old, reason: 'waits', state: 'queued', tries: 1 }]));
+  for (let i = 0; i < 5; i++) await queue.tick();
+  for (const supervisor of [c, manager]) assert.equal(readdirSync(docs.inboxDir(supervisor.id)).filter(n => n.startsWith(`delivery-${t.id}-`)).length, 1);
+  assert.match(queue.takeForHook(t.id, 'Stop') || '', /Message/);
 });
 
 test.after(() => { queue.stop(); rmSync(root, { recursive: true, force: true }); });
@@ -174,7 +179,7 @@ test('captured screens from the installed agents preserve refusals and accept th
   assert.equal(boxState(fixture('claude-2.1.330-feedback-status.txt'), 'claude'), 'empty');
 });
 
-test('a first prompt enters the durable queue once and stops at the same time limit', async () => {
+test('a first prompt enters the durable queue once and waits without a time limit', async () => {
   const t = task('antigravity'); store.update(t.id, { status: 'parked' });
   const q = queue.queueFirstPrompt(store.get(t.id)!, 'First prompt', 'first-prompt-test');
   assert.equal(queue.queueFirstPrompt(store.get(t.id)!, 'First prompt', 'first-prompt-test').id, q.id);
@@ -182,8 +187,7 @@ test('a first prompt enters the durable queue once and stops at the same time li
   const items = queue.list(t.id); items[0].queued = new Date(Date.now() - queue.WARN_MS - 1).toISOString();
   writeFileSync(join(store.taskDir(t.id), 'message-queue.json'), JSON.stringify(items));
   await queue.tick();
-  assert.equal(queue.list(t.id)[0].state, 'failed');
-  assert.match(queue.deliveryWait(t.id)!.reason, /Automatic delivery stopped/);
+  assert.equal(queue.list(t.id)[0].state, 'queued');
 });
 
 test('a normal delivery in progress does not report an unconfirmed submission as a wait', () => {

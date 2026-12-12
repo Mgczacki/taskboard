@@ -25,6 +25,10 @@
 //   full, without the "!" of shell mode) and puts the file back in the box; "!" in an empty box starts shell mode, and
 //   Backspace in an empty shell box ends it. fake-state.json media: n shows "▸ 📎 n media attached" above the box, and
 //   panel: a row shows a panel of background commands between rules below the box.
+// - Claude Code mode: ctrl+s stashes the draft and shows "draft stashed"; ctrl+s in an empty box, or a submit, puts it
+//   back (observed in 2.1.346). FAKE_NO_STASH=1 ignores ctrl+s, as an older version.
+// - Codex mode: ctrl+c moves a draft into the history, and Up walks back through it (observed in 0.172.0). ctrl+c in an
+//   empty box stops the turn of the real Codex, so it is recorded as CTRL_C_IN_EMPTY_BOX.
 const fs = require('node:fs'), path = require('node:path');
 const agent = process.env.FAKE_AGENT || path.basename(process.argv[1]).replace(/^agy$/, 'antigravity');
 const dir = process.env.TASK_DIR || process.cwd();
@@ -62,6 +66,7 @@ let burst = null, burstTimer = null, pasting = null, pastes = 0, history = [];
 let dialog = process.env.TEST_QUESTION === '1' ? 'trust' : null;
 let droppedEnters = Number(process.env.FAKE_DROP_ENTERS || 0);
 let state = {}, queued = [];
+let stash = null, drafts = [], at = 0; // Claude Code's stashed draft; Codex's prompt history and the place in it
 const stateFile = path.join(dir, 'fake-state.json');
 setInterval(() => {
   let next = {}; try { next = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { /* none */ }
@@ -120,14 +125,18 @@ function draw() {
     const upper = state.name ? '\x1b[38;5;244m' + '─'.repeat(60) + ` ${state.name} ─` + '\x1b[39m' : rule;
     const media = state.media ? [`  ▸ 📎 ${state.media} media attached  (ctrl+o to expand)`] : [];
     const panel = state.panel ? [`  ● ${state.panel}`, rule] : [];
-    lines = agent === 'codex' ? ['OpenAI Codex (fake)', '', ...past, ...above, '', ...box, '', '  ? for shortcuts'] : ['Fake agent', ...past, ...above, ...media, upper, ...box, rule, ...panel, ...(state.footer || []), state.busy ? '  ⏸ manual mode on · esc to interrupt' : '  ? for shortcuts'];
+    lines = agent === 'codex' ? ['OpenAI Codex (fake)', '', ...past, ...above, '', ...box, '', '  ? for shortcuts'] : ['Fake agent', ...past, ...above, ...media, ...(stash ? [' '.repeat(60) + 'draft stashed'] : []), upper, ...box, rule, ...panel, ...(state.footer || []), state.busy ? '  ⏸ manual mode on · esc to interrupt' : '  ? for shortcuts'];
   }
   process.stdout.write('\x1b[2J\x1b[H' + lines.join('\r\n'));
-  fs.writeFileSync(path.join(dir, 'box.json'), JSON.stringify({ text: fullText(), shown: boxText() }));
+  const f = path.join(dir, 'box.json'); // a test never reads a half written file
+  fs.writeFileSync(f + '.new', JSON.stringify({ text: fullText(), shown: boxText() })); fs.renameSync(f + '.new', f);
 }
 process.stdout.on('resize', () => draw());
 function submit() {
-  const text = (shell ? '!' : '') + fullText(); parts.length = 0; shell = false;
+  const text = (shell ? '!' : '') + fullText();
+  if (text) { drafts.push(parts.slice()); at = drafts.length; }
+  parts.length = 0; shell = false;
+  if (stash) { parts.push(...stash); stash = null; }
   if (state.busy && text) { queued.push(text); return draw(); }
   if (text) { record({ text, ...(state.media ? { media: state.media } : {}) }); history.push(text); }
   draw();
@@ -153,6 +162,19 @@ function key(ch) {
     else if (p) { p.text = p.text.slice(0, -1); p.shown = p.shown.slice(0, -1); if (!p.text) parts.pop(); }
     return draw();
   }
+  if (ch === '\x13' && agent === 'claude' && process.env.FAKE_NO_STASH !== '1') {
+    if (parts.length) stash = parts.splice(0); else if (stash) { parts.push(...stash); stash = null; }
+    return draw();
+  }
+  if (ch === '\x03' && agent === 'codex') {
+    if (!parts.length) record({ text: 'CTRL_C_IN_EMPTY_BOX' });
+    else { drafts.push(parts.splice(0)); at = drafts.length; }
+    return draw();
+  }
+  if (ch === 'UP') {
+    if (agent === 'codex' && at > 0) { parts.length = 0; parts.push(...drafts[--at]); }
+    return draw();
+  }
   if (ch === '\x15') { parts.length = 0; return draw(); }
   if (ch === '\x07' && agent === 'antigravity') return editor();
   if (ch === '!' && agent === 'antigravity' && !parts.length && !shell) { shell = true; return draw(); }
@@ -165,7 +187,8 @@ process.stdin.on('data', chunk => {
   fs.appendFileSync(path.join(dir, 'input.txt'), chunk);
   const s = chunk.toString('utf8');
   // keys such as Backspace (DEL) and Delete are not text: the real Codex 0.160.0 applies them one by one
-  const printable = s.replace(/\x1b\[[0-9;?]*[~A-Za-z]/g, '').replace(/[\x00-\x1f\x7f]/g, '').length;
+  // a read can end inside the escape code of a key; the rest comes with the next read (esc holds the start)
+  const printable = (esc + s).replace(/\x1b(?:\[[0-9;?]*)?$/, '').replace(/\x1b\[[0-9;?]*[~A-Za-z]/g, '').replace(/[\x00-\x1f\x7f]/g, '').length;
   // Codex: several characters in one read start a burst that the following reads join
   if (agent === 'codex' && burst === null && pasting === null && !dialog && printable > 1 && !s.includes('\x1b[200~')) { burst = ''; }
   for (const ch of s) {
@@ -173,7 +196,7 @@ process.stdin.on('data', chunk => {
       esc += ch;
       if (esc === '\x1b[200~') { pasting = ''; esc = ''; }
       else if (esc === '\x1b[201~') { add(pasting.replace(/\r\n?/g, '\n'), true); pasting = null; esc = ''; draw(); }
-      else if (esc.length > 1 && /[~A-Za-z]$/.test(esc.slice(1)) && esc !== '\x1b[') { esc = ''; }
+      else if (esc.length > 1 && /[~A-Za-z]$/.test(esc.slice(1)) && esc !== '\x1b[') { const up = esc === '\x1b[A'; esc = ''; if (up && pasting === null) key('UP'); }
       else if (esc.length === 1) { setTimeout(() => { if (esc === '\x1b') { esc = ''; key('\x1b'); } }, 30); }
       continue;
     }

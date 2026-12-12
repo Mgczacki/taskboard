@@ -57,7 +57,10 @@ test('a new task session receives the current task rules for each agent', () => 
 
   const codex = agents.command(task('codex', 902), 'Do the work.', false);
   const dev = codex.find(a => a.startsWith('developer_instructions='))!;
-  assert.match(JSON.parse(dev.slice('developer_instructions='.length)), /RULE-ALPHA/);
+  // the Codex command also holds its hooks, so with a long folder path the rules go in a copy that the text names
+  const codexText = JSON.parse(dev.slice('developer_instructions='.length)) as string;
+  if (/rules for every task session are in/.test(codexText)) assert.match(readFileSync(join(store.taskDir('rules-codex'), 'rules.md'), 'utf8'), /RULE-ALPHA/);
+  else assert.match(codexText, /RULE-ALPHA/);
 
   const agy = task('antigravity', 903);
   const agyCmd = agents.command(agy, 'Do the work.', false);

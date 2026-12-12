@@ -67,7 +67,7 @@ function brief(id: string, before: { manager?: string; preset: string }) {
     const preset = PRESETS[presetOf(g)].name;
     const first = before.manager === g.manager ? `Your preset in group ${g.name} is now ${preset}.` : `You now manage group ${g.name}. Your preset is ${preset}.`;
     void messageQueue.send(manager, `${first} Read ${file} before you direct work. It says how to report to the user and what you may do without asking.`,
-      { from: 'taskboard', kind: 'message', holdWhenParked: true, queueOnError: true }).catch(e => console.error('manager briefing', e));
+      { from: 'taskboard', kind: 'message', holdWhenParked: true }).catch(e => console.error('manager briefing', e));
   } catch (e) { console.error('manager briefing', e); }
 }
 
@@ -92,7 +92,7 @@ function groupChanged() {
     if (before.manager && before.manager !== now.manager) {
       const previous = store.get(before.manager);
       if (previous) void messageQueue.send(previous, `You no longer manage group ${before.name}. Read tb board "${before.name}" for its current manager and tasks.`,
-        { from: 'taskboard', kind: 'message', holdWhenParked: true, queueOnError: true }).catch(e => console.error('manager role notice', e));
+        { from: 'taskboard', kind: 'message', holdWhenParked: true }).catch(e => console.error('manager role notice', e));
     }
     const kept = queue.filter(event => event.group !== id);
     queue.splice(0, queue.length, ...kept);
@@ -132,7 +132,7 @@ async function flushOnce(group: string) {
   if (!queue.some(x => x.group === group)) return;
   queue.splice(0, queue.length, ...queue.filter(x => x.group !== group)); save();
   if (!events.length) return;
-  const pending = messageQueue.list(manager.id).filter(q => q.state === 'queued' && q.from === 'taskboard' &&
+  const pending = messageQueue.list(manager.id).filter(q => q.state === 'queued' && !q.unconfirmed && q.from === 'taskboard' &&
     q.text.startsWith('[Taskboard event digest, ') && q.text.includes(`, group ${g.name}, `));
   const previous = pending.flatMap(q => q.text.split('\n').slice(1).join('\n').split('\nCurrent group:\n')[0].split('\nNo next step:\n')[0].split('\nBoard: ')[0].split('\n'));
   const lines = [...new Set([...previous, ...events.map(x => x.task === 'taskboard' ? `- group: ${x.text}` : `- #${store.get(x.task)?.num || x.task} ${x.kind}: ${x.text}`)])];
@@ -154,7 +154,7 @@ async function flushOnce(group: string) {
       if (!messageQueue.replaceQueuedNotice(manager.id, pending.map(q => q.id), digest)) throw new Error('The manager digest waits for the active delivery to end.');
       return;
     }
-    const result = await messageQueue.send(manager, digest, { from: 'taskboard', kind: 'message', holdWhenParked: true, queueOnError: true });
+    const result = await messageQueue.send(manager, digest, { from: 'taskboard', kind: 'message', holdWhenParked: true });
     if (result.state === 'failed' && !result.id) throw new Error(result.reason || 'The manager message was not queued.');
   }
   catch (e) { queue.unshift(...events); save(); schedule(group); console.error('manager event delivery', e); }

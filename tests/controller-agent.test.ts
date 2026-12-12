@@ -113,7 +113,7 @@ test('Codex: --dangerously-bypass-approvals-and-sandbox replaces the approval an
   skip('codex', false);
   // a Codex task gets the guard only, and its instructions as developer_instructions
   const task = agents.command({ ...ctl('codex'), id: 'codex-task-9', num: 9, role: undefined }, 'Hello', false);
-  assert.ok(!task.some(x => x.includes('codex-hook.mjs')));
+  assert.ok(task.some(x => x.includes('codex-hook.mjs')));
   assert.ok(!task.includes('--dangerously-bypass-approvals-and-sandbox'));
   assert.ok(task.some(x => x.startsWith('developer_instructions=')));
   const browserArgs = task.find(x => x.startsWith('mcp_servers.task_browser.args='));

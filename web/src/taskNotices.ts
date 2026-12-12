@@ -60,16 +60,16 @@ export function taskNotices({ t, pending = [], approvals = [], closed = [], erro
   // queued and failed messages: one item for each state, kind and sender
   const groups = new Map<string, QueuedMessage[]>();
   for (const q of t.queue || []) {
-    const state = q.kind === 'inbox' ? 'inbox' : q.state === 'failed' ? 'failed' : q.late ? 'late' : 'queued';
+    const state = q.kind === 'inbox' ? 'inbox' : q.state === 'failed' ? 'failed' : q.unconfirmed ? 'unconfirmed' : q.late ? 'late' : 'queued';
     const k = `${state}|${q.kind}|${q.from}`;
     groups.set(k, [...(groups.get(k) || []), q]);
   }
   for (const [k, list] of groups) {
     const [state] = k.split('|'), q = list[0], n = list.length;
     const times = n > 1 ? ` ×${n}` : '';
-    const head = state === 'failed' ? 'Not delivered' : state === 'late' ? `Not delivered after ${ageOf(q.queued, now)}` : state === 'inbox' ? 'Inbox file not told yet' : 'Queued';
+    const head = state === 'failed' ? 'Not delivered' : state === 'unconfirmed' ? 'Delivery not confirmed' : state === 'late' ? `Not delivered after ${ageOf(q.queued, now)}` : state === 'inbox' ? 'Inbox file not told yet' : 'Queued';
     out.push({
-      key: `q:${k}`, kind: state === 'inbox' ? 'inbox' : 'message', level: state === 'failed' ? 'error' : state === 'late' ? 'warn' : 'info',
+      key: `q:${k}`, kind: state === 'inbox' ? 'inbox' : 'message', level: state === 'failed' ? 'error' : state === 'late' || state === 'unconfirmed' ? 'warn' : 'info',
       title: `${head}${times} · ${state === 'inbox' ? 'from Taskboard' : `${WHAT[q.kind]} from ${q.from}`}`,
       reason: oneLine(queueReason(list[n - 1])),
       full: list.map(x => `${clock(x.queued)} · ${queueReason(x)}${x.text ? `\nStart of the message: ${oneLine(x.text).slice(0, 200)}` : ''}`).join('\n\n'),
