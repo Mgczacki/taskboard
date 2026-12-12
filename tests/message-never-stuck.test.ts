@@ -336,3 +336,19 @@ test('a leftover of Taskboard goes away without a new message, and a paste of a 
     assert.deepEqual([...submitted(t), ...submitted(p)], []);
   } finally { await tmux.killSession(t.session); await tmux.killSession(p.session); }
 });
+test('kind 4, claude: a session title that fills the rule above the box does not hide the box', { timeout: 60000 }, async () => {
+  const t = await live('claude');
+  try {
+    await setState(t, { title: ' New file in your Taskboard inbox. Read it before continuing if relevant: - /Users/x/t (Br… ─' });
+    assert.equal((await send(t, 'Message under a long title.')).state, 'delivered');
+    assert.deepEqual(submitted(t), ['Message under a long title.']);
+  } finally { await tmux.killSession(t.session); }
+});
+test('kind 4, claude: a list of background agents below the box does not hide the box', { timeout: 60000 }, async () => {
+  const t = await live('claude');
+  try {
+    await setState(t, { footer: ['  Opus 5.5 · 5h – · week 64%', '  ⏵⏵ auto mode on · 4 background tasks · ↓ to manage', '', '  ⏺ main', ...Array.from({ length: 5 }, (_, i) => `  ◯ general-purpose  Helper ${i}`)] });
+    assert.equal((await send(t, 'Message with helpers.')).state, 'delivered');
+    assert.deepEqual(submitted(t), ['Message with helpers.']);
+  } finally { await tmux.killSession(t.session); }
+});

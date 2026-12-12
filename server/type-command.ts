@@ -33,7 +33,10 @@ export function commandError(command: unknown): string | null {
 export type PromptAgent = 'claude' | 'codex' | 'antigravity';
 export const MARK: Record<PromptAgent, RegExp> = { claude: /^❯(?:\s|$)/, antigravity: /^>(?:\s|$)/, codex: /^›(?:\s|$)/ };
 const FOOTER_ROWS = 4; // at most this many rows with text below the box (status rows)
-const below = (lines: string[], from: number) => lines.slice(from).filter(l => l.trim()).length;
+// Claude Code 2.1.346 lists its background agents below the status rows, one row each: "  ⏺ main", "  ◯ general-purpose
+// Running the tests" (task 280 on 2026-12-12). These rows do not count, so a session with helpers keeps its box.
+const AGENT_ROW = /^ {2}[⏺◯●○◉] \S/;
+const below = (lines: string[], from: number) => lines.slice(from).filter(l => l.trim() && !AGENT_ROW.test(l)).length;
 
 // Remove only notices with no answer controls. Keep permission and update choice dialogs.
 export function inputScreen(screen: string): string {
@@ -86,7 +89,10 @@ export function boxRows(screen: string, agent: PromptAgent = 'claude'): string[]
 const PANEL_ROWS = 12;
 const PROMPT_ROW = /^[❯>!](?:\s|$)/;
 function boxSpan(lines: string[]): { top: number; bottom: number } | null {
-  const rules = lines.flatMap((l, i) => RULE.test(l) ? [i] : []);
+  // Claude Code puts the session title in the upper rule. A title as long as the pane is wide leaves only the last "─"
+  // (task 117 on 2026-12-12), so such a row counts when the prompt row follows it and a full rule ends the box.
+  const titled = (i: number) => /\S ─\s*$/.test(lines[i]) && PROMPT_ROW.test(lines[i + 1] || '') && lines.slice(i + 2).some(l => RULE.test(l));
+  const rules = lines.flatMap((l, i) => RULE.test(l) || titled(i) ? [i] : []);
   if (rules.length < 2) return null;
   const last = rules.length - 1;
   const fits = (k: number) => rules[k] - rules[k - 1] >= 2;

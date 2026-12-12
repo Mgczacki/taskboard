@@ -123,7 +123,8 @@ function draw() {
     // Claude Code draws its rules grey ("ESC[38;5;244m"), so a screen with colors always has escape codes
     const rule = '\x1b[38;5;244m' + RULE + '\x1b[39m';
     // claude --name draws the session name in the upper rule (Claude Code 2.1.288, observed on the controller)
-    const upper = state.name ? '\x1b[38;5;244m' + '─'.repeat(60) + ` ${state.name} ─` + '\x1b[39m' : rule;
+    // title: the whole upper rule, for a session title as long as the pane is wide (Claude Code 2.1.346)
+    const upper = state.title ? '\x1b[38;5;244m' + state.title + '\x1b[39m' : state.name ? '\x1b[38;5;244m' + '─'.repeat(60) + ` ${state.name} ─` + '\x1b[39m' : rule;
     const media = state.media ? [`  ▸ 📎 ${state.media} media attached  (ctrl+o to expand)`] : [];
     const panel = state.panel ? [`  ● ${state.panel}`, rule] : [];
     lines = agent === 'codex' ? ['OpenAI Codex (fake)', '', ...past, ...above, '', ...box, '', '  ? for shortcuts'] : ['Fake agent', ...past, ...above, ...media, ...(stash ? [' '.repeat(60) + 'draft stashed'] : []), upper, ...box, rule, ...panel, ...(state.footer || []), state.busy ? '  ⏸ manual mode on · esc to interrupt' : '  ? for shortcuts'];
