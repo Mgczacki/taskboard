@@ -134,6 +134,10 @@ test('failure 2: a Codex task with a 7,000 character prompt in a worktree starts
     const old = tmux.newSessionArgs('old-158', t.cwd, agents.baseEnv(t), agents.command(t, prompt, false));
     assert.ok(tmux.commandBytes(old) > 16364, `old command has ${tmux.commandBytes(old)} bytes`);
     await assert.rejects(tmux.tmux(...old), /command too long/);
+    writeFileSync(join(store.taskDir(t.id), 'fake-state.json'), JSON.stringify({ codexRules: true }));
+    await waitFor(async () => /─\n› Ask Codex to do anything\n─/.test(await tmux.capture(t.session, 0)), {
+      description: 'Codex to draw the input box with both rules',
+    });
     await waitFor(async () => {
       if (!agents.pendingPrompt.has(t.id)) return true;
       await agents.typePendingPrompt(store.get(t.id)!, await tmux.capture(t.session, 0));

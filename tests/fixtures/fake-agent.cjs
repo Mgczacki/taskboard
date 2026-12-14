@@ -18,6 +18,7 @@
 //   history: rows of earlier output above the box. notice: a background task notice above the box.
 //   name: the session name in the upper rule, as claude --name draws it. footer: rows below the box (a status line).
 //   drawing: only the history rows and no box, as a screen that the agent has not finished drawing.
+//   codexRules: Codex 0.177.4 puts a rule above and below the input box.
 //   An empty box shows its hint dim (SGR 2), as Claude Code and Codex do: Claude Code "Try ..." when hint is set, Codex
 //   "Ask Codex to do anything".
 // - Antigravity mode acts like Antigravity CLI 1.5.27 (observed on 2026-12-09): a paste over FAKE_AGY_PASTE characters
@@ -127,7 +128,10 @@ function draw() {
     const upper = state.title ? '\x1b[38;5;244m' + state.title + '\x1b[39m' : state.name ? '\x1b[38;5;244m' + '─'.repeat(60) + ` ${state.name} ─` + '\x1b[39m' : rule;
     const media = state.media ? [`  ▸ 📎 ${state.media} media attached  (ctrl+o to expand)`] : [];
     const panel = state.panel ? [`  ● ${state.panel}`, rule] : [];
-    lines = agent === 'codex' ? ['OpenAI Codex (fake)', '', ...past, ...above, '', ...box, '', '  ? for shortcuts'] : ['Fake agent', ...past, ...above, ...media, ...(stash ? [' '.repeat(60) + 'draft stashed'] : []), upper, ...box, rule, ...panel, ...(state.footer || []), state.busy ? '  ⏸ manual mode on · esc to interrupt' : '  ? for shortcuts'];
+    if (agent === 'codex') {
+      const input = state.codexRules ? [rule, ...box, rule, '  GPT-6.3-Astra persistent · ~/project'] : [...box, ''];
+      lines = ['OpenAI Codex (fake)', '', ...past, ...above, '', ...input, '  ? for shortcuts'];
+    } else lines = ['Fake agent', ...past, ...above, ...media, ...(stash ? [' '.repeat(60) + 'draft stashed'] : []), upper, ...box, rule, ...panel, ...(state.footer || []), state.busy ? '  ⏸ manual mode on · esc to interrupt' : '  ? for shortcuts'];
   }
   process.stdout.write('\x1b[2J\x1b[H' + lines.join('\r\n'));
   const f = path.join(dir, 'box.json'); // a test never reads a half written file
