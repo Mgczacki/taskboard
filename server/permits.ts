@@ -264,22 +264,24 @@ function risk(argv: string[], cwd: string, task: Task, network: boolean): string
   if (!/^(pwd|rg|ls|cat|head|tail|wc|echo|true|false|test|stat)$/.test(bin)) flags.push('Writes in task paths');
   return flags;
 }
-function scriptHash(argv: string[], cwd: string, roots: string[], otherWorktrees: ReturnType<typeof taskWorktrees>, localScript = false): string | undefined {
+function scriptHash(argv: string[], cwd: string, roots: string[], otherWorktrees: ReturnType<typeof taskWorktrees>, taskId: string, localScript = false): string | undefined {
   const bin = argv[0].split('/').pop() || '';
   const name = /^(bash|sh|zsh|python|python3|node)$/.test(bin) ? argv[1] : /\.(sh|py|js|mjs)$/.test(argv[0]) ? argv[0] : undefined;
   if (!name || name.startsWith('-')) return;
   const target = isAbsolute(name) ? name : join(cwd, name);
-  try {
-    const real = realpathSync(target);
-    if (!roots.some(root => inside(root, real))) throw new Error('The script file is outside this task.');
-    const content = readFileSync(real);
-    if (localScript) return createHash('sha256').update(content).digest('hex');
-    const paths = bin === 'node' || /\.(mjs|cjs|js)$/.test(real) ? inspectJavaScript(content.toString('utf8'), cwd)
-      : /^python[0-9.]*$/.test(bin) || /\.py$/.test(real) ? inspectPython(content.toString('utf8'), cwd) : inspectShell(content.toString('utf8'), cwd);
+  const missing = 'The script file must exist when you request the permit.';
+  let real: string, content: Buffer;
+  try { real = realpathSync(target); } catch { throw new Error(missing); }
+  if (!roots.some(root => inside(root, real))) throw new Error('The script file is outside this task.');
+  try { content = readFileSync(real); } catch { throw new Error(missing); }
+  if (!localScript) {
+    const inspect = bin === 'node' || /\.(mjs|cjs|js)$/.test(real) ? inspectJavaScript
+      : /^python[0-9.]*$/.test(bin) || /\.py$/.test(real) ? inspectPython : inspectShell;
+    // Check the current task mode both at request time and before execution.
+    const paths = inspect(content.toString('utf8'), cwd, urgent.active(taskId));
     checkWorktreeAccess(paths, dirname(real), otherWorktrees);
-    return createHash('sha256').update(content).digest('hex');
   }
-  catch (e) { if (e instanceof Error && /outside this task|GitHub write|another task worktree|protected Taskboard operation|local-script/.test(e.message)) throw e; throw new Error('The script file must exist when you request the permit.'); }
+  return createHash('sha256').update(content).digest('hex');
 }
 // Resolve an existing parent as well, so a new output file below a symlink gets the same check.
 function realTarget(path: string): string {
@@ -368,7 +370,7 @@ function validateSteps(task: Task, inputs: StepInput[], externalRequest = false)
       if (input.network || settings.env || settings.unsetEnv) throw new Error('Local scripts cannot use network access or environment settings.');
       localScriptExecution(argv, cwd, ownTaskFolder);
     }
-    return { ...settings, ...(settings.env ? { envPaths } : {}), ...(input.localScript ? { localScript: true } : {}), cwd, timeoutSeconds, network: input.network === true, scriptHash: scriptHash(argv, cwd, [...roots, cwd], otherWorktrees, input.localScript), state: 'pending' as const };
+    return { ...settings, ...(settings.env ? { envPaths } : {}), ...(input.localScript ? { localScript: true } : {}), cwd, timeoutSeconds, network: input.network === true, scriptHash: scriptHash(argv, cwd, [...roots, cwd], otherWorktrees, task.id, input.localScript), state: 'pending' as const };
   });
   if (steps.reduce((sum, s) => sum + s.timeoutSeconds, 0) > 300) throw new Error('The sequence exceeds five minutes.');
   return { steps, riskFlags: [...new Set(steps.flatMap(s => risk(s.argv, s.cwd, task, s.network)))] };

@@ -46,7 +46,11 @@ function javascriptCalls(source) {
         else if (['exec', 'execSync'].includes(name)) calls.push(...commandCalls(first.value));
         else if (!values[1] || values[1].type === 'ArrayExpression' && values[1].elements.every(a => a?.type === 'Literal' && typeof a.value === 'string'))
           calls.push([first.value, ...(values[1]?.elements.map(a => a.value) || [])]);
-        else calls.push(['unclassified-code']);
+        else {
+          calls.push(['unclassified-code']);
+          if (values[1].type === 'ArrayExpression')
+            calls.push([first.value, ...values[1].elements.map(a => a?.type === 'Literal' && typeof a.value === 'string' ? a.value : '<dynamic>')]);
+        }
       }
       if (name === 'kill' && node.callee.object?.name === 'process')
         calls.push(['kill', first?.type === 'Literal' ? String(first.value) : '<dynamic>']);
@@ -69,8 +73,26 @@ export function commandWords(source) {
   let i = 0, hasInputOperator = false;
   function scan(end = '') {
     let words = [], word = '', active = false, quote = '', receivesInput = false;
+    const variables = new Map();
+    let arrayName = '';
     const flushWord = () => { if (active) words.push(word); word = ''; active = false; };
-    const flushCommand = () => { flushWord(); if (words.length) { commands.push(words); if (receivesInput) inputCommands.push({ words }); } words = []; receivesInput = false; };
+    const flushCommand = () => {
+      flushWord();
+      if (words.length) {
+        commands.push(words);
+        if (receivesInput) inputCommands.push({ words });
+        // Keep the unknown call. Also check a command name that the script assigns directly.
+        const assign = words.length === 1 && words[0].match(/^([A-Za-z_]\w*)=(.*)$/);
+        if (arrayName) variables.set(arrayName, words);
+        else if (assign) variables.set(assign[1], [assign[2]]);
+        const start = commandStart(words);
+        const ref = words[start]?.match(/^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)(\[@\])?\})$/);
+        const value = ref && variables.get(ref[1] || ref[2]);
+        if (value?.[0] && !/[$`]/.test(value[0]))
+          commands.push([...(ref[3] ? value : [value[0]]), ...words.slice(start + 1)]);
+      }
+      words = []; receivesInput = false; arrayName = '';
+    };
     while (i < source.length) {
       const c = source[i++];
       if (!quote && end && c === end) break;
@@ -135,6 +157,10 @@ export function commandWords(source) {
         continue;
       }
       if (c === '<' || c === '|' && source[i] !== '|' && source[i - 2] !== '|') hasInputOperator = true;
+      if (c === '(' && !words.length && /^[A-Za-z_]\w*=$/.test(word)) {
+        const name = word.slice(0, -1);
+        flushCommand(); arrayName = name; continue;
+      }
       if (/[;&|\n(){}]/.test(c)) { flushCommand(); if (c === '|' && source[i] !== '|' && source[i - 2] !== '|') receivesInput = true; continue; }
       if (c === '<' || c === '>') { flushWord(); if (c === '<') receivesInput = true; if (c === '>') { words.push('>'); if (source[i] === '>') i++; } continue; }
       if (/\s/.test(c)) { flushWord(); continue; }
@@ -306,7 +332,8 @@ export function commandCalls(source) {
     let i = commandStart(words);
     const bin = executableName(words[i++]);
     if (!bin) return;
-    if (bin.startsWith('$') || bin.startsWith('`')) { result.push(['unclassified-code']); return; }
+    // Keep the arguments so the caller can still check paths and output redirects.
+    if (bin.startsWith('$') || bin.startsWith('`')) { result.push(['unclassified-code', ...words.slice(i)]); return; }
     if (bin === 'env') {
       while (words[i]?.startsWith('-')) {
         const option = words[i++];
