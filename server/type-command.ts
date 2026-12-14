@@ -25,10 +25,10 @@ export function commandError(command: unknown): string | null {
   return null;
 }
 
-// Where each agent shows its prompt (observed in Claude Code 2.1.286, Codex 0.158.0 and Antigravity CLI 1.2.14):
+// Where each agent shows its prompt:
 // - Claude Code and Antigravity draw the input box between two horizontal rules. The prompt mark is "❯" or ">".
-// - Codex has no rules. The prompt row starts with "›" in column 0, wrapped rows are indented, and a blank row and
-//   the footer follow. Codex also shows earlier user messages with "›", so the box must be the last thing on screen.
+// - Codex 0.177.4 draws rules above and below the box. Codex 0.158.0 uses a blank row before the footer.
+//   Both show "›" in column 0 for the prompt and for earlier messages. Only the last prompt can take input.
 // All three show "!" in place of the prompt mark in shell mode, and run the text as a shell command on Enter.
 export type PromptAgent = 'claude' | 'codex' | 'antigravity';
 export const MARK: Record<PromptAgent, RegExp> = { claude: /^❯(?:\s|$)/, antigravity: /^>(?:\s|$)/, codex: /^›(?:\s|$)/ };
@@ -59,19 +59,30 @@ export function inputScreen(screen: string): string {
 // The rows of the agent's input box as the plain screen shows them (the first row starts with the prompt mark), or null
 // when the screen does not end with one.
 export function boxRows(screen: string, agent: PromptAgent = 'claude'): string[] | null {
-  const lines = inputScreen(screen).replace(/\s+$/, '').split('\n');
+  const lines = plainText(inputScreen(screen)).trimEnd().split('\n');
+  const range = inputRange(lines, agent);
+  return range && lines.slice(range.start, range.end);
+}
+// Start at the prompt mark. Stop before the lower rule or the blank row before the footer.
+function inputRange(lines: string[], agent: PromptAgent): { start: number; end: number } | null {
   if (agent === 'codex') {
-    let top = -1;
-    for (let i = lines.length - 1; i >= 0; i--) if (/^[›!](?:\s|$)/.test(lines[i])) { top = i; break; }
-    if (top < 0) return null;
-    let end = top + 1;
-    while (end < lines.length && /^ {2}\S/.test(lines[end])) end++;
-    if (end < lines.length && lines[end].trim()) return null; // the box ends with a blank row
-    if (below(lines, end) > FOOTER_ROWS) return null;
-    return lines.slice(top, end);
+    const start = lastIndex(lines, l => /^[›!](?:\s|$)/.test(l));
+    if (start < 0) return null;
+    let end = start + 1;
+    if (start > 0 && RULE.test(lines[start - 1])) {
+      // Blank lines can belong to a draft. Wait for the lower rule before accepting the box.
+      while (end < lines.length && (!lines[end].trim() || lines[end].startsWith('  '))) end++;
+      if (end === lines.length || !RULE.test(lines[end])) return null;
+    } else {
+      while (end < lines.length && /^ {2}\S/.test(lines[end])) end++;
+      if (end < lines.length && lines[end].trim()) return null;
+    }
+    // A rule below the footer can be part of a new box that Codex is still drawing.
+    if (below(lines, end + 1) > FOOTER_ROWS || lines.slice(end + 1).some(l => RULE.test(l))) return null;
+    return { start, end };
   }
   const span = boxSpan(lines);
-  return span ? lines.slice(span.top + 1, span.bottom) : null;
+  return span && { start: span.top + 1, end: span.bottom };
 }
 // The rules above and below the input box of Claude Code or Antigravity, as row indexes. Usually the last two rules.
 // Antigravity 1.5.27 draws a second panel between rules below the box while a background command runs (observed in
@@ -103,9 +114,11 @@ function boxSpan(lines: string[]): { top: number; bottom: number } | null {
   if (bottom - top < 2 || below(lines, rules[last] + 1) > FOOTER_ROWS) return null;
   return { top, bottom };
 }
+const boxText = (rows: string[]) => rows.map(l => l.trim()).join('\n');
 // The text in the agent's input box, its rows trimmed and joined, or null when the screen does not end with one.
 export function inputBox(screen: string, agent: PromptAgent = 'claude'): string | null {
-  return boxRows(screen, agent)?.map(l => l.trim()).join('\n') ?? null;
+  const rows = boxRows(screen, agent);
+  return rows && boxText(rows);
 }
 export const squash = (s: string) => s.replace(/\s+/g, '');
 const lastIndex = (list: string[], test: (s: string) => boolean) => { for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return i; return -1; };
@@ -127,28 +140,21 @@ export function boxState(screen: string, agent: PromptAgent = 'claude', ownText 
   screen = inputScreen(screen);
   const plain = plainText(screen);
   if (agent === 'codex' && (CODEX_QUESTIONS.test(plain) || CODEX_QUESTION_OPEN.test(plain) || CODEX_ASYNC_OPEN.test(plain))) return 'question';
-  const box = inputBox(plain, agent);
+  const lines = plain.trimEnd().split('\n');
+  const range = inputRange(lines, agent);
   const asks = (text: string) => blockingQuestion.test(text) || QUESTION.test(text);
-  if (box === null) return asks(plain.split('\n').filter(l => l.trim()).slice(-15).join('\n')) ? 'question' : 'no-box';
-  // the box and the rows below it: from the box row (Codex) or from the upper of the last two rules
-  const lines = plain.replace(/\s+$/, '').split('\n');
-  // inputBox found a box, so boxSpan finds the same rules here (the screen already went through inputScreen)
-  const span = agent === 'codex' ? null : boxSpan(lines);
-  const from = agent === 'codex' ? lastIndex(lines, l => /^[›!](?:\s|$)/.test(l)) : span!.top;
-  const area = lines.slice(from).join('\n');
-  if (!ownText && asks(area)) return 'question';
+  if (!range) return asks(lines.filter(l => l.trim()).slice(-15).join('\n')) ? 'question' : 'no-box';
+  const box = boxText(lines.slice(range.start, range.end));
+  // Taskboard can quote a question in a message or command. Still check for choices and dialogs below the box.
+  const ours = ownText && (MARK[agent].test(box) || box.startsWith('!'));
+  const from = ours ? range.end + 1 : agent === 'codex' ? range.start : range.start - 1;
+  if (asks(lines.slice(from).join('\n'))) return 'question';
   if (/^\s*[❯>›]\s*\d+\.\s/m.test(box)) return 'question';
-  // Words in ordinary message text are not a dialog. Questions outside the box (below it, also in a panel of
-  // background commands) still block keys.
-  const outside = !MARK[agent].test(box) ? area : agent === 'codex'
-    ? lines.slice(from + (boxRows(plain, agent)?.length || 1)).join('\n')
-    : lines.slice(span!.bottom + 1).join('\n');
-  if (asks(outside)) return 'question';
   // Blank rows after the mark are no draft: there is nothing to keep, and the message can follow them (observed in
   // Antigravity on 2026-12-12: task 68 took no message for hours because of two blank rows).
   if (!MARK[agent].test(box) || (box.includes('\n') && squash(box).length > 1)) return 'draft';
   if (attachedMedia(plain, agent)) return 'draft';
-  return typedText(screen, agent) ? 'draft' : 'empty';
+  return typedText(screen, agent, range.start) ? 'draft' : 'empty';
 }
 // Antigravity 1.5.27 shows an image or file that waits to go with the next message in a row right above the input box,
 // "  ▸ 📎 2 media attached  (ctrl+o to expand)", and the box itself stays empty (observed on 2026-12-09 after a pasted
@@ -183,13 +189,9 @@ export const readyForInput = (screen: string, agent: PromptAgent = 'claude') => 
 // not delete it, and no message reached the task ("could not empty the input box", tasks 6 and 8).
 const ESCAPES = /\x1b\[[0-9;:?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78]/g;
 export const plainText = (screen: string) => screen.replace(ESCAPES, '');
-function typedText(screen: string, agent: PromptAgent): boolean {
+function typedText(screen: string, agent: PromptAgent, start: number): boolean {
   if (!screen.includes('\x1b[')) return false;
-  const rows = screen.replace(/\s+$/, '').split('\n');
-  // the box row: the last row whose plain text starts with the mark
-  const at = lastIndex(rows, r => MARK[agent].test(plainText(r)));
-  if (at < 0) return false;
-  const row = rows[at];
+  const row = screen.split('\n')[start];
   let style: Style = { dim: false, gray: false }, seenMark = false;
   const hint = () => style.dim || (agent === 'antigravity' && style.gray);
   for (const part of row.split(/(\x1b\[[0-9;:]*m)/)) {
@@ -261,7 +263,7 @@ export const showsCommand = (screen: string, command: string, agent: PromptAgent
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 export interface Typed { ran: boolean; message: string }
-export async function typeCommand(t: Task, command: string, io = { tmux: tmux.tmux, capture: (s: string) => tmux.capture(s, 0), wait }): Promise<Typed> {
+export async function typeCommand(t: Task, command: string, io = { tmux: tmux.tmux, capture: tmux.captureStyled, wait }): Promise<Typed> {
   const error = commandError(command);
   if (error) throw new Error(error);
   const agent = t.agent as PromptAgent;
@@ -278,7 +280,11 @@ export async function typeCommand(t: Task, command: string, io = { tmux: tmux.tm
   await io.wait(400);
   for (let i = 0; i < 20; i++) {
     if (i) await io.wait(100);
-    if (showsCommand(await io.capture(t.session), command, agent)) {
+    const screen = await io.capture(t.session);
+    const shown = showsCommand(screen, command, agent);
+    // Codex can open a question while the command stays in the box.
+    if (boxState(screen, agent, shown) === 'question') break;
+    if (shown) {
       await io.tmux('send-keys', '-t', target, 'Enter');
       return { ran: true, message: `Typed "! ${command}" into #${t.num} and pressed Enter.` };
     }

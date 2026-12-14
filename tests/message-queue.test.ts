@@ -286,6 +286,28 @@ test('a small pane that no terminal shows gets a usable size, and a long message
   } finally { await tmux.killSession(t.session); }
 });
 
+test('the queue types a waiting message into idle Codex 0.177.4 without a hook', { timeout: 60000 }, async () => {
+  const t = await liveTask('codex');
+  try {
+    store.update(t.id, { status: 'idle' });
+    fakeState(t, { drawing: true });
+    assert.ok(await until(async () => (await tmux.capture(t.session, 0)).trim() === 'Fake agent'));
+    const text = 'Check the pending changes';
+    const r = await queue.send(t, text, { from: 'controller', kind: 'message' });
+    assert.equal(r.state, 'queued');
+    assert.match(r.reason!, /does not show its input box/);
+    assert.equal(typed(t), '');
+
+    fakeState(t, { codexRules: true });
+    assert.ok(await until(async () => /─\n› Ask Codex to do anything\n─/.test(await tmux.capture(t.session, 0))));
+    await tick();
+    const done = queue.list(t.id).find(q => q.id === r.id)!;
+    assert.equal(done.state, 'delivered', done.reason);
+    assert.equal(done.deliveredBy, 'typed into the input box');
+    assert.deepEqual(submitted(t), [text]);
+  } finally { await tmux.killSession(t.session); }
+});
+
 test('queued messages keep their order, and a new message waits behind them', { timeout: 60000 }, async () => {
   const t = await liveTask('codex');
   try {
