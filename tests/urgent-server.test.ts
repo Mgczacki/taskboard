@@ -111,17 +111,19 @@ test('urgent mode and Permissions approve eligible requests while protected acti
 
     // ---------- 4. in urgent mode: two permits at once, each approved and run without a user decision ----------
     const p1 = await post('/api/permits', { reason: 'check', steps: [{ command: 'true', cwd: w1 }] }, as('t1'));
-    const p2 = await post('/api/permits', { reason: 'check again', steps: [{ command: 'true', cwd: w1 }] }, as('t1'));
-    assert.equal(p1.status, 202, JSON.stringify(p1.data)); assert.equal(p2.status, 202, 'no limit of one pending permit');
+    writeFileSync(join(w1, 'age.sh'), 'K=printf\nage=$(( $(date +%s) - $(date +%s) ))\n$K "%s" "$age" > age.txt\n');
+    const p2 = await post('/api/permits', { reason: 'check again', steps: [{ command: 'bash age.sh', cwd: w1 }] }, as('t1'));
+    assert.equal(p1.status, 202, JSON.stringify(p1.data)); assert.equal(p2.status, 202, JSON.stringify(p2.data));
     for (const p of [p1, p2]) {
       const c = await settled(p.data.permit.approvalId);
       assert.equal(c.state, 'approved', JSON.stringify(c)); assert.equal(c.decidedBy.by, 'urgent');
     }
+    assert.match(readFileSync(join(w1, 'age.txt'), 'utf8'), /^-?\d+$/);
     // An urgent supervised run starts without a dashboard decision.
     const marker = join(w1, 'supervised-result.txt');
-    writeFileSync(join(w1, 'supervised.sh'), 'printf "urgent supervised run\\n" > supervised-result.txt\n');
+    writeFileSync(join(w1, 'run_judge.sh'), 'K=(printf "%s\\n")\n"${K[@]}" "urgent supervised run" > supervised-result.txt\n');
     const run = await post('/api/permits/supervised', {
-      name: 'urgent-check', reason: 'Check urgent supervised execution', command: 'bash supervised.sh',
+      name: 'urgent-check', reason: 'Check urgent supervised execution', command: 'bash run_judge.sh',
       cwd: w1, risk: 'Writes one test file.',
     }, as('t1'));
     assert.equal(run.status, 202, JSON.stringify(run.data));
@@ -162,6 +164,11 @@ test('urgent mode and Permissions approve eligible requests while protected acti
     // ---------- 6. the user turns it off: the limits apply again, and the audit log has each event ----------
     r = await post('/api/tasks/t1/urgent', { on: false, reason: 'done' }, user);
     assert.equal(r.data.off, true); assert.ok(!existsSync(record));
+    const ordinary = await post('/api/permits', { reason: 'Check the same script', steps: [{ command: 'bash run_judge.sh', cwd: w1 }] }, as('t1'));
+    assert.equal(ordinary.status, 400);
+    assert.match(ordinary.data.error, /cannot classify.*Urgent mode is off/);
+    assert.doesNotMatch(ordinary.data.error, /applies in urgent mode|protected Taskboard operation/);
+    writeFileSync(join(w1, 'supervised.sh'), 'printf "ordinary run\\n"\n');
     const p3 = await post('/api/permits/supervised', { name: 'after', reason: 'After urgent mode ends', command: 'bash supervised.sh', cwd: w1, risk: 'Writes one test file.' }, as('t1'));
     assert.equal((await card(p3.data.permit.approvalId)).state, 'pending', 'a card waits again');
     assert.equal((await post('/api/permits', { reason: 'after 2', steps: [{ command: 'true', cwd: w1 }] }, as('t1'))).status, 400);

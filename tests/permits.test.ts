@@ -13,6 +13,7 @@ const store = await import('../server/store.ts');
 const { taskDir } = store;
 const { GUARD_SCRIPT } = await import('../server/config.ts');
 const permits = await import('../server/permits.ts');
+const urgent = await import('../server/urgent.ts');
 const approvals = await import('../server/approvals.ts');
 const machine = await import('../server/machine.ts');
 type Task = import('../server/store.ts').Task;
@@ -108,6 +109,87 @@ test('scripts cannot wrap operations that need their own user decision', () => {
     writeFileSync(join(task.cwd, 'protected.sh'), `${command}\n`);
     assert.throws(() => permits.validate(task, [{ command: 'bash protected.sh' }]), /protected Taskboard operation/, command);
   }
+});
+
+test('only an urgent task can run a script with unknown commands, and each run checks the current mode', async () => {
+  const task = freshTask('urgent-script'), other = freshTask('ordinary-script');
+  const file = join(task.cwd, 'run_judge.sh');
+  const step = { command: 'bash run_judge.sh' };
+  urgent.turnOn(task, 'user', 'Test script permits');
+  try {
+    for (const source of [
+      'K=(printf "%s")\n"${K[@]}" array',
+      'K=(kubectl --context prod)\n"${K[@]}" get pods',
+      'K=printf\n$K variable',
+      'age=$(( $(date +%s) - $(date +%s) ))\nprintf "%s" "$age"',
+      '`printf printf` command',
+    ]) {
+      writeFileSync(file, source);
+      assert.throws(() => permits.validate(other, [step]), /cannot classify/);
+      assert.match(permits.validate(task, [step]).steps[0].scriptHash!, /^[a-f0-9]{64}$/);
+    }
+    const changed = permits.request(task, 'Check the script hash', [step]);
+    writeFileSync(file, 'K=printf\n$K changed');
+    const disabled = permits.request(task, 'Check the current mode', [step]);
+    let ran = false;
+    const execute = async () => { ran = true; return { code: 0, signal: null, output: '' }; };
+    await permits.run(changed, task, 'urgent', '', '', execute);
+    assert.match(changed.error!, /approved steps changed/);
+    urgent.turnOff(task, 'user');
+    await permits.run(disabled, task, 'user', '', '', execute);
+    assert.match(disabled.error!, /cannot classify/);
+    assert.equal(ran, false);
+  } finally { urgent.turnOff(task, 'user'); }
+});
+
+test('urgent permits still inspect protected calls and output paths next to unknown commands', () => {
+  const task = freshTask('urgent-mixed-script');
+  const file = join(task.cwd, 'mixed.sh');
+  const step = { command: 'bash mixed.sh' };
+  const target = join(root, 'tbdir', 'urgent', 'example.json');
+  urgent.turnOn(task, 'user', 'Check protected commands');
+  try {
+    for (const source of [
+      'pnpm release', 'pnpm rollback', 'pnpm stop', 'tb restart', 'node scripts/restart.mjs',
+      'tmux -L taskboard kill-session', 'pkill -f "tsx server/index.ts"', 'kill $(cat ~/.taskboard/server.pid)',
+      'age=$(( $(date +%s) - $(pnpm stop) ))', 'kubectl apply -f prod.yaml', 'git push origin master',
+      'gh pr merge 42', `echo test > ${target}`, `"$K" test > ${target}`,
+      'K=pnpm\n$K stop', 'K=(kubectl --context prod)\n"${K[@]}" apply -f app.yaml',
+      `K=rm\n"$K" ${target}`, `"$K" ${target}`, 'pkill node',
+    ]) {
+      writeFileSync(file, '"${K[@]}" status\n' + source + '\n');
+      assert.throws(() => permits.validate(task, [step]), source.includes('kubectl') ? /Use tb external request/ : /user decision/, source);
+    }
+    assert.throws(() => permits.validate(task, [{ command: 'kubectl apply -f prod.yaml' }]), /Use tb external request/);
+  } finally { urgent.turnOff(task, 'user'); }
+});
+
+test('urgent scripts can construct process commands without hiding known actions in the same file', () => {
+  const task = freshTask('urgent-nested'), other = freshTask('ordinary-nested');
+  urgent.turnOn(task, 'user', 'Check process commands');
+  try {
+    for (const [bin, file, source, blocked] of [
+      ['python3', 'nested.py', 'import subprocess\nsubprocess.run(command)\nsubprocess.run("$K", shell=True)\neval(expression)', [
+        'subprocess.run(["pnpm", "release", flag])', 'subprocess.run("kubectl apply -f prod.yaml", shell=True)',
+        'exec(\'subprocess.run(["pnpm", "stop"])\')', '__import__("os").system("pnpm release")',
+        `open(${JSON.stringify(join(root, 'tbdir', 'file'))}, "w")`,
+      ]],
+      ['node', 'nested.mjs', 'import {execSync, spawnSync} from "node:child_process";\nspawnSync(cmd, args);\nexecSync("$K");\neval(expression);', [
+        'spawnSync("pnpm", ["release", flag]);', 'execSync("kubectl apply -f prod.yaml");', 'process.kill(pid);',
+        'eval("process.kill(pid)");', `new Function('execSync("pnpm release")');`,
+        'import "./scripts/restart.mjs";', 'require("./scripts/stop.mjs");',
+      ]],
+    ] as const) {
+      const step = { command: `${bin} ${file}` };
+      writeFileSync(join(task.cwd, file), source);
+      assert.throws(() => permits.validate(other, [step]), /cannot classify|local-script/);
+      assert.ok(permits.validate(task, [step]).steps[0].scriptHash);
+      for (const operation of blocked) {
+        writeFileSync(join(task.cwd, file), source + '\n' + operation);
+        assert.throws(() => permits.validate(task, [step]), /user decision|separate review/, operation);
+      }
+    }
+  } finally { urgent.turnOff(task, 'user'); }
 });
 
 test('production commands run only through their matching external approval', async () => {
@@ -428,7 +510,6 @@ test('a supervised script starts once only after user approval and keeps its exi
 
 for (const source of ['urgent', 'permissions'] as const) for (const change of ['none', 'script', 'argv', 'folder', 'owner', 'card-owner', 'archived', 'controller'] as const) {
   test(`${source} supervised execution retains checks: ${change}`, async () => {
-    const urgent = await import('../server/urgent.ts');
     const task = freshTask(`${source}-supervised-${change}`);
     const script = `urgent-${change}.sh`;
     writeFileSync(join(task.cwd, script), 'echo original\n');
@@ -629,6 +710,11 @@ test('a safe step can run when the task folder contains another task worktree', 
   assert.throws(() => permits.validate(task, [{ command: `bash ${join(other, 'read.sh')}`, cwd: safe }]), /command accesses another task worktree/);
   writeFileSync(join(safe, 'read.sh'), `cat ${join(other, 'data')}\n`);
   assert.throws(() => permits.validate(task, [{ command: 'bash read.sh', cwd: safe }]), /command accesses another task worktree/);
+  urgent.turnOn(task, 'user', 'Check a path after an unknown command');
+  try {
+    writeFileSync(join(safe, 'read.sh'), `"$K" ${join(other, 'data')}\n`);
+    assert.throws(() => permits.validate(task, [{ command: 'bash read.sh', cwd: safe }]), /command accesses another task worktree/);
+  } finally { urgent.turnOff(task, 'user'); }
   assert.throws(() => permits.validate(task, [{ command: `bash -c 'cat ${join(other, 'data')}'`, cwd: safe }]), /Put interpreter code in a script file/);
 });
 

@@ -61,6 +61,11 @@ test('urgent mode permits local Git writes and keeps protected commands blocked'
     writeFileSync(join(dir, 'urgent', 'task-9.json'), JSON.stringify({ taskId: 'task-9', taskNum: 9, by: 'user', reason: 'outage', startedAt: '2026-10-09T00:00:00Z' }));
     for (const c of ['git commit -m x', 'git -C /tmp/main reset --hard']) assert.equal(run(c), '', `on: ${c}`);
     assert.equal(run(evaluated), '');
+    assert.equal(run('K=(kubectl --context prod)\n"${K[@]}" get pods'), '');
+    assert.equal(run('age=$(( $(date +%s) - $(date +%s) ))'), '');
+    assert.match(run('K=(kubectl --context prod)\n"${K[@]}" apply -f app.yaml'), /production write or deploy rule/);
+    assert.match(run('K=pnpm\n$K stop'), /only the user stops/);
+    assert.match(run('node -e \'spawn("pnpm", ["release", flag])\''), /release approval rule/);
     assert.equal(run(kubeconfig), '');
     assert.match(run(`${kubeconfig} --dry-run && ${deploy}`), /production write or deploy rule.*Urgent mode is on/);
     assert.match(run('aws ecs update-service --cluster example-prod --service example'), /production write or deploy rule.*Urgent mode is on/);

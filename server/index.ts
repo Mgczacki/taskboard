@@ -838,7 +838,7 @@ const scopeHintText = taskGit.scopeHint;
 function refusePermitValidation(res: express.Response, task: store.Task, error: unknown): boolean {
   if (!(error instanceof permits.PermitValidationError)) return false;
   // Invalid input can contain secrets. Store the error without the submitted command or settings.
-  const message = permits.redactOutput(`Permit validation applies in urgent mode. ${error.message}`);
+  const message = permits.redactOutput(urgent.active(task.id) ? `Permit validation applies in urgent mode. ${error.message}` : error.message);
   const correction = error.diagnostic?.correction || 'Correct this request using the error above. Continue authorized local work and finish the report.';
   const card = approvals.request({ actor: task.id, action: 'tool-refusal', summary: 'review a refused permit',
     detail: message, payload: { canPermit: false, reason: message, permitValidation: true, diagnostic: error.diagnostic, correction } }, async () => correction);
@@ -1493,7 +1493,7 @@ app.post('/api/scope/request', async (req, res) => {
     }, { onDeny: () => store.update(actor, { status: 'unread', ask: '', statusSource: 'The user denied the scope request.' }) });
     store.update(actor, { status: 'needs-you', ask: `Approve scope request ${approval.id}: ${summary}`, statusSource: 'Waiting for a scope decision on the dashboard.' });
     res.status(202).json({ approval });
-  } catch (e) { fail(res, new Error(`Scope validation applies in urgent mode. ${e instanceof Error ? e.message : String(e)}`)); }
+  } catch (e) { fail(res, urgent.active(actor) ? new Error(`Scope validation applies in urgent mode. ${e instanceof Error ? e.message : String(e)}`) : e); }
 });
 app.get('/api/scope', (req, res) => {
   const actor = req.get('x-tb-actor') || '';
