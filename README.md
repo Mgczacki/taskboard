@@ -229,6 +229,11 @@ A move between windows never changes a task's groups. A new task goes after the 
 - **Groups** are notes in `~/AgentVault/groups/`. A task can be in any number of groups.
   When a group manager runs `tb new` without `--group`, Taskboard adds the new task to its managed group.
   A manager of more than one group must use `--group` to choose one. Taskboard keeps an explicit choice.
+- **Autonomous work:** turn it on in a group's menu or on a task's panel, and write the standing policy there.
+  A task setting overrides its groups. Only the dashboard can change it. Taskboard gives the agent the rules and your
+  policy at each start, after each change and after each compaction. When a turn ends with a question that the policy
+  can cover, Taskboard sends one message to continue. The next question stays for you. The setting approves no card.
+  A question about production, main, spending, a release or a deletion stays for you (`server/autonomy.ts`).
 - **Resume:** Claude sessions get a fixed `--session-id`; Codex thread ids come from its notify events. If tmux or the
   machine restarts, tasks show *Suspended*. Opening one runs `claude --resume` / `codex resume`.
 - **Import:** "Import sessions" lists Claude Code and Codex sessions from the last 14 days (read-only).

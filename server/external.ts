@@ -107,6 +107,21 @@ export function readState(agent: 'claude' | 'codex' | 'antigravity', path: strin
   } catch { return null; }
 }
 
+// The whole last reply of an Antigravity agent. readState cuts it to 400 characters, so a question at the end is lost.
+export function lastAntigravityReply(path: string): string {
+  try {
+    const lines = tailLines(path, 1024 * 1024);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const o = parse(lines[i]);
+      if (o?.type === 'USER_INPUT') return '';
+      if (o?.type !== 'PLANNER_RESPONSE') continue;
+      if (o.tool_calls?.length) return '';
+      if (typeof o.content === 'string' && o.content.trim()) return o.content;
+    }
+  } catch { /* no transcript */ }
+  return '';
+}
+
 // The question titles of the newest request_user_input_async call in a Codex rollout file. Codex records the call and
 // an immediate {"accepted":true} result, but not the answers, so this cannot tell whether the questions are still open.
 export function codexQuestions(path: string): string[] {

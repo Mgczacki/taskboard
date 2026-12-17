@@ -31,6 +31,7 @@ import { ProcList } from './TaskProcs';
 import { UrgentBanner, UrgentButton } from './UrgentMode';
 import { TaskFileText } from './TaskFileText';
 import { RuntimeButton } from './TaskRuntime';
+import { TaskAutonomy } from './AutonomySettings';
 import type { PanelTab } from '../panelShare';
 import { BAR_ALPHA, applyWindowOpacity, clickThroughHeld, glassAlpha, headerCollapsed, onWindowSeeChange, presetOf, setHeaderCollapsed, stepGlass, windowSee, windowSeeSupported } from '../controllerView';
 import { GlassControls, useGlass, useReadable } from './GlassControls';
@@ -268,6 +269,7 @@ export function TaskPanel({ t, tasks, groups, onClose, onCanvas, onOpenTask, ini
           </select>
         </div>
         {!!t.scopes?.length && <ScopeList t={t} toast={toast} />}
+        {!t.machine && t.role !== 'controller' && <TaskAutonomy key={t.id} t={t} toast={toast} />}
         {t.lastAutoMove && <div className="banner" role="status">Automatic move: {t.lastAutoMove.from} → {t.lastAutoMove.to}. {t.lastAutoMove.reason}</div>}
         <div className={`dr-status ${t.status}`}><Dot s={t.status} /><div title={t.statusSource}><span className={`st-label ${t.status}`}>{STATUS_LABEL[t.status]}</span> <ErrorChip t={t} />{attention && <span className="waitchip">waiting {fmtWait(t.waitMin)}</span>}{t.statusSource && !isHookNote(t.statusSource) ? ` · ${t.statusSource}` : ''}</div></div>
         {t.status === 'stopped' && t.errorLabel && t.agentError && <AutoContinueRow t={t} act={act} message={autoMessage} />}

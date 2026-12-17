@@ -22,6 +22,7 @@ import * as agentErrors from './agent-error-watch.ts';
 import { transcriptError } from './agent-errors.ts';
 import { CODEX_QUESTIONS, CODEX_QUESTION_OPEN, CODEX_ASYNC_OPEN } from './screen-prompts.ts';
 import * as accountCopy from './account-copy.ts';
+import * as autonomy from './autonomy.ts';
 
 const turnStart = new Map<string, number>();   // task id -> when the current turn began
 const blockedOnce = new Set<string>();          // Stop hook already asked for a log entry this turn
@@ -64,6 +65,12 @@ function finishedStatus(t: Task, msg: string) {
   if (endsWithQuestion(msg)) return { status: 'needs-you' as const, ask: lastSentence(msg) };
   return { status: viewing.has(t.id) ? 'idle' as const : 'unread' as const, ask: '' };
 }
+
+// Text for the agent about its autonomy setting and, for Antigravity after a compaction, its instructions (autonomy.ts)
+const autonomyText = (taskId: string) => autonomy.hookText(taskId, agents.writeInstructions);
+// For a Stop hook: an autonomous task that asks a question its policy can cover gets one message to continue.
+const continueText = (t: Task, msg: string) =>
+  autonomy.continueText(t.id, msg, !!review.pendingFor(t.id) || approvals.pendingFor(t.id).length > 0 || codexQuestionsOpen(store.get(t.id)!));
 
 function describeTool(name: string, input: any): string {
   if (!input) return name;
@@ -126,11 +133,11 @@ export function claudeEvent(taskId: string, input: any): { output?: unknown } {
     case 'UserPromptSubmit':
       launchLimit.reset(t.id);
       answerBeforeLog.delete(t.id); // a saved answer belongs to the previous turn only
-      turnStart.set(t.id, Date.now()); blockedOnce.delete(t.id);
+      turnStart.set(t.id, Date.now()); blockedOnce.delete(t.id); autonomy.newPrompt(t.id);
       store.update(t.id, { status: 'working', ask: '', stopReason: undefined, interrupted: undefined, ...agentErrors.promptSubmitted(t, input.prompt), statusSource: `Claude Code UserPromptSubmit hook at ${clock()}.` });
       {
         const notice = docs.takeInboxNotice(t.id);
-        const usage = t.role === 'controller' ? controllerUsage() : '';
+        const usage = t.role === 'controller' ? controllerUsage() : autonomyText(t.id);
         // messages that waited in the queue (message-queue.ts); they are marked delivered when they are in this text
         const messages = messageQueue.takeForHook(t.id, 'UserPromptSubmit', messageQueue.HOOK_ROOM - (notice?.length || 0) - usage.length);
         const context = [notice, messages, usage].filter(Boolean).join('\n\n');
@@ -151,9 +158,9 @@ export function claudeEvent(taskId: string, input: any): { output?: unknown } {
       // New inbox files reach a working agent at its next tool call, not only at its next prompt. Claude Code 2.1.287
       // gives the model the additionalContext of a PostToolUse hook with the tool result (observed in a test session).
       // Queued messages (message-queue.ts) reach a busy agent the same way, with the text of each message.
-      const notice = docs.takeInboxNotice(t.id);
-      const messages = messageQueue.takeForHook(t.id, 'PostToolUse', messageQueue.HOOK_ROOM - (notice?.length || 0));
-      const context = [notice, messages].filter(Boolean).join('\n\n');
+      const notice = docs.takeInboxNotice(t.id), rules = autonomyText(t.id);
+      const messages = messageQueue.takeForHook(t.id, 'PostToolUse', messageQueue.HOOK_ROOM - (notice?.length || 0) - rules.length);
+      const context = [rules, notice, messages].filter(Boolean).join('\n\n');
       if (context) return { output: { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } } };
       break;
     }
@@ -181,6 +188,8 @@ export function claudeEvent(taskId: string, input: any): { output?: unknown } {
         store.update(t.id, { now: firstPara(msg) || t.now, ...agentErrors.turnEnded(store.get(t.id)!) });
         break;
       }
+      const more = continueText(t, msg);
+      if (more) return { output: { decision: 'block', reason: more } };
       store.update(t.id, { ...finishedStatus(t, msg), now: firstPara(msg) || t.now, ...agentErrors.turnEnded(t), statusSource: `Claude Code Stop hook at ${clock()}.` });
       break;
     }
@@ -225,10 +234,10 @@ export function codexHookEvent(taskId: string, input: any): { output?: unknown }
   if (input.transcript_path && input.transcript_path !== t.transcript) ids.transcript = input.transcript_path;
   switch (input.hook_event_name) {
     case 'UserPromptSubmit': {
-      launchLimit.reset(t.id);
+      launchLimit.reset(t.id); autonomy.newPrompt(t.id);
       store.update(t.id, { ...ids, status: 'working', ask: '', stopReason: undefined, interrupted: undefined, statusSource: `Codex UserPromptSubmit hook at ${clock()}.` });
       const notice = docs.takeInboxNotice(t.id);
-      const usage = t.role === 'controller' ? controllerUsage() : '';
+      const usage = t.role === 'controller' ? controllerUsage() : autonomyText(t.id);
       const messages = messageQueue.takeForHook(t.id, 'UserPromptSubmit', messageQueue.HOOK_ROOM - (notice?.length || 0) - usage.length);
       const context = [notice, messages, usage].filter(Boolean).join('\n\n');
       if (context) return { output: { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context } } };
@@ -236,9 +245,9 @@ export function codexHookEvent(taskId: string, input: any): { output?: unknown }
     }
     case 'PostToolUse': {
       if (Object.keys(ids).length) store.update(t.id, ids);
-      const notice = docs.takeInboxNotice(t.id);
-      const messages = messageQueue.takeForHook(t.id, 'PostToolUse', messageQueue.HOOK_ROOM - (notice?.length || 0));
-      const context = [notice, messages].filter(Boolean).join('\n\n');
+      const notice = docs.takeInboxNotice(t.id), rules = autonomyText(t.id);
+      const messages = messageQueue.takeForHook(t.id, 'PostToolUse', messageQueue.HOOK_ROOM - (notice?.length || 0) - rules.length);
+      const context = [rules, notice, messages].filter(Boolean).join('\n\n');
       if (context) return { output: { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } } };
       break;
     }
@@ -246,6 +255,8 @@ export function codexHookEvent(taskId: string, input: any): { output?: unknown }
       if (Object.keys(ids).length) store.update(t.id, ids);
       const messages = messageQueue.takeForHook(t.id, 'Stop');
       if (messages) return { output: { decision: 'block', reason: `${messages}\n\nRead the messages and act on them as needed.` } };
+      const more = continueText(t, String(input.last_assistant_message || ''));
+      if (more) return { output: { decision: 'block', reason: more } };
       break;
     }
   }
@@ -330,7 +341,7 @@ export function antigravityEvent(taskId: string, ev: string, input: any): { outp
     case 'PreInvocation':
       // a new turn (a Stop "continue" keeps the task working, so it is not one)
       if (input.invocationNum === 0 && t.status !== 'working') {
-        agyPendingTool.delete(t.id);
+        agyPendingTool.delete(t.id); autonomy.newPrompt(t.id);
         store.update(t.id, { status: 'working', ask: '', stopReason: undefined, interrupted: undefined, statusSource: `Antigravity PreInvocation hook at ${clock()}.` });
       }
       // agy runs this hook before every model call, and puts each step of injectSteps in the conversation before the call
@@ -352,8 +363,9 @@ export function antigravityEvent(taskId: string, ev: string, input: any): { outp
       const err = String(input.error || '');
       // fullyIdle false: a background command still runs. The turn is over, and agy takes a message here too (observed
       // with agy 1.5.30). Before task 287 such a task got nothing from this hook: #198 always waits in a "tb wait".
+      const msg = t.transcript ? external.lastAntigravityReply(t.transcript) : '';
       if (input.fullyIdle === false) {
-        const text = err ? null : agyText(t.id, 'Stop');
+        const text = err ? null : agyText(t.id, 'Stop') || continueText(t, msg);
         if (text) return { output: { decision: 'continue', reason: text } };
         break;
       }
@@ -363,10 +375,9 @@ export function antigravityEvent(taskId: string, ev: string, input: any): { outp
         store.update(t.id, { status: 'stopped', stopReason: err.slice(0, 200), statusSource: `Antigravity Stop hook at ${clock()}: ${input.terminationReason || 'error'}.` });
         break;
       }
-      const text = agyText(t.id, 'Stop');
+      const text = agyText(t.id, 'Stop') || continueText(t, msg);
       if (text) return { output: { decision: 'continue', reason: text } };
       accounts.clearLimited(t.account);
-      const msg = (t.transcript ? external.readState('antigravity', t.transcript)?.text : undefined) || '';
       store.update(t.id, { ...finishedStatus(t, msg), now: firstPara(msg) || t.now, statusSource: `Antigravity Stop hook at ${clock()}.` });
       if (msg) store.appendLog(t.id, { did: logDid(msg), wait: endsWithQuestion(msg) ? lastSentence(msg) : 'Nothing.' });
       break;
@@ -376,9 +387,9 @@ export function antigravityEvent(taskId: string, ev: string, input: any): { outp
 }
 // New inbox files and queued messages (message-queue.ts hookEvents) for one hook answer, or null.
 function agyText(taskId: string, event: 'PreInvocation' | 'Stop'): string | null {
-  const notice = docs.takeInboxNotice(taskId);
-  const messages = messageQueue.takeForHook(taskId, event, messageQueue.HOOK_ROOM - (notice?.length || 0));
-  return [notice, messages].filter(Boolean).join('\n\n') || null;
+  const notice = docs.takeInboxNotice(taskId), rules = event === 'PreInvocation' ? autonomyText(taskId) : '';
+  const messages = messageQueue.takeForHook(taskId, event, messageQueue.HOOK_ROOM - (notice?.length || 0) - rules.length);
+  return [rules, notice, messages].filter(Boolean).join('\n\n') || null;
 }
 // agy's approval questions differ by tool ("Run this command?", "Allow creation of this file?"), but each one ends
 // with a numbered list of answers from "1. Yes, …" to "No, cancel" or "No, deny …" (observed with agy 1.2.12).

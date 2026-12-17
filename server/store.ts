@@ -41,6 +41,11 @@ export interface Task {
   agentError?: AgentError;
   errorSeenAt?: string;    // the time of the newest error record that Taskboard acted on; older records are not read again
   autoContinue?: 'on' | 'off'; // this task only; unset: the account setting, then Settings > Auto-continue
+  // autonomous work (server/autonomy.ts). Unset: the setting of its groups. Only the dashboard changes the first two.
+  autonomy?: 'on' | 'off';
+  autonomyPolicy?: string; // the user's standing policy for this task, in the user's words
+  autonomyTold?: string;   // what the agent was last told in this session: a hash of the policy, or 'off'
+  promptBy?: string;       // the task that wrote the first prompt, when the user or the controller did not
   seenAt?: string;         // when you last opened the task
   interrupted?: string;
   groups?: string[];

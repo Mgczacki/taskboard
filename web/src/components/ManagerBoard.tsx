@@ -5,6 +5,7 @@ import { CONFIRM_MS, cardTime, needsConfirm } from '../clickGuard';
 import { badgeTitle, boardOf, loadBoards, boardSummary, fmtAge, loadScope, managerGroupsOf, managerMenu, managersVersion, needAction, refreshManagerDetails, rowOf, scopeOf, setManager, subscribeManagers, waitLabel, watchBoards, type Audit, type BoardRow, type FindCard, type ManagerReport, type ManagerChoice, type ManagerMenu, type PresetKey, type Scope } from '../managerBoard';
 import { PopMenu } from './PopMenu';
 import { DelegationSettings } from './DelegationSettings';
+import { GroupAutonomy } from './AutonomySettings';
 
 type TaskRef = { id: string; num: number; title: string };
 type RoleTask = TaskRef & { status: string; role?: string };
@@ -173,6 +174,7 @@ export function ManagerScope({ group, tasks }: { group: string; tasks: (TaskRef 
       <PresetText scope={scope} preset={key} />
     </>}
     <DelegationSettings group={group} />
+    <GroupAutonomy key={group} group={group} />
     {error && <div className="sel-warn">{error}</div>}
     <div className="sub">Limits: {Object.entries(scope.caps).map(([key, value]) => `${key} ${value}`).join(' · ')}</div>
   </div>;

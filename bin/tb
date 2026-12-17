@@ -51,9 +51,9 @@ async function call(method, path, body) {
   if (r.status === 202 && data.pullRequest) return data;
   if (r.status === 202 && data.prMerge) return data;
   if (r.status === 202 && data.prReady) return data;
-  // 202: the action waits for the user's approval on the Taskboard dashboard
+  // 202: a card decides the action (the user, or for some kinds the Permissions setting a moment later)
   if (r.status === 202 && data.approval) {
-    console.log(`Approval pending: card ${data.approval.id}. ${data.approval.summary}`);
+    console.log(`Approval pending: card ${data.approval.id}. ${data.approval.summary}\nThe card decides this step. Do not ask the user for it in your reply too.`);
     process.exitCode = 2;
     return data;
   }
@@ -1242,7 +1242,7 @@ switch (cmd) {
       const reason = flag('--reason', ''); const branch = flag('--branch', undefined); const remote = flag('--remote', 'origin'); const base = flag('--base', undefined); const thenRelease = has('--then-release');
       if (!reason) { console.error('tb git push-request: give --reason'); process.exit(1); }
       const result = await call('POST', '/api/git/push-request', { reason, branch, remote, base, thenRelease, ...wt });
-      console.log(`Push ${result.push.id}: ${result.push.state}. Read it with tb git push-result ${result.push.id} --wait.`);
+      console.log(`Push ${result.push.id}: ${result.push.state}. Read it with tb git push-result ${result.push.id} --wait.${result.push.state === 'pending' ? ' You need not ask the user about it. The Permissions setting can approve the card at once. Otherwise the user decides it on the dashboard.' : ''}`);
     } else if (rest[0] === 'push-result') {
       const wait = has('--wait');
       const id = args[2];
