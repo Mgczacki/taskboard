@@ -162,10 +162,11 @@ async function flushOnce(group: string) {
 
 export function heartbeat(group: string) {
   const events = queue.filter(x => x.group === group && !fromManager(x));
-  const manager = groups.get(group)?.manager;
-  const lastTurn = manager ? store.get(manager)?.updated : undefined;
-  const notResponding = !!events.length && !!lastTurn && Date.now() - Date.parse(lastTurn) > 30 * 60_000;
-  return { pending: events.length, lastEvent: events.at(-1)?.at || null, lastTurn: lastTurn || null, notResponding };
+  const managerId = groups.get(group)?.manager;
+  const manager = managerId ? store.get(managerId) : undefined;
+  const notResponding = !!manager && manager.status !== 'archived' && events.length > 0 &&
+    Date.now() - Date.parse(manager.updated) > 30 * 60_000;
+  return { pending: events.length, lastEvent: events.at(-1)?.at || null, lastTurn: manager?.updated || null, notResponding };
 }
 
 export function watchCi(task: string, repo: string, pr: number) {
