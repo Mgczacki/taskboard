@@ -15,7 +15,7 @@ export const rebasing = async (cwd: string) => existsSync(await gitPath(cwd, 're
 export const gitKey = (t: Task) => t.scopeKey ? `${t.id}--${t.scopeKey}` : t.id;
 // The text that the tb git refusals give to a task without a worktree.
 export const scopeHint = 'To change a repository, ask for a worktree: tb scope request worktree --repo <main checkout> --base origin/<branch> --branch <new branch> --reason "<why>". ' +
-  'For example: tb scope request worktree --repo ~/code/app --base origin/master --branch task/fix-login --reason "Fix the login bug". The user approves it on the dashboard.';
+  'For example: tb scope request worktree --repo ~/code/app --base origin/master --branch task/fix-login --reason "Fix the login bug". Submit it yourself. The card decides it: the Permissions setting can approve it at once, or the user does.';
 const noWorktree = (command: string) => `This task has no worktree branch, so ${command} has nothing to work on. ${scopeHint}`;
 const pendingPath = (t: Task, file?: string) => file || join(TB_DIR, 'git-merges', `${encodeURIComponent(gitKey(t))}.json`);
 const readPending = (file: string): MergeState | null => {

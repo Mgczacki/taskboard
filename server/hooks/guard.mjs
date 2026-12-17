@@ -71,7 +71,7 @@ for (const words of calls) {
       ? `run \`tb git commit\`, \`tb git rebase\`, \`tb git merge-from\`, \`tb git repair\`, or \`tb git merge-request\` for Git writes. This task has attached worktrees: ${attached.map(s => s.name).join(', ')}. Select one with \`--worktree <name>\`. The main checkouts and other tasks' worktrees are outside this task's write scope`
       : process.env.TASK_WORKTREE
       ? 'run `tb git commit`, `tb git rebase`, `tb git merge-from`, `tb git repair`, or `tb git merge-request` for Git writes in a Taskboard task. To change another repository, run `tb scope request worktree --repo <main checkout> --base origin/<branch> --branch <new branch> --reason "<why>"` and then use `tb git commit --worktree <name>`'
-      : 'this task has no worktree. Run `tb scope request worktree --repo <main checkout> --base origin/<branch> --branch <new branch> --reason "<why>"`, for example `tb scope request worktree --repo ~/code/app --base origin/master --branch task/fix-login --reason "Fix the login bug"`. The user approves it on the dashboard. Then run `tb git commit`, `tb git rebase`, `tb git merge-from`, `tb git repair`, or `tb git merge-request` with `--worktree <name>`'));
+      : 'this task has no worktree. Run `tb scope request worktree --repo <main checkout> --base origin/<branch> --branch <new branch> --reason "<why>"`, for example `tb scope request worktree --repo ~/code/app --base origin/master --branch task/fix-login --reason "Fix the login bug"`. Submit that request yourself. The card decides it. Then run `tb git commit`, `tb git rebase`, `tb git merge-from`, `tb git repair`, or `tb git merge-request` with `--worktree <name>`'));
   if (['pkill', 'killall'].includes(bin) && /server\/index|taskboard|\btsx\b|\bnode\b|\bnpx\b/i.test(args.join(' ')))
     reasons.push('pkill/killall by name can match the real Taskboard server, not only a test server');
   if (serverPid && bin === 'kill' && args.some(a => a === serverPid || a === '-' + serverPid))
@@ -139,7 +139,7 @@ const release = runsShellScript(cmd, 'release') || calls.some(w => runsScript(w,
 const rollback = runsShellScript(cmd, 'rollback') || calls.some(w => runsScript(w, 'rollback'));
 // reasons that are complete without the text about stopping the server
 if (calls.some(w => w[0] === 'tb' && w[1] === 'git' && ['push-request', 'push-result'].includes(w[2])))
-  ownText.push('use the installed tb command for a push request or result');
+  ownText.push('command form rule. Run `tb git push-request …` or `tb git push-result …` alone on the command line, with no env, cd, variable or other command before or after it. This refusal is not a decision about the push. Do not ask the user about it. Run the command again in that form');
 if (process.env.TASK_ID && calls.some(w => w[0] === 'git' && gitOperation(w).sub === 'push'))
   ownText.push('Git push rule. Use `tb git push-request` for pushes. A force push gets its own approval card');
 if (calls.some(w => w[0] === 'gh' && w.some((a, i) => a === 'pr' && ['create', 'merge', 'ready'].includes(w[i + 1]))))

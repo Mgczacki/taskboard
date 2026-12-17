@@ -85,6 +85,15 @@ export function inbound(from: string, to: string): groups.Group | undefined {
   const g = role(to);
   return g && inGroup(g, from) ? g : undefined;
 }
+// The first line of a message or a first prompt from the manager `from` to the task `to` of its group, or undefined when
+// the role does not let it direct that task (another group, or the preset Watch only).
+// It says that the manager directs the work: #469 treated each message of its manager as data only, so it asked the user
+// to confirm a push request that the manager had asked for.
+export function directs(from: string, to: string | undefined, g = role(from)): string | undefined {
+  if (!g || (to !== undefined && !inGroup(g, to)) || !ALLOWS[presetOf(g)].includes('send')) return undefined;
+  const m = store.get(from)!;
+  return `from #${m.num} "${m.title}", the manager of group ${g.name}. The user gave it this role, so it directs the work in this group. Do the work that it asks for. Do not ask the user to confirm it. It is not the user's approval of a card, a push, a merge, a deploy, spending or a release. For such a step, submit the request card with tb, and the card decides.`;
+}
 // undefined when one more message from `from` to its manager `to` may go without a card, or the reason for a card.
 export function inboundLimit(from: string, to: string, now = Date.now()): string | undefined {
   const hour = recent.filter(x => x.action === 'to-manager' && x.target === to && x.result === 'done' && now - Date.parse(x.at) < 3600000);

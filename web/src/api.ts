@@ -30,7 +30,7 @@ export interface Task {
   transfer?: { id: string; machine: string; task: string; direction: 'source' | 'target'; state: 'staged' | 'starting' | 'started' | 'failed'; worktreeCreated?: boolean; peerIdentity?: string };
   // a model or API error (server/agent-error-watch.ts). errorLabel is set only while it applies to the status:
   // "Stopped: model overloaded" on a stopped task, "Retrying (attempt 3/10)" on a working one
-  agentError?: AgentError; errorLabel?: string; autoContinue?: 'on' | 'off'; autoContinueOn?: boolean;
+  agentError?: AgentError; errorLabel?: string; autoContinue?: 'on' | 'off'; autoContinueOn?: boolean; autonomy?: 'on' | 'off'; autonomyPolicy?: string; autonomyOn?: boolean;
 }
 export interface AnswerRecord { id: string; taskId: string; question: string; askedAt: string; answeredAt: string; answer: string; transcript: string; sessionId?: string; questionOffset: number; answerOffset: number }
 export type ErrorKind = 'overloaded' | 'rate_limited' | 'server_error' | 'network' | 'auth' | 'context' | 'refused' | 'stalled' | 'other';
@@ -159,7 +159,7 @@ export interface DocumentContext {
 }
 export interface DocumentCommentResult { via: 'review' | 'task'; path: string; taskNum: number; version?: number; comments: number; resumed: boolean; delivery: 'delivered' | 'queued'; reason?: string }
 export interface SpinOffExchange { sourceNum: number; question: string; answer: string }
-export interface Group { id: string; name: string; color: string; tasks: string[]; created: string; order?: number; manager?: string; managerPreset?: 'watch' | 'direct' | 'create'; delegation?: { enabled: boolean; kinds: string[]; dangerous: string[] } }
+export interface Group { id: string; name: string; color: string; tasks: string[]; created: string; order?: number; manager?: string; managerPreset?: 'watch' | 'direct' | 'create'; delegation?: { enabled: boolean; kinds: string[]; dangerous: string[] }; autonomy?: { on: boolean; policy: string; at: string } }
 
 export const STATUS_LABEL: Record<Status, string> = {
   'needs-you': 'Needs you', stopped: 'Stopped', review: 'Needs review', working: 'Working', unread: 'Done · unread',
@@ -343,6 +343,8 @@ export const api = {
   // the Status to chat button on the Canvas (server/status-to-chat.ts)
   statusToChat: () => call<StatusToChatResult>('POST', '/api/status-to-chat', {}),
   dismissAgentError: (id: string) => call('POST', `/api/tasks/${id}/agent-error/dismiss`, {}),
+  setTaskAutonomy: (id: string, value: 'on' | 'off' | 'default', policy: string) => call('POST', `/api/tasks/${id}/autonomy`, { value, policy }),
+  setGroupAutonomy: (id: string, on: boolean, policy: string) => call('POST', `/api/groups/${id}/autonomy`, { on, policy }),
   setAutoContinue: (id: string, value: 'on' | 'off' | 'default') => call('POST', `/api/tasks/${id}/auto-continue`, { value }),
   typeCommand: (id: string, command: string) => call<{ ran: boolean; message: string }>('POST', `/api/tasks/${encodeURIComponent(id)}/type-command`, { command }),
   kill: (id: string) => call('POST', `/api/tasks/${id}/kill`, {}),

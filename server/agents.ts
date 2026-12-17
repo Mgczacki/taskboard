@@ -31,6 +31,8 @@ import { credentialGuidance } from './credential-guidance.ts';
 import * as rules from './rules.ts';
 import * as managerGuide from './manager-guide.ts';
 import * as groups from './groups.ts';
+import * as managerRole from './manager-role.ts';
+import * as autonomy from './autonomy.ts';
 import { readScopes, worktreeScopes } from './scopes.ts';
 import * as taskBrowser from './task-browser.ts';
 import { auditAfterSessionEnd } from './task-browser-mcp-cleanup.ts';
@@ -638,10 +640,12 @@ export function taskInstructions(t: Task, inlineRules = true) {
       `Your Git branch is ${t.branch} in ${t.cwd}. Use \`${gitCli} git commit "<message>"\` to commit and \`${gitCli} git rebase\` to rebase it. Resolve rebase conflicts there, then run \`${gitCli} git rebase --continue\` or \`${gitCli} git rebase --abort\`.`,
       `If a resolved file is unstaged during a rebase, run \`${gitCli} git rebase --continue --stage <path>\` to stage that file and continue.`,
       `To merge your branch into local master, run \`${gitCli} git merge-request\`. The user approves that merge on the dashboard. A card that closes as stale is not a denial: master or your branch moved, so rebase or inspect, then run the command again.`,
-      `When the user asks for a push, run \`${gitCli} git push-request --reason "<reason>"\`. Read the result with \`${gitCli} git push-result ID\`.`,
-      'Do not run raw git commands that change refs. Do not change another task branch. Do not push unless the user asks for that push.',
+      `When the user, the manager of your group or your standing policy asks for a push, run \`${gitCli} git push-request --reason "<reason>"\`. Read the result with \`${gitCli} git push-result ID\`.`,
+      'Do not run raw git commands that change refs. Do not change another task branch. Do not push for another reason.',
     ] : []),
     ...scopeLines(t),
+    ...(t.role === 'controller' ? [] : ['A request command of tb (scope, push, merge, suggest) only makes a card. Submit it when your assigned work needs it. Do not ask the user for permission to submit it. The Permissions setting can approve a card at once. Otherwise the user decides it on the dashboard.']),
+    ...autonomy.launchLine(t),
     ...log,
     ...(groups.groupsOf(t.id).some(g => g.manager) ? [
       'Each task must do work, name what it waits for with `tb waiting`, or be archived when done.',
@@ -690,6 +694,13 @@ export function taskInstructions(t: Task, inlineRules = true) {
   ].join('\n');
 }
 
+// The instructions as a file, for an Antigravity task whose conversation was compacted (autonomy.ts hookText)
+export function writeInstructions(t: Task): string {
+  const file = join(store.taskDir(t.id), 'instructions.md');
+  mkdirSync(store.taskDir(t.id), { recursive: true }); writeFileSync(file, taskInstructions(t) + '\n');
+  return file;
+}
+
 // When a task records links to other tasks (server/links.ts). Only the user and the controller add replaces links.
 function linkLines(t: Task): string[] {
   if (t.role === 'controller') return [];
@@ -702,7 +713,7 @@ function scopeLines(t: Task): string[] {
   const worktrees = (t.scopes || []).filter(s => s.kind === 'worktree');
   const lines = [t.worktree ? 'To change another repository, run `tb scope request worktree`. Run `tb scope` for its options and for read access to one more folder.'
     : 'This task has no Git worktree, so Taskboard blocks Git writes. To change a repository, run `tb scope request worktree --repo <main checkout> --base <remote branch or commit> --branch <new branch> --reason "<why>"`. ' +
-      'The user approves it on the dashboard. Run `tb scope` for read access to one more folder.'];
+      'The card decides it. Run `tb scope` for read access to one more folder.'];
   // an approved worktree reaches the agent only after a restart, which Taskboard does by itself (index.ts applyScope)
   lines.push('After a scope approval, run tb scope list. End your turn only if it reports Restart pending. If it reports Restart failed, report the cause. Otherwise, read the scope note and continue the approved work. An approval message can arrive after the restart.');
   for (const s of worktrees) lines.push(`Attached worktree ${s.name}: branch ${s.branch} in ${s.path}, from ${s.base}. Do not change its main checkout ${s.repo}. ` +
@@ -936,7 +947,7 @@ const scopeDirs = (t: Task) => worktreeScopes(t).flatMap(s => ['--add-dir', real
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'task';
 
-export interface NewTask { title: string; desc: string; agent: Agent | 'auto'; folder: string; worktree?: boolean; branch?: string; parent?: string; account?: string; model?: string; computerUse?: boolean; images?: NewTaskImage[]; captureQuestion?: boolean }
+export interface NewTask { title: string; desc: string; agent: Agent | 'auto'; folder: string; worktree?: boolean; branch?: string; parent?: string; account?: string; model?: string; computerUse?: boolean; images?: NewTaskImage[]; captureQuestion?: boolean; promptBy?: string }
 // An image pasted into the New task form: its media type and its bytes as base64.
 export interface NewTaskImage { type: string; data: string }
 const IMAGE_EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
@@ -998,9 +1009,9 @@ export async function startTask(n: NewTask): Promise<Task> {
     id, num, title: n.title, agent, status: 'working', cwd, folder, branch, worktree,
     session: `task-${num}`, sessionId: agent === 'claude' ? randomUUID() : undefined,
     statusSource: n.parent === 'controller' ? 'Started by the controller (tb new) just now.' : 'Started just now.', goal: n.title, desc: n.desc, parent: n.parent, account: acct.id, model: n.model,
-    accountChosen: explicit ? 'user' : 'auto', computerUse: n.computerUse === true,
+    accountChosen: explicit ? 'user' : 'auto', computerUse: n.computerUse === true, promptBy: n.promptBy,
   });
-  const firstPrompt = n.captureQuestion ? answerHistory.prepare(t, n.desc).text : n.desc;
+  const firstPrompt = n.captureQuestion ? answerHistory.prepare(t, n.desc).text : writtenBy(t) + n.desc;
   try { await launch(t, attachImages(t, firstPrompt, images), false); }
   catch (e) {
     const why = e instanceof Error ? e.message : String(e);
@@ -1060,11 +1071,19 @@ export function neverStarted(t: Task) {
   if (t.agent !== 'claude') return !t.sessionId;
   return !!t.sessionId && !t.transcript && !transcriptFor('claude', t.sessionId, (accounts.get(t.account) || accounts.defaultFor('claude')).dir);
 }
+// The line before a first prompt that another task wrote. Without it the agent takes the text as the user's own words:
+// #469 refused a push that its manager asked for, because the first prompt (also from the manager) said "Keep commit local".
+export function writtenBy(t: Task): string {
+  const from = t.promptBy ? store.get(t.promptBy) : undefined;
+  if (!from) return '';
+  const manager = managerRole.directs(from.id, undefined);
+  return `[First prompt ${manager || `from task #${from.num} "${from.title}", an agent. It is not the user's approval of a card, a push, a merge, a deploy, spending or a release.`} A later message from #${from.num} can change this assignment.]\n\n`;
+}
 // The prompt the task was started with, and the paths of the images attached to it
 export function firstPrompt(t: Task) {
   const dir = join(store.taskDir(t.id), 'attachments');
   let files: string[] = []; try { files = readdirSync(dir).filter(f => /^image-\d+\./.test(f)).sort().map(f => join(dir, f)); } catch { /* none */ }
-  const prompt = t.desc || t.title;
+  const prompt = writtenBy(t) + (t.desc || t.title);
   return files.length ? `${prompt}\n\nAttached ${files.length === 1 ? 'image' : 'images'} (open ${files.length === 1 ? 'it' : 'each file'} to view):\n${files.map(f => `- ${f}`).join('\n')}` : prompt;
 }
 
@@ -1163,6 +1182,7 @@ async function launch(t: Task, prompt: string | null, resume: boolean) {
   } finally { launching.delete(t.id); }
 }
 async function launchInner(t: Task, prompt: string | null, resume: boolean) {
+  autonomy.started(t.id);
   if (t.agent === 'antigravity') {
     const a = accounts.get(t.account) || accounts.defaultFor('antigravity');
     await accounts.prepare(a);
