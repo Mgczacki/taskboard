@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { readState } from '../server/external.ts';
 import {
   applyHit, claudeKind, claudeTranscriptError, codexKind, codexRolloutError, continueDecision, errorFromScreen, kindFromText,
   isCodexCapacity, MAX_TRIES, nextDue, screenSignature, shortLabel, stalled, type AgentError, type ContinueCheck,
@@ -97,6 +101,25 @@ test('a long tool run is not a stall; a model that does not answer for the stall
   assert.equal(screenSignature('⏺ text\n✶ Thinking… (5m 9s · ↓ 1.2k tokens · esc to interrupt)\n❯ '), a);
   assert.notEqual(screenSignature('⏺ text\n✶ Thinking… (5m 9s · ↓ 1.9k tokens · esc to interrupt)\n❯ '), a);
   assert.equal(screenSignature('• Working (1m 23s • esc to interrupt)'), screenSignature('• Working (9m 2s • esc to interrupt)'));
+});
+
+test('a compaction summary is not a prompt: the record before it shows whether the turn ended', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tb-compact-')), path = join(dir, 's.jsonl');
+  const at = '2026-12-16T02:00:31.984Z';
+  // the records of task 379: the turn ended, then Claude Code compacted the idle conversation
+  const compact = [
+    JSON.stringify({ type: 'system', subtype: 'compact_boundary', timestamp: '2026-12-16T02:55:14.481Z', content: 'Conversation compacted' }),
+    JSON.stringify({ type: 'user', isCompactSummary: true, isVisibleInTranscriptOnly: true, timestamp: '2026-12-16T02:55:14.479Z', message: { role: 'user', content: 'This session is being continued from a previous conversation that ran out of context.' } }),
+    JSON.stringify({ type: 'system', subtype: 'informational', timestamp: '2026-12-16T02:55:14.647Z', content: 'Compacted while idle, before the prompt cache expired' }),
+  ];
+  const toolResult = JSON.stringify({ type: 'user', timestamp: at, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'ok' }] } });
+  const state = (...lines: string[]) => { writeFileSync(path, lines.join('\n') + '\n'); return readState('claude', path)?.state; };
+  try {
+    assert.equal(state(claudeUser(at, 'go'), claudeReply(at, 'Done.'), ...compact), 'finished');
+    assert.equal(state(claudeUser(at, 'go'), toolResult, ...compact), 'busy');   // compacted in the middle of a turn
+    assert.equal(state(claudeUser(at, 'go'), ...compact), 'busy');               // compacted before the first answer
+    assert.equal(state(claudeReply(at, 'Done.'), ...compact, claudeUser('2026-12-16T03:00:00.000Z', 'next')), 'busy');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('the state machine: retrying, stopped, resumed, and the limit of tries for one episode', () => {

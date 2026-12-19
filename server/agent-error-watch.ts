@@ -20,6 +20,7 @@ import * as machine from './machine.ts';
 import * as tmux from './tmux.ts';
 import * as pending from './pending.ts';
 import * as external from './external.ts';
+import * as review from './review.ts';
 import * as managerEvents from './manager-events.ts';
 import { deliverText } from './deliver-text.ts';
 import { boxState, type PromptAgent } from './type-command.ts';
@@ -38,7 +39,17 @@ const SOURCE_TEXT = { hook: 'Claude Code StopFailure hook', transcript: 'the ses
 const screens = new Map<string, { readAt: number; sig: string; changedAt: number }>();
 // tasks that Taskboard typed the auto-continue message into, with the time and the text
 const typed = new Map<string, { at: number; text: string }>();
-export function forget(id: string) { screens.delete(id); typed.delete(id); }
+// the transcript state of each task, read again only when the file time changed
+const states = new Map<string, { path: string; mtime: number; state: external.TranscriptState | null }>();
+function transcriptState(t: Task, mtime: number) {
+  if (!t.transcript || !mtime) return null;
+  const c = states.get(t.id);
+  if (c && c.path === t.transcript && c.mtime === mtime) return c.state;
+  const state = external.readState(t.agent, t.transcript);
+  states.set(t.id, { path: t.transcript, mtime, state });
+  return state;
+}
+export function forget(id: string) { screens.delete(id); typed.delete(id); states.delete(id); }
 
 export function autoContinueOn(t: Pick<Task, 'autoContinue' | 'account' | 'agent'>): boolean {
   if (t.autoContinue) return t.autoContinue === 'on';
@@ -143,6 +154,15 @@ function thisLaunch(t: Task, at: number) {
   return launched ? at >= launched - 1000 : Date.now() - at < 10 * 60000;
 }
 
+// The turn had already ended, so "working" or "stalled" was wrong: show the task as it waits, without a stop for the user.
+const AFTER_STALL = 'Activity again at';
+const INFERRED_WORKING = new RegExp(`^(${AFTER_STALL}|Started working while Taskboard was restarting)`);
+function settle(t: Task) {
+  const doc = review.pendingFor(t.id);
+  store.update(t.id, { status: doc ? 'review' : 'idle', ask: doc ? `Review ${doc.name}` : '', agentError: undefined, stopReason: undefined,
+    statusSource: `The last turn had ended (read from the transcript at ${clock()}).` });
+}
+
 // Called by the watcher (index.ts reconcile) for each task with a live session, every 2 s.
 // readScreen returns the visible screen (cached by window activity in index.ts).
 export async function check(t: Task, readScreen: () => Promise<string>): Promise<void> {
@@ -174,14 +194,17 @@ export async function check(t: Task, readScreen: () => Promise<string>): Promise
     }
   }
 
-  // stalled: activity again ends it (the screen or the transcript changed)
+  // stalled: activity again ends it (the screen changed, or the transcript has a new conversation record). The file time
+  // alone is not activity: Claude Code changes it about once an hour in an idle session without a new record (task 510).
   const cur = store.get(t.id)!;
   if (cur.status === 'stopped' && cur.agentError?.kind === 'stalled') {
+    const seen = Date.parse(cur.agentError.seen), r = transcriptState(t, mtime);
+    if (r && ['finished', 'aborted'].includes(r.state) && r.at && r.at <= seen) { settle(cur); return; }
     const sig = screenSignature(await readScreen());
     const s = screens.get(t.id);
-    if (mtime > Date.parse(cur.agentError.seen) || (s && s.sig !== sig)) {
+    if ((r?.at ?? mtime) > seen || (s && s.sig !== sig)) {
       screens.set(t.id, { readAt: now, sig, changedAt: now });
-      store.update(t.id, { status: 'working', agentError: undefined, stopReason: undefined, statusSource: `Activity again at ${clock()} after the stall.` });
+      store.update(t.id, { status: 'working', agentError: undefined, stopReason: undefined, statusSource: `${AFTER_STALL} ${clock()} after the stall.` });
       store.appendLog(t.id, { did: 'The stalled agent shows activity again.' });
     }
     return;
@@ -211,7 +234,9 @@ export async function check(t: Task, readScreen: () => Promise<string>): Promise
   if (!limitMs) return;
   const quietMs = now - Math.max(screens.get(t.id)!.changedAt, mtime, Date.parse(after.statusAt) || 0, store.launchedAt.get(t.id) || 0);
   if (quietMs < limitMs) return;
-  const state = t.transcript ? external.readState(t.agent, t.transcript)?.state : undefined;
+  const state = transcriptState(t, mtime)?.state;
+  // "working" was only inferred (no hook reported a prompt), and the transcript shows that the turn ended
+  if ((state === 'finished' || state === 'aborted') && INFERRED_WORKING.test(after.statusSource || '') && !pending.hasOpen(t.id)) { settle(after); return; }
   if (stalled({ status: after.status, state, quietMs, limitMs, questionOpen: pending.hasOpen(t.id) }))
     stop(after, { kind: 'stalled', source: 'stall', text: `No change on the screen or in the transcript for ${Math.max(1, Math.round(quietMs / 60000))} min while the agent waited for the model` });
 }
