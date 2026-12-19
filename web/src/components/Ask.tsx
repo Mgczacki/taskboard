@@ -1,5 +1,6 @@
 // Ask panel on a canvas tile, labeled BTW in the interface: questions about the task, answered by a separate read-only agent (server/ask.ts).
 // The task's own agent gets no input. The panel polls the thread while an answer is on its way.
+import { taskRef } from '../address';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
@@ -48,8 +49,8 @@ export function AskPanel({ task, close, onSpinOff }: { task: Task; close: () => 
   return (
     <div className="ask" onMouseDown={e => e.stopPropagation()}>
       <div className="ask-h">
-        <b>BTW about #{task.num}</b>
-        <span className="sub" title="BTW: ask a separate agent a side question about this session. The running agent does not see it.">Ask a separate agent a side question about this session. #{task.num} does not see it.</span>
+        <b>BTW about {taskRef(task)}</b>
+        <span className="sub" title="BTW: ask a separate agent a side question about this session. The running agent does not see it.">Ask a separate agent a side question about this session. {taskRef(task)} does not see it.</span>
         <span className="sp" />
         {count > 0 && !busy && <button className="btn" title="Start a new thread (the next question starts a new conversation)" onClick={() => api.askClear(task.id).then(setThread)}>New thread</button>}
         <button className="btn ghost icon" title="Close (the thread is kept)" aria-label="Close BTW panel" onClick={close}>✕</button>

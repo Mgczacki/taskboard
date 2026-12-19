@@ -1,6 +1,7 @@
 // Dismiss on the Waiting page, the notification stack and the task panel marker (server/dismiss.ts keeps the entries).
 // A dismiss hides one waiting item until its signature changes. It does not change the task status. Set aside does:
 // it sets the status parked, and the task comes back when its agent works again.
+import { taskRef } from './address';
 import type { Dismissal, PendingItem, Task } from './api';
 import { api } from './api';
 export { quietTaskIds } from './dismissRules';
@@ -23,5 +24,5 @@ export function dismissItem(item: PendingItem, label: string, toast: ToastFn) {
   return api.dismissItem(item.id, label).then(d => toast(`#${item.taskNum}: dismissed. ${d.until ? `The agent still waits. ${backAt(d)}` : 'It shows again when something new happens.'}`, undo(d, toast))).catch(failed(toast));
 }
 export function dismissTask(t: Pick<Task, 'id' | 'num'>, label: string, toast: ToastFn) {
-  return api.dismissTask(t.id, label).then(d => toast(`#${t.num}: dismissed. The status is not changed. It shows again when something new happens.`, undo(d, toast))).catch(failed(toast));
+  return api.dismissTask(t.id, label).then(d => toast(`${taskRef(t)}: dismissed. The status is not changed. It shows again when something new happens.`, undo(d, toast))).catch(failed(toast));
 }

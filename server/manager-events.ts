@@ -8,6 +8,7 @@ import * as groups from './groups.ts';
 import * as messageQueue from './message-queue.ts';
 import * as managerGuide from './manager-guide.ts';
 import { PRESETS, presetOf } from './manager-role.ts';
+import * as machines from './machines.ts';
 
 export interface ManagerEvent { at: string; group: string; task: string; kind: string; text: string }
 const eventFile = join(TB_DIR, 'manager-events.jsonl');
@@ -34,6 +35,8 @@ const selfOnlyDigest = (text: string, manager: store.Task) => {
   const tasks = [...text.matchAll(/^- #([^\s]+) /gm)].map(x => x[1]);
   return tasks.length > 0 && tasks.length === Number(header[1]) && tasks.every(task => task === String(manager.num) || task === manager.id);
 };
+// "#12 title", or "studio#12 title" for a task of another machine
+const named = (task: string) => { const m = machines.member(task); return `${m.ref} ${m.task?.title || task}`; };
 const schedule = (group: string) => {
   if (timers.has(group)) return;
   const timer = setTimeout(() => { timers.delete(group); void flush(group); }, 120_000);
@@ -45,7 +48,7 @@ export function record(task: string, kind: string, text: string, immediate = fal
   for (const g of groups.groupsOf(task)) {
     if (!g.manager || g.manager === task) continue;
     const event: ManagerEvent = { at: new Date().toISOString(), group: g.id, task, kind, text: safe(text).slice(0, 500) };
-    const current = store.get(task), key = `${g.id}:${task}:${kind}`;
+    const current = machines.member(task).task, key = `${g.id}:${task}:${kind}`;
     const waitsForUser = current && (current.status === 'needs-you' || current.status === 'review' || current.waitingOn?.on === 'user');
     if (queue.some(x => eventKey(x) === eventKey(event)) || (waitsForUser && waitingEvents.get(key) === event.text)) continue;
     if (waitsForUser) waitingEvents.set(key, event.text); else waitingEvents.delete(key);
@@ -99,8 +102,8 @@ function groupChanged() {
     if (now.manager && store.get(now.manager)) {
       const changes = [
         ...(before.manager !== now.manager ? [`manager changed from ${before.manager || 'none'} to ${now.manager}`] : []),
-        ...removed.map(task => `#${store.get(task)?.num || task} ${store.get(task)?.title || task} left the group`),
-        ...added.map(task => `#${store.get(task)?.num || task} ${store.get(task)?.title || task} joined the group`),
+        ...removed.map(task => `${named(task)} left the group`),
+        ...added.map(task => `${named(task)} joined the group`),
       ];
       const event: ManagerEvent = { at: new Date().toISOString(), group: id, task: 'taskboard', kind: 'group', text: changes.join('; ') || 'Membership changed' };
       appendFileSync(eventFile, JSON.stringify(event) + '\n');
@@ -135,18 +138,18 @@ async function flushOnce(group: string) {
   const pending = messageQueue.list(manager.id).filter(q => q.state === 'queued' && !q.unconfirmed && q.from === 'taskboard' &&
     q.text.startsWith('[Taskboard event digest, ') && q.text.includes(`, group ${g.name}, `));
   const previous = pending.flatMap(q => q.text.split('\n').slice(1).join('\n').split('\nCurrent group:\n')[0].split('\nNo next step:\n')[0].split('\nBoard: ')[0].split('\n'));
-  const lines = [...new Set([...previous, ...events.map(x => x.task === 'taskboard' ? `- group: ${x.text}` : `- #${store.get(x.task)?.num || x.task} ${x.kind}: ${x.text}`)])];
+  const lines = [...new Set([...previous, ...events.map(x => x.task === 'taskboard' ? `- group: ${x.text}` : `- ${machines.member(x.task).ref} ${x.kind}: ${x.text}`)])];
   let snapshot = '';
   const whole = events.some(x => x.task === 'taskboard' || x.kind === 'ready');
   if (whole || lines.some(stopped)) {
     const { board } = await import('./waiting-board.ts');
-    const rows = Object.values(board(g).columns).flat() as { id: string; num: number; title: string; status: string; state?: string; violation?: string; waitingOn?: { on: string; needs: string; reason: string } }[];
-    const name = (row: typeof rows[number]) => `- #${row.num} ${row.title} (${row.status}${row.state ? `, ${row.state}` : ''})`;
+    const rows = Object.values(board(g).columns).flat() as { id: string; num: number; ref: string; title: string; status: string; state?: string; violation?: string; waitingOn?: { on: string; needs: string; reason: string } }[];
+    const name = (row: typeof rows[number]) => `- ${row.ref} ${row.title} (${row.status}${row.state ? `, ${row.state}` : ''})`;
     if (whole) snapshot = `\nCurrent group:\n${rows.map(row => `${name(row)}${row.waitingOn && row.waitingOn.on !== 'nothing' ? `: ${row.waitingOn.on}: ${row.waitingOn.needs || row.waitingOn.reason}` : ''}`).join('\n') || '- No active tasks'}`;
     const free = lines.some(stopped) ? rows.filter(row => row.id !== manager.id && row.status !== 'working' && row.violation) : [];
     if (free.length) snapshot += `\nNo next step:\n${free.map(row => `${name(row)}: ${row.violation}`).join('\n')}`;
   }
-  const count = lines.filter(line => /^- (?:group:|#)/.test(line)).length;
+  const count = lines.filter(line => /^- (?:group:|[a-z0-9-]*#)/.test(line)).length;
   const digest = `[Taskboard event digest, ${new Date().toISOString()}, group ${g.name}, ${count} events]\n${lines.join('\n')}${snapshot}\nBoard: tb board "${g.name}"`;
   if (groups.get(group)?.manager !== manager.id) return;
   try {

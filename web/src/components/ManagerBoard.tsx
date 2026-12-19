@@ -1,3 +1,4 @@
+import { taskRef } from '../address';
 import { isStaleMerge, REFRESH_LABEL } from '../staleCard';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { api, useStore, useStoreValue } from '../api';
@@ -7,7 +8,7 @@ import { PopMenu } from './PopMenu';
 import { DelegationSettings } from './DelegationSettings';
 import { GroupAutonomy } from './AutonomySettings';
 
-type TaskRef = { id: string; num: number; title: string };
+type TaskRef = { id: string; num: number; title: string; machine?: { id: string; name: string } };
 type RoleTask = TaskRef & { status: string; role?: string };
 
 const useManagers = () => useSyncExternalStore(subscribeManagers, managersVersion);
@@ -48,7 +49,7 @@ export function ManagerBadge({ id }: { id: string | undefined }) {
 export function ManagerMark({ manager, tasks, open }: { manager?: string; tasks: TaskRef[]; open: (id: string) => void }) {
   const t = manager ? tasks.find(x => x.id === manager) : undefined;
   if (!t) return null;
-  return <button className="mgr-mark" aria-label={`Manager: #${t.num} ${t.title}`} title={`Manager: #${t.num} ${t.title}. Click to open the manager task.`}
+  return <button className="mgr-mark" aria-label={`Manager: ${taskRef(t)} ${t.title}`} title={`Manager: ${taskRef(t)} ${t.title}. Click to open the manager task.`}
     onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); open(t.id); }}>◆</button>;
 }
 
@@ -111,13 +112,13 @@ function NeedsPanel({ group, rows, violations, report, manager, open, toast }: {
   const find = useFindCard();
   const tasks = useStoreValue(s => s.tasks);
   useEffect(() => { void fetch(`/api/manager/${encodeURIComponent(group)}`).then(r => r.json()).then((s: Scope) => setAudit(s.actions || [])).catch(() => setAudit([])); }, [group]);
-  const num = (id: string) => { const t = tasks.find(x => x.id === id); return t ? `#${t.num}` : id === 'user' ? 'you' : id; };
+  const num = (id: string) => { const t = tasks.find(x => x.id === id); return t ? `${taskRef(t)}` : id === 'user' ? 'you' : id; };
   const fail = (e: unknown) => toast(String((e as Error).message || e));
   const mgr = tasks.find(t => t.id === manager);
   return <div className="need-panel" onClick={e => e.stopPropagation()}>
     {violations.length > 0 && <div className="need-list" aria-label="Tasks that need a state check">
       {violations.map(row => <div key={row.id} className="need-row">
-        <button className="btn" onClick={() => open(row.id)}>#{row.num} {row.title}</button><small>{row.violation}</small>
+        <button className="btn" onClick={() => open(row.id)}>{taskRef(row)} {row.title}</button><small>{row.violation}</small>
       </div>)}
     </div>}
     <div className="need-tabs" role="tablist">
@@ -148,7 +149,7 @@ function NeedsPanel({ group, rows, violations, report, manager, open, toast }: {
         <span className="a">{a.result}</span>
       </div>)}
     </div>}
-    <div className="need-foot">◆ {mgr ? <button className="btn ghost" onClick={() => open(mgr.id)}>#{mgr.num} {mgr.title}</button> : manager} manages this group. The group menu (⋯) sets the manager.</div>
+    <div className="need-foot">◆ {mgr ? <button className="btn ghost" onClick={() => open(mgr.id)}>{taskRef(mgr)} {mgr.title}</button> : manager} manages this group. The group menu (⋯) sets the manager.</div>
   </div>;
 }
 
@@ -164,7 +165,7 @@ export function ManagerScope({ group, tasks }: { group: string; tasks: (TaskRef 
   const preset = scope.presets?.[key];
   return <div className="manager-scope">
     <label style={{ color: 'var(--dim)', margin: '8px 0 2px' }}>◆ Manager <select value={manager} onChange={e => change({ task: e.target.value || null })}>
-      <option value="">None</option>{tasks.filter(t => scope.group.tasks.includes(t.id) && (t.id === manager || canManage(t))).map(t => <option key={t.id} value={t.id}>#{t.num} {t.title}</option>)}
+      <option value="">None</option>{tasks.filter(t => !t.machine && scope.group.tasks.includes(t.id) && (t.id === manager || canManage(t))).map(t => <option key={t.id} value={t.id}>{taskRef(t)} {t.title}</option>)}
     </select></label>
     {preset && <>
       <label style={{ color: 'var(--dim)' }}>Preset <select value={key} disabled={!manager} title={manager ? 'What the manager may do without a card' : 'Choose a manager first. A new manager gets this default preset.'}
@@ -209,7 +210,7 @@ export function ManagerRoleButton({ t, variant, toast }: { t: RoleTask; variant:
   if (menu.hidden) return null;
   const manages = menu.choices.some(c => c.kind === 'stop');
   const off = !menu.choices.some(c => !c.disabled);
-  const title = menu.hint || (off ? menu.choices.find(c => c.disabled)?.disabled : undefined) || `${menu.label}: the group manager role of #${t.num}`;
+  const title = menu.hint || (off ? menu.choices.find(c => c.disabled)?.disabled : undefined) || `${menu.label}: the group manager role of ${taskRef(t)}`;
   const panel = <ManagerRole t={t} menu={menu} close={() => setOpen(false)} toast={toast} />;
   // In the ⋯ menu of a narrow window the entries are items of that menu, and the confirm panel opens in their place.
   // Canvas.tsx closes that menu when the toast comes, so close() has nothing to do here.
@@ -217,7 +218,7 @@ export function ManagerRoleButton({ t, variant, toast }: { t: RoleTask; variant:
   return <>
     <button ref={btn} className={variant === 'head' ? `b mgr-btn ${manages ? 'on' : ''} ${off ? 'off' : ''}` : `btn ${off ? 'off' : ''}`} aria-haspopup="dialog" aria-expanded={open}
       aria-label={menu.label} title={title} onPointerDown={e => e.stopPropagation()} onClick={() => setOpen(o => !o)}>{variant === 'head' ? '◆' : `◆ ${menu.label}`}</button>
-    {open && <PopMenu anchor={btn.current} close={() => setOpen(false)} className="mgr-role" align={variant === 'button' ? 'left' : 'right'} label={`Manager role of #${t.num}`}>{panel}</PopMenu>}
+    {open && <PopMenu anchor={btn.current} close={() => setOpen(false)} className="mgr-role" align={variant === 'button' ? 'left' : 'right'} label={`Manager role of ${taskRef(t)}`}>{panel}</PopMenu>}
   </>;
 }
 
@@ -247,10 +248,10 @@ function ManagerRole({ t, menu, close, toast, listFirst }: { t: RoleTask; menu: 
 }
 
 export function doneText(t: TaskRef, c: ManagerChoice, presetName: string) {
-  if (c.kind === 'stop') return `#${t.num} no longer manages ${c.group.name}.`;
-  if (c.kind === 'preset') return `#${t.num} manages ${c.group.name} with the preset ${presetName} now.`;
-  if (c.kind === 'replace') return `#${t.num} now manages ${c.group.name} in place of ${c.current?.num ? `#${c.current.num}` : c.current?.id}, with the preset ${presetName}.`;
-  return `#${t.num} now manages ${c.group.name} with the preset ${presetName}.`;
+  if (c.kind === 'stop') return `${taskRef(t)} no longer manages ${c.group.name}.`;
+  if (c.kind === 'preset') return `${taskRef(t)} manages ${c.group.name} with the preset ${presetName} now.`;
+  if (c.kind === 'replace') return `${taskRef(t)} now manages ${c.group.name} in place of ${c.current?.num ? `#${c.current.num}` : c.current?.id}, with the preset ${presetName}.`;
+  return `${taskRef(t)} now manages ${c.group.name} with the preset ${presetName}.`;
 }
 
 // The list of entries, or the confirm panel of one entry. It has no hooks, so the tests call it with each state.
@@ -274,21 +275,21 @@ export function ManagerRoleView({ t, menu, step, scope, preset, busy, error, pic
   </div>;
   const g = step.group.name;
   const cur = step.current?.num ? `#${step.current.num}` : step.current?.id;
-  const head = step.kind === 'stop' ? `Stop managing ${g}?` : step.kind === 'preset' ? `Change the preset of #${t.num} in ${g}`
-    : step.kind === 'replace' ? `Replace ${cur} as manager of ${g}?` : `Make #${t.num} manager of ${g}?`;
+  const head = step.kind === 'stop' ? `Stop managing ${g}?` : step.kind === 'preset' ? `Change the preset of ${taskRef(t)} in ${g}`
+    : step.kind === 'replace' ? `Replace ${cur} as manager of ${g}?` : `Make ${taskRef(t)} manager of ${g}?`;
   const action = step.kind === 'stop' ? 'Stop managing' : step.kind === 'preset' ? 'Change preset' : step.kind === 'replace' ? 'Replace manager' : 'Make manager';
   const same = step.kind === 'preset' && scope?.preset === preset;
   const needsScope = step.kind !== 'stop';
   return <div className="mgr-confirm" role="dialog" aria-label={head}>
     <b className="mgr-head">◆ {head}</b>
-    {step.kind === 'stop' && <div>The tasks of {g} no longer message #{t.num} without a card. Their messages get a card again. #{t.num} keeps running.</div>}
-    {step.kind === 'replace' && <div>{cur}{step.current?.title ? ` (${step.current.title})` : ''} stops managing {g}. #{t.num} takes the role. A group has one manager.</div>}
+    {step.kind === 'stop' && <div>The tasks of {g} no longer message {taskRef(t)} without a card. Their messages get a card again. {taskRef(t)} keeps running.</div>}
+    {step.kind === 'replace' && <div>{cur}{step.current?.title ? ` (${step.current.title})` : ''} stops managing {g}. {taskRef(t)} takes the role. A group has one manager.</div>}
     {needsScope && !scope && <div className="sub">Loading the presets…</div>}
     {needsScope && scope && <>
       <label className="mgr-preset">Preset <select autoFocus value={preset} onChange={e => setPreset(e.target.value as PresetKey)}>
         {Object.entries(scope.presets).map(([k, p]) => <option key={k} value={k}>{p.name}{k === scope.defaultPreset ? ' (default)' : ''}</option>)}
       </select></label>
-      <PresetText scope={scope} preset={preset} who={`#${t.num}`} rule={false} />
+      <PresetText scope={scope} preset={preset} who={`${taskRef(t)}`} rule={false} />
     </>}
     {error && <div className="sel-warn" role="alert">{error}</div>}
     <div className="row">

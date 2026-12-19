@@ -16,13 +16,13 @@ import { buildStatus, messageFor, type Column, type StatusGroup, type StatusInpu
 
 const LIVE_OUT = ['archived', 'parked', 'suspended'];
 
-type BoardRow = { id: string; num: number; title: string; status: string; ageMinutes: number; waitingOn?: store.WaitingOn };
+type BoardRow = { id: string; num: number; ref?: string; title: string; status: string; ageMinutes: number; waitingOn?: store.WaitingOn };
 function groupOf(board: ReturnType<typeof waitingBoard.board>): StatusGroup {
   const tasks: StatusTask[] = [];
   for (const [column, rows] of Object.entries(board.columns) as [Column, BoardRow[]][]) for (const r of rows) {
     const t = store.get(r.id);
     const w = r.waitingOn;
-    tasks.push({ num: r.num, title: r.title, agent: t?.agent || 'unknown', account: t?.account, status: r.status, column,
+    tasks.push({ num: r.num, ref: r.ref, title: r.title, agent: t?.agent || 'unknown', account: t?.account, status: r.status, column,
       wait: w ? `${w.on}${w.target ? ` ${w.target}` : ''}: ${w.needs || w.reason}` : undefined, minutes: r.ageMinutes });
   }
   const manager = board.group.manager ? store.get(board.group.manager)?.num : undefined;

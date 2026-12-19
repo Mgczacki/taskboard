@@ -1,6 +1,7 @@
 // The task panel: a bar, the notice strip, the info section (status, goal/now/waiting, links, actions), and tabs for
 // the live terminal and the log. The bar folds the info section and the strip away (task 280): the bar keeps the
 // number, the title, the status, the agent, the account and the number of notices.
+import { groupLabel, numOf, taskRef } from '../address';
 import { useEffect, useRef, useState } from 'react';
 import type { Group, Task } from '../api';
 import { AGENT_NAME, STATUS_LABEL, api, fmtWait, linkedTaskId, shortPath, useStoreValue } from '../api';
@@ -180,12 +181,12 @@ export function TaskPanel({ t, tasks, groups, onClose, onCanvas, onOpenTask, ini
       onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false); }}
       onDrop={e => { if (!hasFiles(e) || t.machine) return; e.preventDefault(); setDropping(false); uploadAll(t.id, e.dataTransfer.files, setDropMsg); }}>
       <div className={`drawer-resize ${resizing ? 'on' : ''}`} onPointerDown={startResize} onDoubleClick={resetWidth} title="Drag to resize. Double-click to reset." />
-      {dropping && <div className="dropnote">Drop to put in #{t.num}'s inbox</div>}
+      {dropping && <div className="dropnote">Drop to put in {taskRef(t)}'s inbox</div>}
       <div className={`dr-head thin ${isCtl ? 'ctl' : ''} ${collapsed ? 'collapsed' : ''}`}>
         <div className="dr-bar">
           <button className="dr-bar-toggle" aria-expanded={!collapsed} aria-controls={infoId} onClick={() => setCollapsed(!collapsed)}
             title={collapsed ? 'Show the details: notices, chips, goal, now, links and buttons' : 'Fold the details so the terminal gets the room'}>
-            <span className="chev" aria-hidden="true">{collapsed ? '▸' : '▾'}</span><span className="num">#{t.num}</span><b className="dr-bar-t">{isCtl ? 'controller' : t.title}</b>
+            <span className="chev" aria-hidden="true">{collapsed ? '▸' : '▾'}</span><span className="num">{taskRef(t)}</span><b className="dr-bar-t">{isCtl ? 'controller' : t.title}</b>
           </button>
           <ManagerBadge id={t.id} />
           <Dot s={t.status} /><PendingMarker taskId={t.id} small><span className={`st-label ${t.status}`} title={t.statusSource}>{STATUS_LABEL[t.status]}</span></PendingMarker>
@@ -219,7 +220,7 @@ export function TaskPanel({ t, tasks, groups, onClose, onCanvas, onOpenTask, ini
           <ManagerRoleButton t={t} variant="button" toast={toast} />
           <UrgentButton t={t} act={act} />
           <button ref={moreBtn} className="btn" aria-haspopup="true" aria-expanded={moreOpen} onClick={() => setMoreOpen(o => !o)} title="More actions: move, copy the tmux command, show on canvas, set aside, end, remove">⋯ More</button>
-          {moreOpen && <PopMenu anchor={moreBtn.current} close={() => setMoreOpen(false)} className="dr-more" align="left" label={`More actions for #${t.num}`}>
+          {moreOpen && <PopMenu anchor={moreBtn.current} close={() => setMoreOpen(false)} className="dr-more" align="left" label={`More actions for ${taskRef(t)}`}>
             {moreItems.map(m => <button key={m.label} className={`mi ${m.danger ? 'danger' : ''}`} title={m.title} onClick={() => { setMoreOpen(false); void m.run(); }}>{m.label}</button>)}
           </PopMenu>}
           {confirmRm && <><span className="sel-warn">Remove from Taskboard? The note goes to ~/.taskboard/trash; the conversation stays in {AGENT_NAME[t.agent]}.</span><button className="btn danger" onClick={() => api.remove(t.id).then(onClose, e => setErr(String(e.message || e)))}>Yes, remove</button><button className="btn ghost" onClick={() => setConfirmRm(false)}>Cancel</button></>}
@@ -263,9 +264,9 @@ export function TaskPanel({ t, tasks, groups, onClose, onCanvas, onOpenTask, ini
           <button className="btn ghost" onClick={() => setConfirmNew(false)}>Cancel</button>
         </div>}
         <div className="dr-meta"><ByController t={t} />{isCtl && <AgentChip a={t.agent} />}<MachineChip t={t} /><WhereChip t={t} /><BrowserAskChip t={t} />{isCtl && acct && <span className="chip" title={acct.dir}>{acct.name}</span>}<span className="chip mono" title={t.cwd}>{middleEllipsis(shortPath(t.cwd), 56)}</span>{t.branch && <span className="chip mono">{t.worktree ? 'worktree · ' : ''}{t.branch}</span>}{t.agent === 'antigravity' && <span className="chip mono" title="Estimate from visible transcript text. Repeated model context is not included.">{tokenEstimate === null ? 'Estimate unavailable' : `~${formatTokens(tokenEstimate)} tokens`}</span>}
-          {groups.filter(g => g.tasks.includes(t.id)).map(g => <span key={g.id} className="chip gchip" style={{ borderColor: g.color + '66', color: g.color }}><span className="sw" style={{ background: g.color }} />{g.name}<button className="gx" title={`Remove #${t.num} from ${g.name}. The agent keeps running.`} aria-label={`Remove from ${g.name}`} onClick={() => { const p = planUngroup(t.id, t.num, groups, g.id); if ('change' in p) runGroupChange(p.change, toast); }}>×</button></span>)}
+          {groups.filter(g => g.tasks.includes(t.id)).map(g => <span key={g.id} className="chip gchip" style={{ borderColor: g.color + '66', color: g.color }}><span className="sw" style={{ background: g.color }} />{groupLabel(g)}<button className="gx" title={`Remove ${taskRef(t)} from ${g.name}. The agent keeps running.`} aria-label={`Remove from ${g.name}`} onClick={() => { const p = planUngroup(t.id, numOf(t), groups, g.id); if ('change' in p) runGroupChange(p.change, toast); }}>×</button></span>)}
           <select className="gsel" value="" aria-label="Add to group" onChange={async e => { const v = e.target.value; if (v === '__new') { const n = prompt('Name for the new group'); if (n) await api.createGroup(n, [t.id]); } else if (v) await api.updateGroup(v, { add: t.id }); }}>
-            <option value="">＋ Add to group…</option>{groups.filter(g => !g.tasks.includes(t.id)).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}<option value="__new">New group…</option>
+            <option value="">＋ Add to group…</option>{groups.filter(g => !g.tasks.includes(t.id)).map(g => <option key={g.id} value={g.id}>{groupLabel(g)}</option>)}<option value="__new">New group…</option>
           </select>
         </div>
         {!!t.scopes?.length && <ScopeList t={t} toast={toast} />}
@@ -304,7 +305,7 @@ export function TaskPanel({ t, tasks, groups, onClose, onCanvas, onOpenTask, ini
           : <div className="term-wrap">{!collapsed && <div className={`term-brief ${briefOpen ? 'open' : ''}`} onClick={() => setBriefOpen(o => !o)} title={briefOpen ? 'Click to show only the first lines' : 'Click to show the whole task description'}><b>Task</b><span><TaskFileText taskId={t.id} text={desc} /></span><i className="more">{briefOpen ? 'less' : 'more'}</i></div>}<Terminal taskId={t.id} autoFocus glass={see ? glassAlpha(see) : 1} tint={see ? see.tint : 'panel'} /></div>)}
         {tab === 'log' && <>{noticeHistory(t.id).length > 0 && <div className="ns-history"><b>Notices in this panel since the page loaded</b><ul>{noticeHistory(t.id).map(h => <li key={h.key}><span className="sub">{new Date(h.at).toLocaleTimeString()}</span> {h.title}: {h.reason}</li>)}</ul></div>}<pre className="logtext">{log || 'No log entries yet.'}</pre></>}
         {tab === 'answers' && <AnswerHistory taskId={t.id} count={t.answerCount || 0} />}
-        {tab === 'browser' && <BrowserView key={t.id} id={t.id} title={`#${t.num} ${t.title}`} archived={t.status === 'archived'} remote={t.machine?.name} onCanvas={() => { openBrowserSplit(t.id); onCanvas(t.id); }} />}
+        {tab === 'browser' && <BrowserView key={t.id} id={t.id} title={`${taskRef(t)} ${t.title}`} archived={t.status === 'archived'} remote={t.machine?.name} onCanvas={() => { openBrowserSplit(t.id); onCanvas(t.id); }} />}
         {tab === 'procs' && <ProcList key={t.id} scope="tasks" id={t.id} cwd={t.cwd} />}
       </div>
     </aside>
@@ -315,7 +316,7 @@ export function TaskPanel({ t, tasks, groups, onClose, onCanvas, onOpenTask, ini
 // the branch. The server refuses to remove a worktree with uncommitted changes, and asks first about ignored files.
 function ScopeList({ t, toast }: { t: Task; toast: Toast }) {
   const remove = async (name: string, label: string) => {
-    if (!confirm(`Remove ${label} from #${t.num}? The branch stays in the repository. The agent gets a note in its inbox.`)) return;
+    if (!confirm(`Remove ${label} from ${taskRef(t)}? The branch stays in the repository. The agent gets a note in its inbox.`)) return;
     try {
       let r = await api.removeScope(t.id, name, false);
       if (r.ignored) {

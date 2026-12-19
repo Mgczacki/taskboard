@@ -11,6 +11,7 @@
 // - People (the "People" checkbox): Slack members that a task, the controller or the user sent a message to, or whose
 //   message was routed to a task. They are in their own "People" lane at the bottom in every lane layout, with the
 //   Controller, You and Unknown sender nodes for messages that no task proposed. Data: GET /api/a2anotes/graph.
+import { groupLabel, taskRef } from '../address';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Group, Status, Task } from '../api';
 import { AGENT_NAME, ATTN, ORDER, STATUS_LABEL, fmtWait } from '../api';
@@ -192,9 +193,9 @@ function build(tasksAll: Task[], groups: Group[], docsByTask: Record<string, Out
   const R = linked.size ? Math.max(...rank.values()) : -1;
 
   let laneDefs: { key: string; name: string; color: string }[];
-  if (mode === 'group') laneDefs = [...groups.map(g => ({ key: 'g:' + g.id, name: g.name, color: g.color })), { key: 'g:__none', name: 'Not in any group', color: 'var(--line2)' }];
+  if (mode === 'group') laneDefs = [...groups.map(g => ({ key: 'g:' + g.id, name: groupLabel(g), color: g.color })), { key: 'g:__none', name: 'Not in any group', color: 'var(--line2)' }];
   else if (mode === 'folder') laneDefs = [...new Set(tasks.map(folderOf))].sort((a, b) => a.localeCompare(b)).map(f => ({ key: 'f:' + f, name: f, color: 'var(--line2)' }));
-  else if (mode === 'links') laneDefs = [...sets.map((set, i) => ({ key: 'l:' + i, name: `Linked set of #${setLead(set).num}`, color: 'var(--accent)' })), { key: 'l:__none', name: 'No links', color: 'var(--line2)' }];
+  else if (mode === 'links') laneDefs = [...sets.map((set, i) => ({ key: 'l:' + i, name: `Linked set of ${taskRef(setLead(set))}`, color: 'var(--accent)' })), { key: 'l:__none', name: 'No links', color: 'var(--line2)' }];
   else laneDefs = ORDER.map(s => ({ key: 's:' + s, name: STATUS_LABEL[s], color: `var(${STVAR[s]})` }));
   if (showPeople) laneDefs.push({ key: PEOPLE, name: 'People', color: 'var(--st-review)' });
 
@@ -432,7 +433,7 @@ export function GraphView({ tasks, groups, open }: Props) {
 
   // what the message panel shows, from the current layout so that it follows live updates
   const shown = (m: MailBrief) => showArch || !m.dismissedAt;
-  const nodeName = (id: string) => { const n = L.nodes.get(id); return !n ? id : n.kind === 'task' ? `#${n.t!.num} ${n.t!.title}` : n.kind === 'person' ? n.person!.name : SOURCES[n.src!] || id; };
+  const nodeName = (id: string) => { const n = L.nodes.get(id); return !n ? id : n.kind === 'task' ? `${taskRef(n.t!)} ${n.t!.title}` : n.kind === 'person' ? n.person!.name : SOURCES[n.src!] || id; };
   let panelView: React.ReactNode = null;
   if (panel) {
     const close = () => setPanel(null);
@@ -459,7 +460,7 @@ export function GraphView({ tasks, groups, open }: Props) {
       <div className="gtool">
         <span className="lbl">Lanes by</span>
         <div className="seg">{(['group', 'folder', 'status', 'links'] as LaneMode[]).map(m => <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m === 'links' ? 'One lane for each set of linked tasks; a task that must finish first is to the left' : undefined}>{m[0].toUpperCase() + m.slice(1)}</button>)}</div>
-        {mode === 'links' && <label className="opt">Start from <select value={startGroup} onChange={e => setStartGroup(e.target.value)} aria-label="Start from"><option value="">All tasks</option>{groups.map(g => <option key={g.id} value={g.id}>Group: {g.name}</option>)}</select></label>}
+        {mode === 'links' && <label className="opt">Start from <select value={startGroup} onChange={e => setStartGroup(e.target.value)} aria-label="Start from"><option value="">All tasks</option>{groups.map(g => <option key={g.id} value={g.id}>Group: {groupLabel(g)}</option>)}</select></label>}
         {mode !== 'links' && <label className="opt"><input type="checkbox" checked={showLinks} onChange={e => setShowLinks(e.target.checked)} /> Links</label>}
         {mode !== 'links' && <><label className="opt"><input type="checkbox" checked={showDocs} onChange={e => setShowDocs(e.target.checked)} /> Documents</label>
         <label className="opt"><input type="checkbox" checked={showPeople} onChange={e => setShowPeople(e.target.checked)} /> People</label></>}
@@ -574,12 +575,12 @@ function NodeCard({ n, groups, mode, sel, hl, onEnter, onLeave, onClick }: { n: 
   const shown = mode === 'group' ? others : gs;
   return (
     <div className={`gnode task ${t.status} ${cls}`} style={{ ...style, '--sc': `var(${STVAR[t.status]})` } as React.CSSProperties} onPointerEnter={onEnter} onPointerLeave={onLeave} onClick={onClick}>
-      <div className="r1"><Dot s={t.status} /><span className="num">#{t.num}</span><ManagerBadge id={t.id} />{attn && <span className="wait">waiting {fmtWait(t.waitMin)}</span>}<span className="ag">{t.agent === 'claude' ? 'Claude' : AGENT_NAME[t.agent]}</span></div>
+      <div className="r1"><Dot s={t.status} /><span className="num">{taskRef(t)}</span><ManagerBadge id={t.id} />{attn && <span className="wait">waiting {fmtWait(t.waitMin)}</span>}<span className="ag">{t.agent === 'claude' ? 'Claude' : AGENT_NAME[t.agent]}</span></div>
       <div className={`ti ${t.link?.state === 'superseded' ? 'lk-strike' : ''}`}>{t.title}</div>
       <div className="ln">{t.link?.state === 'blocked' ? <><b className="lk-blk">Blocked</b> {line}</> : line}</div>
       <div className="ft">
-        {shown.map(g => <i key={g.id} style={{ background: g.color }} title={g.name} />)}
-        {mode === 'group' && others.length > 0 ? <span className="also">also in {others.map(g => g.name).join(', ')}</span> : <span>{mode === 'folder' ? (t.branch || '') : folderOf(t)}</span>}
+        {shown.map(g => <i key={g.id} style={{ background: g.color }} title={groupLabel(g)} />)}
+        {mode === 'group' && others.length > 0 ? <span className="also">also in {others.map(groupLabel).join(', ')}</span> : <span>{mode === 'folder' ? (t.branch || '') : folderOf(t)}</span>}
         {io > 0 && <span className="io">in {t.docs?.inbox || 0} · out {t.docs?.outbox || 0}</span>}
       </div>
     </div>

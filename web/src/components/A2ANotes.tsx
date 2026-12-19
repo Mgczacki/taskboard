@@ -1,6 +1,7 @@
 // The message lists of the Inbox page, through /api/a2anotes (server/a2anotes/routes.ts) and A2A Notes
 // (github.com/Mgczacki/a2a-notes). The dashboard acts as the person. Message text shows as plain text.
 // Setup and Slack sign-in are on the Settings page (web/src/components/Integrations.tsx).
+import { taskRef } from '../address';
 import { useEffect, useRef, useState } from 'react';
 import { useStore, type Task } from '../api';
 import { cardControls, loadOrder, messageCardsKey, versionLines } from '../a2aCard';
@@ -202,7 +203,7 @@ export function TaskNotesList({ tasks }: { tasks: Task[] }) {
     {error && <p role="alert">{error}</p>}
     {notes.map(n => { const t = tasks.find(x => x.id === n.task); return <article key={n.id} className="mail-item">
       <h3>{n.subject}</h3>
-      <p className="mail-meta">From {n.task === 'controller' ? 'the controller' : t ? `#${t.num} ${t.title}` : n.task}. {date(n.created)}.{n.seen ? '' : ' Unread.'}</p>
+      <p className="mail-meta">From {n.task === 'controller' ? 'the controller' : t ? `${taskRef(t)} ${t.title}` : n.task}. {date(n.created)}.{n.seen ? '' : ' Unread.'}</p>
       <p className="mail-body" style={{ whiteSpace: 'pre-wrap' }}>{n.body}</p>
       <div className="mail-tabs">
         {!n.seen && <button className="btn" onClick={() => void post(`${n.id}/seen`)}>Mark as read</button>}

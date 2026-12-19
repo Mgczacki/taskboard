@@ -1,5 +1,6 @@
 // Shared parts of the message pages: the dashboard's view of a message (GET /api/a2anotes/view/:id, made by toView in
 // server/a2anotes/routes.ts), its state labels, and the body with the flagged sentences marked.
+import { taskRef } from '../address';
 import type { Task } from '../api';
 
 export interface QualityView { state: string; flags: { text: string; start: number; end: number; reason: string; code?: string }[] }
@@ -52,7 +53,7 @@ export function sentState(m: Pick<Message, 'state' | 'sentAt' | 'sending' | 'err
   if (m.review) return m.approver === 'controller' ? 'Awaiting the controller' : 'Awaiting your approval';
   return 'Awaiting the check';
 }
-function taskLabel(id: string, tasks: Task[]) { const t = tasks.find(x => x.id === id); return t ? `#${t.num} ${t.title}` : id; }
+function taskLabel(id: string, tasks: Task[]) { const t = tasks.find(x => x.id === id); return t ? `${taskRef(t)} ${t.title}` : id; }
 // What happens next to an incoming message, from the levels in A2A Notes
 export function inboxState(m: Message, tasks: Task[]) {
   if (m.failure) return 'The message could not be read. No agent receives it.';
@@ -73,5 +74,5 @@ export function proposer(m: Pick<Message, 'proposedBy'>, tasks: Task[]) {
   if (!m.proposedBy) return 'Unknown';
   if (m.proposedBy.actor !== 'task') return m.proposedBy.actor === 'user' ? 'You' : 'Controller';
   const task = tasks.find(t => t.id === m.proposedBy?.task);
-  return `${task ? `#${task.num} ${task.title}` : m.proposedBy.task || 'Unknown task'}${m.proposedBy.agent ? ` (${m.proposedBy.agent})` : ''}`;
+  return `${task ? `${taskRef(task)} ${task.title}` : m.proposedBy.task || 'Unknown task'}${m.proposedBy.agent ? ` (${m.proposedBy.agent})` : ''}`;
 }

@@ -59,12 +59,29 @@ async function call(method, path, body) {
   }
   return data;
 }
+// #12, or studio#12 for a task of another machine
+const address = t => `${t.machine ? t.machine.id : ''}#${t.num}`;
+// a group by id or name. A name alone prefers the group of this machine; studio~<id> names a group of another machine.
+const groupNamed = (gs, ref) => gs.find(g => g.id === ref) || gs.find(g => !g.machine && g.name === ref);
 let tasksCache;
 const tasks = async () => (tasksCache ||= await call('GET', '/api/tasks'));
+function noGroup(gs, ref) {
+  const others = gs.filter(g => g.machine && g.name === ref).map(g => `${g.id} on ${g.machine.name}`);
+  console.error(`tb: no group ${ref}${others.length ? ` on this machine. Other machines have that name: ${others.join(', ')}` : ''}`); process.exit(1);
+}
 async function task(ref) {
-  const all = await tasks(); const n = String(ref || '').replace(/^#/, '');
-  const t = all.find(x => String(x.num) === n || x.id === ref);
-  if (!t) { console.error(`tb: no task ${ref}`); process.exit(1); }
+  const all = await tasks(), text = String(ref || ''), n = text.replace(/^#/, '');
+  // a reference with a machine (studio#12, studio~id): the server knows the names of the machines (server/addresses.ts)
+  if (text.indexOf('#') > 0 || text.includes('~')) {
+    const found = await call('GET', `/api/resolve?ref=${encodeURIComponent(text)}`);
+    return all.find(x => x.id === found.id);
+  }
+  // a number alone is a task of this machine, never a task of another machine with the same number
+  const t = all.find(x => !x.machine && (String(x.num) === n || x.id === text));
+  if (!t) {
+    const others = all.filter(x => x.machine && String(x.num) === n).map(address);
+    console.error(`tb: no task ${text}${others.length ? ` on this machine. Other machines have that number: ${others.join(', ')}` : ''}`); process.exit(1);
+  }
   return t;
 }
 // tb new --after / --replaces / --follows / --related (or the same fields in a --batch plan): a task number, or several
@@ -124,7 +141,7 @@ function printSet(s, byId) {
   }
 }
 // errorLabel: a model or API error (server/agent-errors.ts shortLabel), "Stopped: model overloaded" or "Retrying (attempt 3/10)"
-const line = t => `#${String(t.num).padEnd(4)} ${t.status.padEnd(10)} ${t.agent.padEnd(11)} ${t.title}${t.errorLabel ? `  — ${t.errorLabel}${t.agentError?.text ? `: ${t.agentError.text}` : ''}` : ''}${t.ask ? `  — waiting: ${t.ask}` : ''}${t.deliveryWait ? `  — delivery waits: ${t.deliveryWait.reason}` : ''}`;
+const line = t => `${address(t).padEnd(5)} ${t.status.padEnd(10)} ${t.agent.padEnd(11)} ${t.title}${t.errorLabel ? `  — ${t.errorLabel}${t.agentError?.text ? `: ${t.agentError.text}` : ''}` : ''}${t.ask ? `  — waiting: ${t.ask}` : ''}${t.deliveryWait ? `  — delivery waits: ${t.deliveryWait.reason}` : ''}`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const HELP = `tb — Taskboard command line
@@ -290,7 +307,9 @@ const HELP = `tb — Taskboard command line
   tb proc stop <name> [--remove] | tb proc restart <name>   [--task <task>]
   tb browser [status|tabs|open <url>|ask "<what the user must do>"|ask --clear|start|stop] [--task <task>]
                                      your task's own Chrome, shown in Taskboard (agents use the task-browser MCP tools)
-<task> is a number (12 or #12) or a task id.`;
+<task> is a number (12 or #12) or a task id. A number alone names a task of this machine.
+studio#12 names task 12 of the paired machine studio. tb info prints the address of this machine and of each paired machine.
+<group> is a name or a group id. A name alone names a group of this machine. tb group list prints the ids of the groups of other machines.`;
 
 // Options of the process and browser commands, read from the words before "--" only, so the command itself keeps
 // its own flags.
@@ -334,7 +353,7 @@ switch (cmd) {
     const { opts } = runtimeArgs(rest, ['--group', '--task']);
     if (opts.group) {
       // the items of the group's tasks, each with the task that owns it
-      const g = (await call('GET', '/api/groups')).find(x => x.name === opts.group || x.id === opts.group);
+      const g = groupNamed(await call('GET', '/api/groups'), opts.group);
       if (!g) { console.error(`tb: no group ${opts.group}`); process.exit(1); }
       const r = await call('GET', `/api/runtime?tasks=${g.tasks.map(encodeURIComponent).join(',')}`);
       if (has('--json')) { console.log(JSON.stringify(r, null, 2)); break; }
@@ -489,6 +508,9 @@ switch (cmd) {
   case 'info': {
     const i = await call('GET', '/api/info');
     console.log(`Machine:     ${i.machine} (host ${i.host})`);
+    const ms = await call('GET', '/api/machines');
+    console.log(`Address:     ${ms.find(m => m.local)?.address || i.machine}#<number> · identity ${i.machineId}`);
+    for (const m of ms.filter(m => !m.local)) console.log(`Paired:      ${m.id}#<number> · ${m.name} · ${m.online ? 'online' : `offline${m.error ? `: ${m.error}` : ''}`}${m.identity ? ` · identity ${m.identity}` : ''}`);
     console.log(`Taskboard:   ${i.url} · process ${i.pid} · ${i.tasks} tasks`);
     if (i.controller) console.log(`Controller:  “${i.controller.label}” · ${i.controller.agentName || i.controller.agent} · account ${i.controller.account || 'default'} · ${i.controller.status}${i.controller.skipPermissions ? ' · permission prompts skipped' : ''}${i.controller.remoteUrl ? `\nRemote:      ${i.controller.remoteUrl}` : ''}`);
     else console.log('Controller:  not started');
@@ -506,7 +528,7 @@ switch (cmd) {
     const status = flag('--status'), group = flag('--group'), json = has('--json');
     let list = (await tasks()).filter(t => t.status !== 'archived');
     if (status) list = list.filter(t => status.split(',').includes(t.status));
-    if (group) { const g = (await call('GET', '/api/groups')).find(x => x.name === group || x.id === group); list = list.filter(t => g && g.tasks.includes(t.id)); }
+    if (group) { const gs = await call('GET', '/api/groups'), g = groupNamed(gs, group); if (!g) noGroup(gs, group); list = list.filter(t => g && g.tasks.includes(t.id)); }
     console.log(json ? JSON.stringify(list, null, 2) : list.map(line).join('\n') || 'No tasks.');
     break;
   }
@@ -558,7 +580,7 @@ switch (cmd) {
       console.log(board.group.name);
       for (const [key, rows] of Object.entries(board.columns)) {
         console.log(`  ${key}: ${rows.length}`);
-        for (const r of rows) console.log(`    #${r.num} ${r.title} · ${r.ageMinutes} min · ${r.source}${r.state ? ` · ${r.state}` : ''}${r.waitingOn ? ` · ${r.waitingOn.on}: ${r.waitingOn.needs || r.waitingOn.reason}` : ''}`);
+        for (const r of rows) console.log(`    ${r.ref || `#${r.num}`} ${r.title} · ${r.ageMinutes} min · ${r.source}${r.state ? ` · ${r.state}` : ''}${r.waitingOn ? ` · ${r.waitingOn.on}: ${r.waitingOn.needs || r.waitingOn.reason}` : ''}`);
       }
     }
     break;
@@ -790,16 +812,16 @@ switch (cmd) {
       break;
     }
     const gs = await call('GET', '/api/groups');
-    if (sub === 'list') { console.log(gs.map(g => `${g.name} (${g.tasks.length})`).join('\n') || 'No groups.'); break; }
+    if (sub === 'list') { console.log(gs.map(g => `${g.name} (${g.tasks.length})${g.machine ? `  on ${g.machine.name}, id ${g.id}` : ''}`).join('\n') || 'No groups.'); break; }
     if (!['add', 'rm'].includes(sub) || !name) { console.error('tb group add|rm <group> <task…> [--user-request "exact user message" for controller]'); process.exit(1); }
     const userRequest = flag('--user-request');
     const taskRefs = args.slice(3);
     if (!taskRefs.length) { console.error('Give at least one task.'); process.exit(1); }
     if (process.env.TASK_ID === 'controller' && !userRequest) { console.error('Give --user-request with the exact user message.'); process.exit(1); }
-    let g = gs.find(x => x.name === name || x.id === name);
-    if (!g) { console.error(`tb: no group ${name}`); process.exit(1); }
+    const g = groupNamed(gs, name);
+    if (!g) noGroup(gs, name);
     const ids = []; for (const r of taskRefs) ids.push((await task(r)).id);
-    await call('PATCH', `/api/groups/${g.id}`, sub === 'add' ? { add: ids, userRequest } : { remove: ids, userRequest });
+    await call('PATCH', `/api/groups/${encodeURIComponent(g.id)}`, sub === 'add' ? { add: ids, userRequest } : { remove: ids, userRequest });
     console.log(`${g.name}: ${sub === 'add' ? 'added' : 'removed'} ${taskRefs.join(', ')}`);
     break;
   }

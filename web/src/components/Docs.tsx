@@ -1,6 +1,7 @@
 // Inbox / outbox tab, Markdown reader and floating HTML previews.
 // Agent-written files are shown safely: Markdown is sanitized; HTML runs in a sandboxed iframe served with a
 // sandbox Content-Security-Policy, so it cannot reach Taskboard's API.
+import { taskRef } from '../address';
 import DOMPurify from 'dompurify';
 import { uploadAll } from '../drop';
 import { marked } from 'marked';
@@ -61,8 +62,8 @@ export function DocsTab({ t, tasks, documentLink }: { t: Task; tasks: Task[]; do
       </div>
       <button className="btn" onClick={() => openDoc(x)} title={x.kind === 'html' ? 'Preview in a floating window (Space)' : 'Read (Space)'}>{x.kind === 'html' ? 'Preview' : 'Read'}</button>
       <button className="btn" onClick={() => openInBrowser(x.path, x.name)} title="Open at full size in its own browser tab (Enter)">Open in new tab ↗</button>
-      {box === 'outbox' && <select value="" onChange={async e => { const to = e.target.value; if (!to) return; try { const result = await api.sendDoc(t.id, x.name, to); const tt = tasks.find(y => y.id === to)!; setMsg(result.delivery === 'delivered' ? `Sent to #${tt.num}.${result.resumed ? ' The task resumed.' : ' The agent received the notice.'}` : result.delivery === 'queued' ? `Copied to #${tt.num}. The agent was not told yet: ${result.reason} Taskboard tells it when its input box is empty.` : `Copied to #${tt.num}, but the agent was not told: ${result.reason}`); load(); } catch (error) { setMsg((error as Error).message); load(); } }}>
-        <option value="">Send to task…</option>{others.map(o => <option key={o.id} value={o.id}>#{o.num} {o.title}</option>)}
+      {box === 'outbox' && <select value="" onChange={async e => { const to = e.target.value; if (!to) return; try { const result = await api.sendDoc(t.id, x.name, to); const tt = tasks.find(y => y.id === to)!; setMsg(result.delivery === 'delivered' ? `Sent to ${taskRef(tt)}.${result.resumed ? ' The task resumed.' : ' The agent received the notice.'}` : result.delivery === 'queued' ? `Copied to ${taskRef(tt)}. The agent was not told yet: ${result.reason} Taskboard tells it when its input box is empty.` : `Copied to ${taskRef(tt)}, but the agent was not told: ${result.reason}`); load(); } catch (error) { setMsg((error as Error).message); load(); } }}>
+        <option value="">Send to task…</option>{others.map(o => <option key={o.id} value={o.id}>{taskRef(o)} {o.title}</option>)}
       </select>}
       {box === 'inbox' && <button className="btn ghost" onClick={async () => { await api.removeInbox(t.id, x.name); load(); }}>Remove</button>}
     </div>

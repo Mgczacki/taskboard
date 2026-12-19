@@ -419,6 +419,15 @@ A move between windows never changes a task's groups. A new task goes after the 
 - **Machines:** run Taskboard on another machine, publish it on your Tailscale network with `tailscale serve --bg 4317`,
   and add it (address + its `~/.taskboard/token`) with ＋ next to Machines. Its tasks appear here with a machine label;
   actions and terminals are forwarded to it.
+- **Task addresses:** each machine counts its own task numbers. `#12` is task 12 of this machine. `studio#12` is task 12 of
+  the paired machine `studio`. The dashboard and `tb` write both forms. A number alone never selects a task of another
+  machine. `tb info` prints the address and the identity of each machine. The identity (`~/.taskboard/machine-id`) does
+  not change when a machine gets a new name. The machine part of an address also takes the first characters of the identity.
+- **Groups across machines:** one machine owns each group and keeps its file, order, manager and rules. Every paired machine shows the
+  group with the name of its owner, for example `Release · Studio`. Two machines can each own a group named `Release`. A
+  group can hold tasks of any machine that its owner is paired with. The dashboard sends a change to the owner, so the owner must be online.
+  In `tb`, a group name alone is a group of this machine, and `studio~release` is the group of `studio`. Both machines must
+  be paired with each other. This needs no service other than a network path between them, for example Tailscale.
 - **Security:** the server listens on 127.0.0.1 only. Browser requests must come from Taskboard's own page. Anything
   else that changes state or opens a terminal must send the token in `~/.taskboard/token`. Agent-written HTML is
   served with a sandbox policy so it cannot call the API. Limit resets and approvals can only be done from the dashboard.
@@ -430,6 +439,9 @@ A move between windows never changes a task's groups. A new task goes after the 
 - The Codex approval bell is wired (tmux `alert-bell` hook) but could not be exercised: your Codex setup approves commands
   automatically, so no approval prompt appeared in testing.
 - Moving a session to another account works for Claude Code only.
+- The manager of a group runs on the machine that owns the group. It gets status events for the tasks of other machines,
+  but no check-ins, cards or reported waits. Its messages to those tasks follow the rules for other machines (a card, or the all-task
+  communication setting).
 - Documents cannot yet be sent between tasks on different machines (only within one machine).
 - The `task-browser` MCP server needs Node 20.19 or 22.12 or newer. Taskboard uses the first such Node it finds (for
   example `/opt/homebrew/opt/node@22/bin/node`). Without one, tasks get no task browser tools.

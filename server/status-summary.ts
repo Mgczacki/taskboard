@@ -9,7 +9,7 @@ export const COLUMN_NAME: Record<Column, string> = {
 };
 const COLUMN_ORDER: Column[] = ['needsYou', 'blocked', 'waitingOther', 'running', 'free'];
 
-export interface StatusTask { num: number; title: string; agent: string; account?: string; status: string; column: Column; wait?: string; minutes: number }
+export interface StatusTask { num: number; ref?: string; title: string; agent: string; account?: string; status: string; column: Column; wait?: string; minutes: number }
 export interface StatusGroup { name: string; manager?: number; tasks: StatusTask[] }
 export interface StatusNeed { kind: 'card' | 'question' | 'review'; id: string; taskNum?: number; text: string }
 export interface StatusAccount { id: string; name: string; agent: string; running: number; maxParallel: number; limited?: string; usage?: string }
@@ -45,7 +45,7 @@ export function counts(input: StatusInput): string {
 
 export function taskLine(t: StatusTask): string {
   const who = t.account ? `${t.agent}/${t.account}` : t.agent;
-  return `#${t.num} ${cut(t.title, TITLE_MAX)} · ${who} · ${t.status} · ${t.minutes} min${t.wait ? ` · waits: ${cut(t.wait, WAIT_MAX)}` : ''}`;
+  return `${t.ref || `#${t.num}`} ${cut(t.title, TITLE_MAX)} · ${who} · ${t.status} · ${t.minutes} min${t.wait ? ` · waits: ${cut(t.wait, WAIT_MAX)}` : ''}`;
 }
 
 export function buildStatus(input: StatusInput): string {

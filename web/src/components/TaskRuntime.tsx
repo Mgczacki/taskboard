@@ -4,6 +4,7 @@
 //   small panel with the items, their memory, and buttons for the Browser tab, the Processes tab and the pop-out.
 // - RuntimeList: the items of a set of tasks with memory and a total. The group view uses it with one row for each item
 //   of each task in the group, labeled with the owning task. It reads GET /api/runtime every 4 s, only while it is shown.
+import { taskRef } from '../address';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { RuntimeItem, RuntimeList as RuntimeData, Task } from '../api';
@@ -83,7 +84,7 @@ export function RuntimeList({ tasks, showOwner, onOpen, pictures = false }: { ta
               <td>{i.port && i.kind === 'proc' ? <a href={`http://localhost:${i.port}`} target="_blank" rel="noreferrer" title="Open in your own browser">{i.port}</a> : '—'}</td>
               <td className="rtl-mem">{on(i) ? mb(i.memMb) : '—'}</td>
               <td className="rtl-act">
-                {showOwner && i.kind === 'browser' && t && <button className="btn" onClick={() => popOutBrowser(i.task, `#${t.num} ${t.title}`, '', on(i))} title="Show this browser in its own window">Pop out</button>}
+                {showOwner && i.kind === 'browser' && t && <button className="btn" onClick={() => popOutBrowser(i.task, `${taskRef(t)} ${t.title}`, '', on(i))} title="Show this browser in its own window">Pop out</button>}
                 {on(i) && <button className="btn" disabled={busy === k} onClick={() => stop(i)} title={i.kind === 'browser' ? `Close the browser of #${t?.num}. Its pages open again at the next start.` : `Stop ${i.name} of #${t?.num}. Other items keep running.`}>Stop</button>}
               </td>
             </tr>
@@ -126,12 +127,12 @@ function RuntimePopover({ t, anchor, close, onOpen }: { t: Task; anchor: HTMLEle
   }, [anchor]);
   return createPortal(
     <div ref={box} className="rtb-pop" style={{ left, top, width }} onPointerDown={e => e.stopPropagation()}>
-      <div className="rtb-pop-h"><b>#{t.num} {t.title}</b><span className="sp" /><button className="btn ghost" onClick={close} title="Close">✕</button></div>
+      <div className="rtb-pop-h"><b>{taskRef(t)} {t.title}</b><span className="sp" /><button className="btn ghost" onClick={close} title="Close">✕</button></div>
       <RuntimeList tasks={[t]} showOwner={false} onOpen={(_id, tab) => onOpen(tab)} />
       <div className="rtb-pop-f">
         <button className="btn" onClick={() => onOpen('browser')}>Browser tab</button>
         <button className="btn" onClick={() => onOpen('procs')}>Processes tab</button>
-        <button className="btn" onClick={() => { popOutBrowser(t.id, `#${t.num} ${t.title}`, '', t.status !== 'archived'); close(); }} title="Show the browser in its own window">Pop out browser</button>
+        <button className="btn" onClick={() => { popOutBrowser(t.id, `${taskRef(t)} ${t.title}`, '', t.status !== 'archived'); close(); }} title="Show the browser in its own window">Pop out browser</button>
       </div>
     </div>,
     document.body,

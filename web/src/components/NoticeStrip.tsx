@@ -5,6 +5,7 @@
 // "more" control for the whole text, and the buttons of the notice. An information note hides itself after
 // AUTO_HIDE_MS or at the next click outside the strip; the LOG tab keeps it (noticeHistory).
 // Hide on a note only hides it in this panel. It does not change what the task was told (task 274).
+import { taskRef } from '../address';
 import { useEffect, useRef, useState } from 'react';
 import type { QueuedMessage, Task } from '../api';
 import { api } from '../api';
@@ -41,7 +42,7 @@ export function noticeActions(n: TaskNotice, c: ActionContext): NoticeAction[] {
     if (failed.length) out.push({ label: 'Type again', title: `Wait for an empty input box again, then type ${them(failed.length, 'the message', 'the # messages')}`, run: () => act(each(failed.map(q => q.id), id => api.queueAction(t.id, id, 'retry'))) });
     else if (qs.length) out.push({ label: 'Type now', title: 'Try to type the first message now. Nothing is typed when the box holds text or a question shows.', run: async () => {
       const r = await act(api.queueAction(t.id, qs[0].id, 'type')) as { state?: string; reason?: string } | undefined;
-      if (r?.state) c.toast(r.state === 'delivered' ? `Typed into #${t.num}.` : `Not typed: ${r.reason}`);
+      if (r?.state) c.toast(r.state === 'delivered' ? `Typed into ${taskRef(t)}.` : `Not typed: ${r.reason}`);
     } });
     if (qs.length) out.push({ label: 'Remove', title: `Remove ${them(qs.length, 'the message', 'the # messages')}. ${them(qs.length, 'It is', 'They are')} not delivered, and a sender task is told.`, run: () => act(each(qs.map(q => q.id), id => api.queueAction(t.id, id, 'remove'))) });
     return out;

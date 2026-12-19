@@ -11,6 +11,7 @@ import * as accounts from './accounts.ts';
 import * as agents from './agents.ts';
 import * as groups from './groups.ts';
 import * as machines from './machines.ts';
+import { SEP, toStored } from './addresses.ts';
 import * as store from './store.ts';
 import * as tmux from './tmux.ts';
 
@@ -311,6 +312,7 @@ export async function stage(input: StageInput, sourceMachine: machines.Machine) 
       'Check this worktree before continuing. The conversation starts here with this handoff.',
     ].join('\n\n'), { mode: 0o600 });
     store.update(id, { handoff });
+    // An older source sends group names. Now the groups stay on their machine and keep the moved task (followGroups).
     for (const name of input.groups.filter(x => typeof x === 'string' && x.length <= 80)) {
       const group = groups.all().find(g => g.name === name) || groups.create(name);
       groups.update(group.id, { tasks: [...group.tasks, id] });
@@ -361,6 +363,7 @@ export async function start(transferId: string) {
     store.update(t.id, { transfer: { ...t.transfer!, state: 'failed' }, status: 'suspended', statusSource: `Transfer start failed: ${String(e)}` }); throw e;
   }
   store.update(t.id, { transfer: { ...t.transfer!, state: 'started' }, statusSource: 'Transferred task started on this machine.' });
+  if (t.transfer?.peerIdentity) followGroups(t.transfer.peerIdentity + SEP + t.transfer.task, t.id);
   return { id: t.id, num: t.num, state: 'started' };
 }
 
@@ -417,7 +420,7 @@ export async function move(t: store.Task, input: { machine: string; folder: stri
       if (bytes.length !== report.transcript.size || sha(bytes) !== report.transcript.hash) throw new Error('Transcript changed. Run the check again.');
       return { path: report.transcript.path, size: bytes.length, hash: report.transcript.hash, data: bytes.toString('base64') };
     })() : undefined, bundle: bundleData ? { size: bundleData.size, hash: bundleData.hash, base: report.target.head, data: bundleData.data.toString('base64') } : undefined,
-    groups: groups.groupsOf(t.id).map(g => g.name) };
+    groups: [] };
   const staged = await callPeer(m, '/api/transfer/stage', stageBody);
   if (staged.state !== 'staged') throw new Error('The target task is not staged.');
   let stopped = false;
@@ -434,6 +437,7 @@ export async function move(t: store.Task, input: { machine: string; folder: stri
     if (started.state !== 'started') throw new Error('The target task is still starting. Check its state before resuming the source.');
     store.update(t.id, { status: 'archived', statusSource: `Moved to #${started.num} on ${m.name}.`,
       transfer: { id: transferId, machine: m.id, task: started.id, direction: 'source', state: 'started', peerIdentity: m.identity } });
+    followSource(t, m, started.id);
     store.appendLog(t.id, { did: `Moved to #${started.num} on ${m.name}.`, next: 'Continue in the linked target task.' });
     return { id: started.id, num: started.num, machine: m.id, machineIdentity: m.identity, transferId };
   } catch (e) {
@@ -443,6 +447,7 @@ export async function move(t: store.Task, input: { machine: string; folder: stri
       try { result = await callPeer(m, '/api/transfer/state', { transferId }); } catch { /* result remains unknown */ }
       if (result?.state === 'started') {
         store.update(t.id, { status: 'archived', statusSource: `Moved to #${staged.num} on ${m.name}.`, transfer: { id: transferId, machine: m.id, task: staged.id, direction: 'source', state: 'started', peerIdentity: m.identity } });
+        followSource(t, m, staged.id);
         return { id: staged.id, num: staged.num, machine: m.id, machineIdentity: m.identity, transferId };
       }
       store.update(t.id, { status: 'suspended', statusSource: result ? 'Transfer failed. Resume the source task or retry the staged target.' : 'Transfer result is unknown. Check both machines before resuming.',
@@ -452,6 +457,14 @@ export async function move(t: store.Task, input: { machine: string; folder: stri
   }
 }
 
+// A moved task stays in its groups. Each group stays on the machine that owns it and names the task at its new address.
+function followGroups(oldId: string, newId: string) {
+  for (const g of groups.groupsOf(oldId)) groups.update(g.id, { tasks: g.tasks.map(x => x === oldId ? newId : x) });
+}
+function followSource(t: store.Task, m: machines.Machine, target: string) {
+  try { followGroups(t.id, toStored(m.id + SEP + target, machines.fleet())); } catch (e) { console.error('groups of a moved task', e); }
+}
+
 export async function recover(t: store.Task, action: 'status' | 'retry-target' | 'resume-source') {
   if (t.transfer?.direction !== 'source') throw new Error('This task is not the source of a transfer.');
   const m = machines.get(t.transfer.machine);
@@ -459,6 +472,7 @@ export async function recover(t: store.Task, action: 'status' | 'retry-target' |
   const result = await callPeer(m, '/api/transfer/state', { transferId: t.transfer.id });
   if (result?.state === 'started') {
     store.update(t.id, { status: 'archived', statusSource: `Moved to #${result.num} on ${m.name}.`, transfer: { ...t.transfer, state: 'started' } });
+    followSource(t, m, result.id);
     return { state: 'started', target: result };
   }
   if (action === 'status' || result?.state === 'starting') return { state: result?.state || 'unknown', target: result };
@@ -467,6 +481,7 @@ export async function recover(t: store.Task, action: 'status' | 'retry-target' |
     const started = await callPeer(m, '/api/transfer/start', { transferId: t.transfer.id });
     if (started.state !== 'started') throw new Error('The target is still starting. Check again.');
     store.update(t.id, { status: 'archived', statusSource: `Moved to #${started.num} on ${m.name}.`, transfer: { ...t.transfer, state: 'started' } });
+    followSource(t, m, started.id);
     return { state: 'started', target: started };
   }
   if (!['staged', 'failed'].includes(result?.state)) throw new Error('The target result is unknown. Do not resume the source.');

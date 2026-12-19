@@ -66,6 +66,7 @@ test('a paired target starts the handoff before the source is archived', { timeo
     await Promise.all([ready(sourceUrl), ready(targetUrl)]);
     const created = await json(`${sourceUrl}/api/tasks`, 'POST', { title: 'Move between machines', desc: 'Continue the work.', agent: 'claude',
       folder: sourceRepo, worktree: false, account: 'claude-default' }, sourceUrl);
+    await json(`${sourceUrl}/api/groups`, 'POST', { name: 'Moves', tasks: [created.id] }, sourceUrl);
     writeFileSync(join(sourceRepo, 'tracked.txt'), 'after\n');
     for (let i = 0; i < 40; i++) {
       const machines = await json(`${sourceUrl}/api/machines`);
@@ -80,6 +81,10 @@ test('a paired target starts the handoff before the source is archived', { timeo
       includeTranscript: false, stopNow: true }, sourceUrl);
     const sourceTask = (await json(`${sourceUrl}/api/tasks`)).find((t: { id: string }) => t.id === created.id);
     const targetTask = (await json(`${targetUrl}/api/tasks`)).find((t: { id: string }) => t.id === moved.id);
+    // the group stays on the source machine and keeps the task at its new address; the target makes no second group
+    const groups = await json(`${sourceUrl}/api/groups?own=1`);
+    assert.deepEqual(groups.map((g: { name: string; tasks: string[] }) => [g.name, g.tasks]), [['Moves', [`${readFileSync(join(targetDir, 'state', 'machine-id'), 'utf8').trim()}~${moved.id}`]]]);
+    assert.deepEqual(await json(`${targetUrl}/api/groups?own=1`), []);
     assert.equal(sourceTask.status, 'archived');
     assert.equal(sourceTask.transfer.state, 'started');
     assert.equal(targetTask.transfer.state, 'started');

@@ -133,7 +133,7 @@ function TerminalView({ taskId, session, fontSize = 13, autoFocus = false, onFoc
       if (span) beginHold(event, taskId, span.command);
     };
     el.addEventListener('mousedown', onHoldStart, true);
-    const taskPattern = /(?:^|[\s(])(#\d+|task-\d+)(?=$|[\s),.;])/g;
+    const taskPattern = /(?:^|[\s(])((?:[a-z0-9][a-z0-9-]*)?#\d+|task-\d+)(?=$|[\s),.;])/g;
     // Command-click on a path (terminalPaths.ts finds them). The server resolves it (GET terminal-link, docs.ts
     // resolveTerminalLink): a relative path from the terminal's current folder, ~ from the server user's home folder,
     // and only an existing file in the vault or a Taskboard worktree. A task on another machine (id machine~task) asks
@@ -169,8 +169,10 @@ function TerminalView({ taskId, session, fontSize = 13, autoFocus = false, onFoc
       const refs = [...content.matchAll(taskPattern)].map(m => ({ text: m[1], start: m.index! + m[0].indexOf(m[1]) }));
       const refLinks: ILink[] = [];
       for (const ref of refs) {
-        const num = Number(ref.text.replace(/\D/g, ''));
-        const task = currentTasks().find(t => t.num === num);
+        const num = Number(/\d+$/.exec(ref.text)![0]), named = ref.text.includes('#') ? ref.text.split('#')[0] : '';
+        // a number alone names a task of the machine of this terminal. studio#12 names its machine.
+        const here = taskId.includes('~') ? taskId.split('~')[0] : undefined;
+        const task = currentTasks().find(t => t.num === num && t.machine?.id === (named || here));
         if (!task) continue;
         refLinks.push({ range: range(ref.start, ref.start + ref.text.length), text: ref.text,
           activate: event => { if (modified(event)) dispatchEvent(new CustomEvent('taskboard:task-link', { detail: task.id })); },
