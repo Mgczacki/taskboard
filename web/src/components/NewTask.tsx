@@ -1,4 +1,5 @@
 // New task: title, first prompt, folder, agent, and working copy.
+import { groupLabel } from '../address';
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
 import { AGENTS, AGENT_NAME, api } from '../api';
 import type { Agent, Group, SpinOffExchange } from '../api';
@@ -80,8 +81,11 @@ export function NewTask({ onClose, onStarted, initialFolder, initialMachine = 'l
     if (!title.trim() || !folder) { setErr('A title and a folder are needed.'); return; }
     setBusy(true); setErr('');
     try {
-      const t = await api.create({ title: title.trim(), desc: desc.trim() || title.trim(), agent, folder, worktree: workingCopy === 'auto' ? undefined : workingCopy === 'worktree', branch: workingCopy === 'worktree' ? (branch || undefined) : undefined, account: machine === 'local' ? account : 'auto', computerUse, machine, group: group || undefined, images: images.length ? images.map(({ type, data }) => ({ type, data })) : undefined, spinOff });
-      const managerNote = machine === 'local' ? await setTemplateManager(managerTemplate, group, t) : undefined;
+      // The machine that starts the task adds it to its own group. A group of another machine gets the task after the start.
+      const owned = !!group && (groups.find(g => g.id === group)?.machine?.id || 'local') === machine;
+      const t = await api.create({ title: title.trim(), desc: desc.trim() || title.trim(), agent, folder, worktree: workingCopy === 'auto' ? undefined : workingCopy === 'worktree', branch: workingCopy === 'worktree' ? (branch || undefined) : undefined, account: machine === 'local' ? account : 'auto', computerUse, machine, group: owned ? group.split('~').pop() : undefined, images: images.length ? images.map(({ type, data }) => ({ type, data })) : undefined, spinOff });
+      const groupNote = group && !owned ? await api.updateGroup(group, { add: t.id }).then(() => undefined, e => `The task started, but it is not in the group: ${e instanceof Error ? e.message : String(e)}`) : undefined;
+      const managerNote = groupNote || (machine === 'local' ? await setTemplateManager(managerTemplate, group, t) : undefined);
       onStarted(t.id, group, agent === 'auto' ? `${AGENT_NAME[t.agent]} on ${accts.find(a => a.id === t.account)?.name || t.account}` : undefined, managerNote);
     } catch (e) { setErr(String((e as Error).message || e)); setBusy(false); }
   };
@@ -100,6 +104,7 @@ export function NewTask({ onClose, onStarted, initialFolder, initialMachine = 'l
           {!spinOff && <div className="field"><button className="btn" type="button" onClick={() => {
             const selected = groups.find(g => g.id === group);
             if (!selected) { setErr('Select a group before using the Group manager template.'); return; }
+            if (selected.machine) { setErr(`This group belongs to ${selected.machine.name}. Start its manager on that machine.`); return; }
             setErr(''); setTitle(`${selected.name} manager`); setDesc(managerPrompt(selected.name));
             // a group that has a manager keeps it, unless the user chooses a preset here
             setManagerTemplate({ group: selected.id, preset: selected.manager ? 'none' : 'direct' });
@@ -116,7 +121,7 @@ export function NewTask({ onClose, onStarted, initialFolder, initialMachine = 'l
           <div className="field"><label>Machine</label><div className="seg mseg">{machineList.map(m => <button key={m.id} disabled={!m.online} className={machine === m.id ? 'on' : ''} onClick={() => setMachine(m.id)}><span className={`mdot ${m.online ? '' : 'off'}`} />{m.name}{m.local ? ' (this Mac)' : m.online ? ` · ${m.latency ?? '?'} ms` : ' · offline'}</button>)}</div>
             {machineList.length <= 1 && <div className="help">Only this Mac is connected. Add another machine with ＋ next to “Machines” in the sidebar.</div>}</div>
           <div className="field"><label htmlFor="new-task-group">Group</label><select id="new-task-group" className="acct-sel" value={group} onChange={e => setGroup(e.target.value)}>
-            <option value="">No group</option>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+            <option value="">No group</option>{groups.map(g => <option key={g.id} value={g.id}>{groupLabel(g)}</option>)}
           </select></div>
           <div className="field"><label>Start in folder{machine !== 'local' ? ` on ${machineList.find(m => m.id === machine)?.name}` : ''}</label>
             <div className="fp-chosen">{folder ? <><span className="sub">Selected</span> <code>{folder}</code></> : <span className="sub">No folder selected yet</span>}

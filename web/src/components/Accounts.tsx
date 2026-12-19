@@ -1,5 +1,6 @@
 // Accounts: each account is a settings folder, so several run side by side. Sign in through a terminal here;
 // limit resets are used only by you, from this page.
+import { taskRef } from '../address';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import type { Agent, MachineInfo, Task } from '../api';
@@ -249,7 +250,7 @@ export function AccountsPage({ tasks }: { tasks: Task[] }) {
           <div className="body" style={{ fontSize: 13, color: 'var(--muted)' }}>
             {confirm.agent === 'claude'
               ? <><div><b style={{ color: 'var(--text)' }}>What it does:</b> runs <code>/limit-reset</code> in a Claude Code session using <code>{short(confirm.dir)}</code>. It clears the 5-hour limit; the weekly limit still applies. Each account can do this about once a week, and some accounts do not have it yet.</div>
-                <div><b style={{ color: 'var(--text)' }}>Waiting on this account:</b> {tasksOn(confirm).filter(t => ['stopped', 'needs-you'].includes(t.status)).map(t => `#${t.num}`).join(', ') || 'nothing'}</div></>
+                <div><b style={{ color: 'var(--text)' }}>Waiting on this account:</b> {tasksOn(confirm).filter(t => ['stopped', 'needs-you'].includes(t.status)).map(t => `${taskRef(t)}`).join(', ') || 'nothing'}</div></>
               : confirm.agent === 'codex' ? <div>Codex has no command-line reset. This opens the Codex usage page, where you can spend a banked reset.</div>
               : <div>Antigravity has no limit reset. Its quota resets on its own. This opens the page about AI credits, which <code>/credits</code> in <code>agy</code> shows and sells.</div>}
             <div>Only you can do this; the controller agent cannot.</div>

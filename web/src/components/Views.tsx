@@ -1,3 +1,4 @@
+import { groupLabel, numOf, taskRef } from '../address';
 import { useRef, useState, type ReactNode } from 'react';
 import { useScrollPosition } from '../scrollPosition';
 import { hasFiles, uploadAll } from '../drop';
@@ -11,7 +12,7 @@ import { LinkMarker, LinkState } from './Links';
 import { isReplaced, linkedSets, linkOrder, setLead, treeDepth } from '../links';
 
 const sortTasks = (s: string) => (a: Task, b: Task) => ATTN.includes(s as Task['status']) ? b.waitMin - a.waitMin : Date.parse(b.updated) - Date.parse(a.updated);
-const GroupDots = ({ t, groups }: { t: Task; groups: Group[] }) => { const gs = groups.filter(g => g.tasks.includes(t.id)); return gs.length ? <span className="gdots" title={gs.map(g => g.name).join(', ')}>{gs.map(g => <i key={g.id} style={{ background: g.color }} />)}</span> : null; };
+const GroupDots = ({ t, groups }: { t: Task; groups: Group[] }) => { const gs = groups.filter(g => g.tasks.includes(t.id)); return gs.length ? <span className="gdots" title={gs.map(groupLabel).join(', ')}>{gs.map(g => <i key={g.id} style={{ background: g.color }} />)}</span> : null; };
 
 // List options, saved in the browser: sections by status or by linked set, indentation in linked sets, replaced tasks.
 const pref = <T extends string>(k: string, d: T, ok: T[]): T => { try { const v = localStorage.getItem(k) as T; return ok.includes(v) ? v : d; } catch { return d; } };
@@ -31,7 +32,7 @@ export function ListView({ tasks, groups, open, showArchived, selected, toggleSe
   const row = (t: Task, depth = 0, also: string[] = []) => (
               <tr className={`r ${selected.has(t.id) ? 'selected' : ''}`} key={t.id} onClick={e => { if ((e.target as HTMLElement).closest('input')) return; if (e.metaKey || e.shiftKey) toggleSel(t.id); else open(t.id); }}>
                 <td><input type="checkbox" className="selbox" checked={selected.has(t.id)} onChange={() => toggleSel(t.id)} title="Select, then group these or open them together in a new window" /></td>
-                <td className="title" style={depth ? { paddingLeft: 8 + depth * 18 } : undefined}>{depth > 0 && <span className="lk-indent">└ </span>}<LinkMarker t={t} tasks={tasks} /> <Dot s={t.status} /> <span className="n">#{t.num}</span><span className={isReplaced(t) ? 'lk-strike' : ''}>{t.title}</span> <ManagerBadge id={t.id} /> <GroupDots t={t} groups={groups} />{also.length > 0 && <span className="lk-st">also #{also.map(id => tasks.find(x => x.id === id)?.num).join(' #')}</span>}</td>
+                <td className="title" style={depth ? { paddingLeft: 8 + depth * 18 } : undefined}>{depth > 0 && <span className="lk-indent">└ </span>}<LinkMarker t={t} tasks={tasks} /> <Dot s={t.status} /> <span className="n">{taskRef(t)}</span><span className={isReplaced(t) ? 'lk-strike' : ''}>{t.title}</span> <ManagerBadge id={t.id} /> <GroupDots t={t} groups={groups} />{also.length > 0 && <span className="lk-st">also #{also.map(id => tasks.find(x => x.id === id)?.num).join(' #')}</span>}</td>
                 <td><AgentChip a={t.agent} />{t.errorLabel && t.status === 'working' && <div className="errchip-row"><ErrorChip t={t} /></div>}</td>
                 <td className="mono"><MachineChip t={t} /><WhereChip t={t} /><BrowserAskChip t={t} /> {shortPath(t.cwd)}</td>
                 <td className="last">{by === 'sets' && <div style={{ marginBottom: 2 }}><LinkState t={t} tasks={tasks} /></div>}<ThreeLines t={t} /></td>
@@ -47,7 +48,7 @@ export function ListView({ tasks, groups, open, showArchived, selected, toggleSe
       </div>}
       {by === 'sets' && <>
         {sets.map(set => <div className="grp" key={set[0].t.id}>
-          <h3>Linked set of #{setLead(set.map(x => x.t)).num}<span className="c">{set.length}</span></h3>
+          <h3>Linked set of {taskRef(setLead(set.map(x => x.t)))}<span className="c">{set.length}</span></h3>
           {table(set.map(x => row(x.t, x.depth, x.also)))}
         </div>)}
         {(rest => rest.length > 0 && <div className="grp"><h3>No links<span className="c">{rest.length}</span></h3>{table(rest.map(t => row(t)))}</div>)(shown.filter(t => !inSets.has(t.id)).sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || b.num - a.num))}
@@ -91,19 +92,19 @@ export function BoardView({ tasks, groups, open, openDocs, selected, toggleSel, 
       onDragLeave={e => e.currentTarget.classList.remove('filedrop')}
       onDrop={e => { if (!hasFiles(e) || t.machine) return; e.preventDefault(); e.stopPropagation(); e.currentTarget.classList.remove('filedrop'); uploadAll(t.id, e.dataTransfer.files, toast); }}
       onClick={e => { if ((e.target as HTMLElement).closest('button')) return; if (e.metaKey || e.shiftKey) toggleSel(t.id); else open(t.id); }}>
-      <div className="h"><Dot s={t.status} /><div className={`ti ${isReplaced(t) ? 'lk-strike' : ''}`}>{t.title}</div><LinkMarker t={t} tasks={tasks} /><span className="n">#{t.num}</span></div>
+      <div className="h"><Dot s={t.status} /><div className={`ti ${isReplaced(t) ? 'lk-strike' : ''}`}>{t.title}</div><LinkMarker t={t} tasks={tasks} /><span className="n">{taskRef(t)}</span></div>
       <div className="meta"><ManagerBadge id={t.id} /><ByController t={t} /><AgentChip a={t.agent} /><MachineChip t={t} /><WhereChip t={t} /><BrowserAskChip t={t} /><ErrorChip t={t} /><span className="chip mono">{shortPath(t.cwd).replace('~/', '')}</span><GroupDots t={t} groups={groups} /></div>
       {['stopped', 'review'].includes(t.status) && <div className={`st-label ${t.status}`} style={{ marginTop: 6 }}>{STATUS_LABEL[t.status]}</div>}
       <ThreeLines t={t} />
       <TaskStateWarning id={t.id} />
       <div className="foot"><span className="sp" /><span className="io" onClick={e => { e.stopPropagation(); openDocs(t.id); }} title="Inbox and outbox">in {t.docs?.inbox || 0} · out {t.docs?.outbox || 0}</span></div>
-      {from.startsWith('g:') && <button className="rm" onClick={() => { const p = planUngroup(t.id, t.num, groups, from.slice(2)); if ('change' in p) runGroupChange(p.change, toast); }} title={`Remove from ${groups.find(g => 'g:' + g.id === from)?.name}. The agent keeps running.`}>remove</button>}
+      {from.startsWith('g:') && <button className="rm" onClick={() => { const p = planUngroup(t.id, numOf(t), groups, from.slice(2)); if ('change' in p) runGroupChange(p.change, toast); }} title={`Remove from ${groups.find(g => 'g:' + g.id === from)?.name}. The agent keeps running.`}>remove</button>}
     </div>
   );
   // Groups mode: a group column adds the card's task to that group (⌥ moves it from the card's column). The Ungrouped
   // column takes it out of the card's group column. groupMove.ts decides, and says why when a column refuses.
   const plan = (col: string, id: string, from: string, alt: boolean): DropPlan => {
-    const num = tasks.find(t => t.id === id)?.num ?? '?', fromGroup = from.startsWith('g:') ? from.slice(2) : undefined;
+    const at = tasks.find(t => t.id === id), num = at ? numOf(at) : '?', fromGroup = from.startsWith('g:') ? from.slice(2) : undefined;
     return col === 'none' ? planUngroup(id, num, groups, fromGroup) : planGroupDrop(id, num, groups, col.slice(2), fromGroup, alt);
   };
   const drop = (col: string) => async (e: React.DragEvent) => {
@@ -142,7 +143,7 @@ export function BoardView({ tasks, groups, open, openDocs, selected, toggleSel, 
         }) : <>
           {groups.map(g => {
             const list = g.tasks.map(id => live.find(t => t.id === id)).filter(Boolean) as Task[];
-            return <div key={g.id} {...colProps('g:' + g.id)}><h3 style={{ borderBottom: `2px solid ${g.color}` }}><span className="dot" style={{ background: g.color, borderRadius: 3 }} />{g.name}<span className="c">{list.length}</span></h3><ScrollCards name={`group:${g.id}`}>{list.sort(sortTasks('')).map(t => card(t, 'g:' + g.id))}</ScrollCards></div>;
+            return <div key={g.id} {...colProps('g:' + g.id)}><h3 style={{ borderBottom: `2px solid ${g.color}` }}><span className="dot" style={{ background: g.color, borderRadius: 3 }} />{groupLabel(g)}<span className="c">{list.length}</span></h3><ScrollCards name={`group:${g.id}`}>{list.sort(sortTasks('')).map(t => card(t, 'g:' + g.id))}</ScrollCards></div>;
           })}
           {(() => { const none = live.filter(t => !groups.some(g => g.tasks.includes(t.id))); return <div {...colProps('none')}><h3><span className="dot idle" />Ungrouped<span className="c">{none.length}</span></h3><ScrollCards name="group:ungrouped">{none.map(t => card(t, 'none'))}</ScrollCards></div>; })()}
           <div className="col newcol" onClick={newGroup}>＋ New group</div>

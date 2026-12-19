@@ -110,7 +110,7 @@ Audit description.
   const group = await a('POST', groupList, { name: 'Target group', tasks: ['audit-task'] }, 'P09', 200, value => value.name);
   const localGroup = '/api/groups/' + encodeURIComponent(group.id);
   const peerGroup = localGroup + '?machine=target';
-  assert.deepEqual(await a('GET', '/api/groups', undefined, 'P09', 200), []);
+  assert.deepEqual(await a('GET', '/api/groups?own=1', undefined, 'P09', 200), []);
   const updated = await a('PATCH', peerGroup, { name: 'Renamed group', tasks: ['audit-task'] }, 'P10', 200, value => value.name);
   assert.equal(updated.name, 'Renamed group');
   const next = await a('POST', groupList, { name: 'Second group', tasks: ['audit-other'] }, 'P11', 200, value => value.name);
@@ -130,7 +130,7 @@ Audit description.
   assert.ok(!readGroups.some(item => 'peerDashboardMethod' in item || 'at' in item));
   const targetGroups = await b('GET', '/api/groups', undefined, 'P16', 200, value => value.map(item => item.name));
   assert.deepEqual(readGroups, targetGroups);
-  assert.deepEqual(await a('GET', '/api/groups', undefined, 'P16', 200), []);
+  assert.deepEqual(await a('GET', '/api/groups?own=1', undefined, 'P16', 200), []);
 
   await a('POST', '/api/groups/restore?machine=target', { id: 'invalid/group' }, 'P25', 400, value => value.error);
   const localOnly = [

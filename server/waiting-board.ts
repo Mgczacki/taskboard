@@ -8,6 +8,7 @@ import type { Group } from './groups.ts';
 import * as managerCheckins from './manager-checkins.ts';
 import * as managerEvents from './manager-events.ts';
 import * as groups from './groups.ts';
+import * as machines from './machines.ts';
 import * as managerReport from './manager-report.ts';
 
 export function waitFor(t: store.Task): store.WaitingOn | undefined {
@@ -38,14 +39,25 @@ export function waitFor(t: store.Task): store.WaitingOn | undefined {
     since: t.updated, card: '', unblocks: [], source: 'log' };
 }
 
+// A task of another machine in a group of this one. Its cards and reported waits stay on its machine, so the status decides the column.
+function remoteRow(stored: string) {
+  const { task: t, ref } = machines.member(stored);
+  if (!t || t.status === 'archived') return;
+  const column: 'needsYou' | 'blocked' | 'running' | 'free' = ['needs-you', 'review'].includes(t.status) ? 'needsYou' : t.status === 'stopped' ? 'blocked' : t.status === 'working' ? 'running' : 'free';
+  const waitingOn = column === 'needsYou' ? { on: 'user', target: '', reason: t.ask || 'Needs you', needs: t.ask || 'Needs you', since: t.statusAt, card: '', unblocks: [], source: 'reported' } : undefined;
+  return { id: t.id, num: t.num, ref, machine: t.machine, column, title: t.title, status: t.status, now: t.now, waitingOn,
+    ageMinutes: Math.max(0, Math.round((Date.now() - Date.parse(t.statusAt)) / 60000)), source: machines.stateOf(t.machine.id)?.online ? 'reported' : 'old' };
+}
+
 export function board(g: Group) {
   const columns: Record<'needsYou' | 'waitingOther' | 'running' | 'free' | 'blocked', unknown[]> =
     { needsYou: [], waitingOther: [], running: [], free: [], blocked: [] };
   for (const id of g.tasks) {
-    const t = store.get(id); if (!t || t.status === 'archived') continue;
+    const t = store.get(id); if (!t) { const row = remoteRow(id); if (row) columns[row.column].push(row); continue; }
+    if (t.status === 'archived') continue;
     const waitingOn = waitFor(t);
     const old = t.status !== 'working' && Date.now() - Date.parse(waitingOn?.since || t.updated) > 2 * 60 * 60_000;
-    const row = { id: t.id, num: t.num, title: t.title, status: t.status, state: links.state(t), now: t.now,
+    const row = { id: t.id, num: t.num, ref: `#${t.num}`, title: t.title, status: t.status, state: links.state(t), now: t.now,
       violation: managerCheckins.violation(t, waitingOn), waitingOn, ageMinutes: Math.max(0, Math.round((Date.now() - Date.parse(waitingOn?.since || t.statusAt)) / 60000)),
       source: old ? 'old' : waitingOn?.source || 'reported' };
     if (waitingOn?.on === 'user') columns.needsYou.push(row);

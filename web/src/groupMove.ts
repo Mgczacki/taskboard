@@ -4,6 +4,7 @@
 //
 // Ungrouped is not a group file: it is every task that no group lists. So a task reaches Ungrouped only when it leaves
 // its last group. A task can be in any number of groups (server/groups.ts).
+import { refOf } from './address';
 import type { Group } from './api';
 
 // the PATCH /api/groups/:id call (api.updateGroup)
@@ -29,7 +30,7 @@ export function planUngroup(taskId: string, num: number | string, groups: Group[
   const from = fromGroup ? inGroups.filter(g => g.id === fromGroup) : inGroups;
   if (!from.length) {
     const g = fromGroup && groups.find(x => x.id === fromGroup);
-    return { refused: g ? `#${num} is not in ${g.name}` : `#${num} is not in a group` };
+    return { refused: g ? `${refOf(num)} is not in ${g.name}` : `${refOf(num)} is not in a group` };
   }
   return { change: { taskId, num, added: [], removed: from.map(g => removal(g, taskId)), stillIn: inGroups.filter(g => !from.includes(g)).map(g => g.name) } };
 }
@@ -38,10 +39,10 @@ export function planUngroup(taskId: string, num: number | string, groups: Group[
 export function planGroupDrop(taskId: string, num: number | string, groups: Group[], target: string, fromGroup: string | undefined, move: boolean): DropPlan {
   const t = groups.find(g => g.id === target);
   if (!t) return { refused: 'That group no longer exists' };
-  if (target === fromGroup) return { refused: `#${num} is already in ${t.name}` };
+  if (target === fromGroup) return { refused: `${refOf(num)} is already in ${t.name}` };
   const src = move && fromGroup ? groups.find(g => g.id === fromGroup && g.tasks.includes(taskId)) : undefined;
   const inTarget = t.tasks.includes(taskId);
-  if (inTarget && !src) return { refused: `#${num} is already in ${t.name}${fromGroup && !move ? '. Hold ⌥ to move it here' : ''}` };
+  if (inTarget && !src) return { refused: `${refOf(num)} is already in ${t.name}${fromGroup && !move ? '. Hold ⌥ to move it here' : ''}` };
   const removed = src ? [removal(src, taskId)] : [];
   const after = groups.filter(g => g.id === target || (g.tasks.includes(taskId) && g.id !== src?.id));
   return { change: { taskId, num, added: inTarget ? [] : [{ id: t.id, name: t.name }], removed, stillIn: after.map(g => g.name) } };
@@ -56,10 +57,10 @@ export function planCanvasTabDrop(taskId: string, num: number | string, groups: 
 // The notice after a change, for example "Removed #4 from Auth. It is still in Release."
 export function changeNotice(c: GroupChange): string {
   const r = names(c.removed.map(g => g.name));
-  if (!c.added.length) return `Removed #${c.num} from ${r}. ${c.stillIn.length ? `It is still in ${names(c.stillIn)}.` : 'It is now in Ungrouped.'}`;
+  if (!c.added.length) return `Removed ${refOf(c.num)} from ${r}. ${c.stillIn.length ? `It is still in ${names(c.stillIn)}.` : 'It is now in Ungrouped.'}`;
   const a = c.added[0].name;
   const others = c.stillIn.filter(n => n !== a);
-  return `${c.removed.length ? `Moved #${c.num} from ${r} to ${a}.` : `Added #${c.num} to ${a}.`}${others.length ? ` It is also in ${names(others)}.` : ''}`;
+  return `${c.removed.length ? `Moved ${refOf(c.num)} from ${r} to ${a}.` : `Added ${refOf(c.num)} to ${a}.`}${others.length ? ` It is also in ${names(others)}.` : ''}`;
 }
 // the text in the drag label while the pointer is over a target
 export function dropHint(c: GroupChange): string {

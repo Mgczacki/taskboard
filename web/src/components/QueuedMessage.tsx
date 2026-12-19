@@ -4,6 +4,7 @@
 //   a turn). Taskboard stops typing it. Only for agents with such a hook.
 // - Type now: one typing try at once. Taskboard still does not type into a question.
 // - Remove: the message is not delivered. The sender task is told that the receiver did not read it.
+import { taskRef } from '../address';
 import type { QueuedMessage, Task } from '../api';
 import { api, fmtWait } from '../api';
 
@@ -31,7 +32,7 @@ export function QueueActions({ t, q, act, toast }: { t: Task; q: QueuedMessage; 
   if (q.kind === 'inbox') return null;
   const typeNow = async () => {
     const r = await act(api.queueAction(t.id, q.id, 'type')) as { state?: string; reason?: string } | undefined;
-    if (r?.state && toast) toast(r.state === 'delivered' ? `Typed into #${t.num}.` : `Not typed: ${r.reason}`);
+    if (r?.state && toast) toast(r.state === 'delivered' ? `Typed into ${taskRef(t)}.` : `Not typed: ${r.reason}`);
   };
   return <>
     {q.hook && q.via !== 'hook' && <button className="btn ghost" title={`Give the message to the agent when ${q.hook}. Taskboard stops typing it.`} onClick={() => void act(api.queueAction(t.id, q.id, 'hook'))}>Deliver by hook</button>}

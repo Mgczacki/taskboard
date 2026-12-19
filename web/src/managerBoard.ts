@@ -8,7 +8,7 @@
 export type BoardKey = 'needsYou' | 'waitingOther' | 'running' | 'free' | 'blocked';
 export const BOARD_COLUMNS: [BoardKey, string][] = [['needsYou', 'Needs you'], ['waitingOther', 'Waiting on other'], ['running', 'Running'], ['free', 'Free'], ['blocked', 'Blocked']];
 export interface WaitingOn { on: string; target: string; needs: string; reason: string; card: string; unblocks: string[] }
-export interface BoardRow { id: string; num: number; title: string; ageMinutes: number; source: string; violation?: string; state?: 'done' | 'superseded' | 'blocked' | 'ready'; now?: string; waitingOn?: WaitingOn }
+export interface BoardRow { id: string; num: number; machine?: { id: string; name: string }; title: string; ageMinutes: number; source: string; violation?: string; state?: 'done' | 'superseded' | 'blocked' | 'ready'; now?: string; waitingOn?: WaitingOn }
 // The last report of the group manager (server/manager-report.ts)
 export interface ManagerReport { at: string; task: string; works: string; broken: string; blocked: string; decisions: string }
 export interface Board { group: { id: string; name: string; manager?: string }; report?: ManagerReport; columns: Partial<Record<BoardKey, BoardRow[]>> }
@@ -199,14 +199,15 @@ export async function setTemplateManager(template: ManagerTemplate | null, group
 // disabled is the reason when the task cannot take the role now. hint is the reason when no entry applies.
 export type ManagerChoice = { kind: 'make' | 'replace' | 'stop' | 'preset'; group: { id: string; name: string }; current?: { id: string; num?: number; title?: string }; label: string; disabled?: string };
 export type ManagerMenu = { hidden: true } | { hidden?: false; label: string; choices: ManagerChoice[]; hint?: string };
-type TaskLike = { id: string; num: number; title: string; status: string; role?: string };
-type GroupOfTask = { id: string; name: string; tasks: string[]; manager?: string };
+type TaskLike = { machine?: unknown; id: string; num: number; title: string; status: string; role?: string };
+type GroupOfTask = { machine?: unknown; id: string; name: string; tasks: string[]; manager?: string };
 
 export const NO_GROUP_HINT = 'Add this task to a group first. Use Add to group in the task panel, or drag its canvas window onto a group tab.';
 export function managerMenu(t: TaskLike, groups: GroupOfTask[], tasks: TaskLike[], presetCount = 3): ManagerMenu {
   // the server refuses the controller (server/manager-role.ts set()), so its menu has no manager item
-  if (t.role === 'controller' || t.id === 'controller') return { hidden: true };
-  const mine = groups.filter(g => g.tasks.includes(t.id));
+  // a group has its manager on its own machine, so a task of another machine has no manager item here
+  if (t.role === 'controller' || t.id === 'controller' || t.machine) return { hidden: true };
+  const mine = groups.filter(g => !g.machine && g.tasks.includes(t.id));
   if (!mine.length) return { label: 'Make manager', choices: [], hint: NO_GROUP_HINT };
   const cannot = t.status === 'archived' ? 'Restore this task first. An archived task cannot manage a group.'
     : t.status === 'parked' ? 'Bring this task back first. A task that is set aside cannot become a manager.' : undefined;
