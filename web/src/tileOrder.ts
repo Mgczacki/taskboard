@@ -7,6 +7,7 @@
 //   server/groups.ts). The group keeps the same tasks.
 // - every other view: TASKBOARD_DIR/canvas-order.json, with POST /api/canvas/order (server/canvasOrder.ts), under the
 //   key that orderKey() gives.
+import { refOf } from './address';
 import { inOrder } from './groupOrder';
 
 // The key in canvas-order.json for a view, or null for a group view. A hand-picked view (t:<id,id,...>) lists its
@@ -45,5 +46,5 @@ export function renderOrder<T extends { id: string }>(shown: T[]): { item: T; at
 
 // The text in the drag label, for example "#12 → position 2 of 5".
 export function tileHint(next: string[] | null, id: string, num: number | string): string {
-  return next ? `#${num} → position ${next.indexOf(id) + 1} of ${next.length}` : `#${num}: drop between two windows, or on a group tab`;
+  return next ? `${refOf(num)} → position ${next.indexOf(id) + 1} of ${next.length}` : `${refOf(num)}: drop between two windows, or on a group tab`;
 }

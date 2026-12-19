@@ -2,6 +2,7 @@
 // (server/merge-stale.ts, staleFacts on the card). Approve runs nothing on such a card, and Deny tells the task that
 // the user rejects the merge. "Ask task to refresh" (server/approvals.ts refresh) closes the card in state stale: the
 // task is told that the merge was not denied and is asked for a new tb git merge-request.
+import { taskRef } from './address';
 import type { Approval, Task } from './api';
 
 export const isStaleMerge = (a: Pick<Approval, 'action' | 'state' | 'staleFacts'>) => a.action === 'git-merge' && a.state === 'pending' && !!a.staleFacts;
@@ -16,7 +17,7 @@ export const STALE_HELP = [
 // When the task gets the message of "Ask task to refresh", from the status of the task
 export function deliveryText(t: Pick<Task, 'num' | 'status'> | undefined): string {
   if (!t) return 'The task is gone. No message can be sent.';
-  const task = `Task #${t.num}`;
+  const task = `Task ${taskRef(t)}`;
   if (t.status === 'archived') return `${task} is archived. No message can be sent.`;
   if (t.status === 'parked') return `${task} is parked. The message waits in its queue. Taskboard types it after you resume the task.`;
   if (t.status === 'suspended') return `${task} is suspended. Taskboard resumes it to type the message.`;

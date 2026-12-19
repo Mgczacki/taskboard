@@ -1,3 +1,4 @@
+import { groupLabel, taskRef } from './address';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Group, MachineInfo, SpinOffExchange, Task } from './api';
 import { AGENT_NAME, ATTN, api, dismissBanner, fmtWait, setViewing, useStore } from './api';
@@ -80,7 +81,7 @@ function HoldCard({ tasks }: { tasks: Task[] }) {
   const hold = useSyncExternalStore(subscribeHold, holdView);
   if (!hold || (hold.phase === 'holding' && hold.elapsed < SHOW_MS)) return null;
   const task = tasks.find(t => t.id === hold.taskId);
-  const where = task ? `#${task.num} ${task.title}` : hold.taskId;
+  const where = task ? `${taskRef(task)} ${task.title}` : hold.taskId;
   const remaining = Math.max(0, HOLD_MS - hold.elapsed);
   const circumference = 2 * Math.PI * 11;
   const title = hold.phase === 'holding' ? `Running in ${(remaining / 1000).toFixed(1)} s` : hold.phase === 'typing' ? 'Typing the command' : hold.phase === 'ran' ? 'Command sent' : 'Command not run';
@@ -307,7 +308,7 @@ export function App() {
             {groups.map(g => { const w = g.tasks.filter(id => ATTN.includes(tasks.find(t => t.id === id)?.status as Task['status']) && !quiet.has(id)).length; return (
               <div key={g.id}><div className={`rail-item ${page === 'canvas' && view === 'g:' + g.id ? 'on' : ''}`} onClick={() => { setView('g:' + g.id); setPage('canvas'); }}>
                 <span className="gcaret" role="button" aria-label={openGroups.includes(g.id) ? 'Close the task tree' : 'Open the task tree'} title="Show the tasks of this group, each under the task it waits for" onClick={e => { e.stopPropagation(); toggleGroup(g.id); }}>{openGroups.includes(g.id) ? '▾' : '▸'}</span>
-                <span className="dot" style={{ background: g.color, borderRadius: 3 }} /><span className="t">{g.name}</span><span className="m">{w > 0 && <span style={{ color: 'var(--st-needs)' }}>● </span>}{g.tasks.length}</span>
+                <span className="dot" style={{ background: g.color, borderRadius: 3 }} /><span className="t" title={g.machine ? `This group belongs to ${g.machine.name}` : undefined}>{groupLabel(g)}</span><span className="m">{w > 0 && <span style={{ color: 'var(--st-needs)' }}>● </span>}{g.tasks.length}</span>
                 <button className="gopen" title="Open in its own window" onClick={e => { e.stopPropagation(); openInWindow('g:' + g.id); }}>↗</button></div>
                 {openGroups.includes(g.id) && <GroupTree g={g} tasks={tasks} open={setOpenId} />}</div>); })}
             {!groups.length && <div className="rail-empty">No groups yet</div>}
@@ -433,11 +434,11 @@ function SelectionBar({ ids, tasks, groups, clear, newGroup, toast }: { ids: str
   const run = async (ps: Promise<unknown>[], verb: string) => { const r = await Promise.allSettled(ps); const bad = r.filter(x => x.status === 'rejected').length; toast(`${verb} ${r.length - bad} task${r.length - bad === 1 ? '' : 's'}${bad ? ` · ${bad} failed` : ''}.`); setConfirmRm(false); clear(); };
   return (
     <div className="selbar">
-      <b>{list.length} selected</b><span className="sel-list">{list.map(t => <span key={t.id} className="chip"><Dot s={t.status} /> #{t.num}</span>)}</span>
+      <b>{list.length} selected</b><span className="sel-list">{list.map(t => <span key={t.id} className="chip"><Dot s={t.status} /> {taskRef(t)}</span>)}</span>
       <button className="btn primary" onClick={() => openInWindow('t:' + list.map(t => t.id).join(','))} title="A separate browser window with only these terminals">↗ Open together in a new window</button>
       <button className="btn" onClick={() => newGroup(list.map(t => t.id))} title="A named group: a tab on the canvas and a column on the board">＋ New group from these</button>
       <select className="btn" value="" onChange={async e => { const g = groups.find(x => x.id === e.target.value); if (!g) return; await api.updateGroup(g.id, { add: list.map(t => t.id) }); toast(`Added ${list.length} to ${g.name}`); clear(); }}>
-        <option value="">Add to group…</option>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+        <option value="">Add to group…</option>{groups.map(g => <option key={g.id} value={g.id}>{groupLabel(g)}</option>)}
       </select>
       <span className="sel-sep" />
       <button className="btn" onClick={() => run(list.map(t => api.setStatus(t.id, 'parked')), 'Set aside')} title="Take it off Needs you, Unread and triage. The agent is not stopped; the task comes back by itself the next time the agent works or finishes a turn.">Set aside</button>
@@ -477,9 +478,9 @@ function GroupTree({ g, tasks, open }: { g: Group; tasks: Task[]; open: (id: str
   const replaced = list.filter(isReplaced);
   const rows = treeDepth(linkOrder(showReplaced ? list : list.filter(t => !isReplaced(t)), tasks), tasks, 'deps');
   return <>
-    {rows.map(({ t, depth, also }) => <div key={t.id} className="rail-item lk-child" style={{ '--depth': depth } as React.CSSProperties} onClick={() => open(t.id)} title={`#${t.num} ${t.title}${also.length ? ` · also blocked by ${also.map(id => '#' + tasks.find(x => x.id === id)?.num).join(' ')}` : ''}`}>
-      {depth > 0 && <span className="lk-indent">└</span>}<Dot s={t.status} /><span className="t">#{t.num} {t.title}</span><ErrorMark t={t} /><ManagerBadge id={t.id} /><LinkMarker t={t} tasks={tasks} /></div>)}
-    {replaced.length > 0 && <div className="rail-item lk-child" onClick={() => setShowReplaced(x => !x)} title={replaced.map(t => `#${t.num} ${t.title}`).join('\n')}><span className="lk-mk super">⤳</span><span className="t">{showReplaced ? 'Hide' : 'Show'} {replaced.length} replaced</span></div>}
+    {rows.map(({ t, depth, also }) => <div key={t.id} className="rail-item lk-child" style={{ '--depth': depth } as React.CSSProperties} onClick={() => open(t.id)} title={`${taskRef(t)} ${t.title}${also.length ? ` · also blocked by ${also.map(id => '#' + tasks.find(x => x.id === id)?.num).join(' ')}` : ''}`}>
+      {depth > 0 && <span className="lk-indent">└</span>}<Dot s={t.status} /><span className="t">{taskRef(t)} {t.title}</span><ErrorMark t={t} /><ManagerBadge id={t.id} /><LinkMarker t={t} tasks={tasks} /></div>)}
+    {replaced.length > 0 && <div className="rail-item lk-child" onClick={() => setShowReplaced(x => !x)} title={replaced.map(t => `${taskRef(t)} ${t.title}`).join('\n')}><span className="lk-mk super">⤳</span><span className="t">{showReplaced ? 'Hide' : 'Show'} {replaced.length} replaced</span></div>}
     {!list.length && <div className="rail-empty lk-child">No live tasks</div>}
   </>;
 }
@@ -525,7 +526,7 @@ function Triage({ queue: byWait, tasks, close, open }: { queue: Task[]; tasks: T
       await archiveTriageTask(task, api.kill, api.setStatus);
       setHidden(ids => new Set(ids).add(task.id));
     } catch (e) {
-      setError({ id: task.id, text: `Could not end and archive #${task.num}: ${e instanceof Error ? e.message : String(e)}` });
+      setError({ id: task.id, text: `Could not end and archive ${taskRef(task)}: ${e instanceof Error ? e.message : String(e)}` });
     } finally {
       setBusy(null);
     }
@@ -543,11 +544,11 @@ function Triage({ queue: byWait, tasks, close, open }: { queue: Task[]; tasks: T
         <div className="tr-head"><h2>Triage</h2><span className="sub">{visible.length ? `${Math.min(i, visible.length - 1) + 1} of ${visible.length} waiting · ${order === 'links' ? 'tasks that unblock others first' : 'longest first'}` : 'Nothing is waiting for you'}</span>
           <span className="tr-order">Order <span className="seg"><button className={order === 'links' ? 'on' : ''} onClick={() => setOrderSaved('links')} title="Tasks that other tasks wait on first, then tasks that nothing else blocks, then the longest wait">Unblocks others</button><button className={order === 'wait' ? 'on' : ''} onClick={() => setOrderSaved('wait')}>Longest wait</button></span></span><span style={{ flex: 1 }} /><span className="sub">{keyLabel('triageNext') && <><kbd>{keyLabel('triageNext')}</kbd> next </>}{keyLabel('triage') && <><kbd>{keyLabel('triage')}</kbd> close</>}</span><button className="btn ghost icon" onClick={close}>✕</button></div>
         {t ? <div className="tr-main">
-          <div className="tr-list">{visible.map((x, k) => <div key={x.id} className={`tq ${x.id === t.id ? 'on' : ''}`} onClick={() => { setI(k); setEnding(null); }}><Dot s={x.status} /><span className="t">#{x.num} {x.title}{order === 'links' && <span className="why">{triageWhy(x, tasks).text}</span>}</span><LinkMarker t={x} tasks={tasks} /><span className="m">{fmtWait(x.waitMin)}</span></div>)}
+          <div className="tr-list">{visible.map((x, k) => <div key={x.id} className={`tq ${x.id === t.id ? 'on' : ''}`} onClick={() => { setI(k); setEnding(null); }}><Dot s={x.status} /><span className="t">{taskRef(x)} {x.title}{order === 'links' && <span className="why">{triageWhy(x, tasks).text}</span>}</span><LinkMarker t={x} tasks={tasks} /><span className="m">{fmtWait(x.waitMin)}</span></div>)}
             {blockers.length > 0 && <><div className="tr-sec" title="These tasks do not wait for you, but other tasks wait on them">Blocks others, does not wait for you</div>
-              {blockers.map(x => <div key={x.id} className="tq" onClick={() => open(x.id)}><Dot s={x.status} /><span className="t">#{x.num} {x.title}<span className="why">{x.link!.waitedOnBy!.map(id => '#' + tasks.find(y => y.id === id)?.num).join(' ')} wait{x.link!.waitedOnBy!.length === 1 ? 's' : ''} on it.</span></span><span className="m">{x.status}</span></div>)}</>}</div>
+              {blockers.map(x => <div key={x.id} className="tq" onClick={() => open(x.id)}><Dot s={x.status} /><span className="t">{taskRef(x)} {x.title}<span className="why">{x.link!.waitedOnBy!.map(id => '#' + tasks.find(y => y.id === id)?.num).join(' ')} wait{x.link!.waitedOnBy!.length === 1 ? 's' : ''} on it.</span></span><span className="m">{x.status}</span></div>)}</>}</div>
           <div className="tr-item">
-            <div className="tr-title"><Dot s={t.status} /><span className="num">#{t.num}</span><h3>{t.title}</h3><ManagerBadge id={t.id} /><StatusLabel s={t.status} /><span className="waitchip">waiting {fmtWait(t.waitMin)}</span><AgentChip a={t.agent} /></div>
+            <div className="tr-title"><Dot s={t.status} /><span className="num">{taskRef(t)}</span><h3>{t.title}</h3><ManagerBadge id={t.id} /><StatusLabel s={t.status} /><span className="waitchip">waiting {fmtWait(t.waitMin)}</span><AgentChip a={t.agent} /></div>
             <ThreeLines t={t} fixed />
             {order === 'links' && (w => <div className="tr-why"><b>Why this place</b><ol><li>{w.n ? `${w.n} open task${w.n === 1 ? '' : 's'} wait${w.n === 1 ? 's' : ''} on it.` : 'No task waits on it.'}</li><li>{w.blocked ? `It is also blocked by ${(t.link?.blockedBy || []).map(id => '#' + tasks.find(x => x.id === id)?.num).join(' ')}. Your answer does not finish it.` : 'Nothing else blocks it. Your answer lets it continue.'}</li><li>Waiting {fmtWait(t.waitMin)}.</li></ol></div>)(triageWhy(t, tasks))}
             <div className="tr-term"><Terminal key={t.id} taskId={t.id} autoFocus /></div>

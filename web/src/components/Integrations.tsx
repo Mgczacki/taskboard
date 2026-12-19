@@ -1,5 +1,6 @@
 // The Integrations section of the Settings page: one card for each sign-in that Taskboard uses. A new integration
 // adds its own card here. The Inbox shows the messages and links here when a connection is missing.
+import { taskRef } from '../address';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { request as a2aRequest, ServiceVersion, type Status } from './A2ANotes';
@@ -50,7 +51,7 @@ function SlackTaskAliases() {
       <label htmlFor="a2a-alias-task">Task</label>
       <select id="a2a-alias-task" value={task} onChange={e => setTask(e.target.value)} required>
         <option value="">Choose a task</option>
-        {tasks.filter(t => t.id !== 'controller').map(t => <option key={t.id} value={t.id}>#{t.num} {t.title}</option>)}
+        {tasks.filter(t => t.id !== 'controller').map(t => <option key={t.id} value={t.id}>{taskRef(t)} {t.title}</option>)}
       </select>
       <button className="btn" disabled={busy || !name.trim() || !task}>Save alias</button>
     </form>

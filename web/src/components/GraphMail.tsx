@@ -1,6 +1,7 @@
 // People and messages on the Graph page. GET /api/a2anotes/graph (server/a2anotes/routes.ts) gives the people and a
 // short record of each message without its text. MessagePanel loads the full message with GET /api/a2anotes/view/:id
 // only when the user opens a row.
+import { taskRef } from '../address';
 import { useEffect, useState } from 'react';
 import type { Task } from '../api';
 import { date, inboxState, proposer, request, sentState, type Message } from './messages';
@@ -12,7 +13,7 @@ export interface MailGraph { people: MailPerson[]; messages: MailBrief[] }
 // the state label of a message: the Sent tab label for outgoing messages, else where the incoming message went
 export function briefState(m: MailBrief, tasks: Task[]) {
   if (m.direction === 'outbox') return sentState(m);
-  if (m.routes.length) return 'Routed to ' + m.routes.map(r => { const t = tasks.find(x => x.id === r.task); return t ? `#${t.num}` : r.task; }).join(', ');
+  if (m.routes.length) return 'Routed to ' + m.routes.map(r => { const t = tasks.find(x => x.id === r.task); return t ? `${taskRef(t)}` : r.task; }).join(', ');
   if (m.rejectedAt) return 'Rejected';
   if (m.approval) return 'Approved, not routed';
   if (!m.review) return 'Awaiting review';

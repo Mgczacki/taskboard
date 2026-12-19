@@ -159,8 +159,11 @@ export interface DocumentContext {
 }
 export interface DocumentCommentResult { via: 'review' | 'task'; path: string; taskNum: number; version?: number; comments: number; resumed: boolean; delivery: 'delivered' | 'queued'; reason?: string }
 export interface SpinOffExchange { sourceNum: number; question: string; answer: string }
-export interface Group { id: string; name: string; color: string; tasks: string[]; created: string; order?: number; manager?: string; managerPreset?: 'watch' | 'direct' | 'create'; delegation?: { enabled: boolean; kinds: string[]; dangerous: string[] }; autonomy?: { on: boolean; policy: string; at: string } }
+// machine: the group belongs to this other machine (server/machines.ts viewGroup). Its tasks can run on any machine.
+export interface Group { id: string; name: string; machine?: { id: string; name: string }; color: string; tasks: string[]; created: string; order?: number; manager?: string; managerPreset?: 'watch' | 'direct' | 'create'; delegation?: { enabled: boolean; kinds: string[]; dangerous: string[] }; autonomy?: { on: boolean; policy: string; at: string } }
 
+export { taskRef, groupLabel } from './address';
+import { taskRef } from './address';
 export const STATUS_LABEL: Record<Status, string> = {
   'needs-you': 'Needs you', stopped: 'Stopped', review: 'Needs review', working: 'Working', unread: 'Done · unread',
   idle: 'Idle', suspended: 'Suspended', parked: 'Set aside', archived: 'Archived',
@@ -434,12 +437,12 @@ export const api = {
   startController: () => call<Task>('POST', '/api/controller/start', {}),
   newControllerSession: (when: 'now' | 'after-turn' | 'cancel') => call<Task>('POST', '/api/controller/new-session', { when }),
   createGroup: (name: string, tasks: string[] = []) => call<Group>('POST', '/api/groups', { name, tasks }),
-  updateGroup: (id: string, patch: { name?: string; color?: string; tasks?: string[]; add?: string | string[]; remove?: string | string[] }) => call<Group>('PATCH', `/api/groups/${id}`, patch),
+  updateGroup: (id: string, patch: { name?: string; color?: string; tasks?: string[]; add?: string | string[]; remove?: string | string[] }) => call<Group>('PATCH', `/api/groups/${encodeURIComponent(id)}`, patch),
   reorderGroups: (ids: string[]) => call<Group[]>('POST', '/api/groups/order', { ids }),
-  reorderGroupTasks: (id: string, ids: string[]) => call<Group>('POST', `/api/groups/${id}/order`, { ids }),
+  reorderGroupTasks: (id: string, ids: string[]) => call<Group>('POST', `/api/groups/${encodeURIComponent(id)}/order`, { ids }),
   setCanvasOrder: (view: string, ids: string[]) => call<Record<string, string[]>>('POST', '/api/canvas/order', { view, ids }),
   moveGroupTask: (taskId: string, fromId: string, toId: string) => call<Group[]>('POST', '/api/groups/move', { taskId, fromId, toId }),
-  deleteGroup: (id: string, requireArchived = false) => call<Group>('DELETE', `/api/groups/${id}${requireArchived ? '?requireArchived=1' : ''}`),
+  deleteGroup: (id: string, requireArchived = false) => call<Group>('DELETE', `/api/groups/${encodeURIComponent(id)}${requireArchived ? '?requireArchived=1' : ''}`),
   restoreGroup: (g: Group) => call('POST', '/api/groups/restore', g),
   askThread: (id: string) => call<AskThread>('GET', `/api/tasks/${encodeURIComponent(id)}/ask`),
   ask: (id: string, question: string) => call<AskThread>('POST', `/api/tasks/${encodeURIComponent(id)}/ask`, { question }),
@@ -488,7 +491,7 @@ function notifyIfNeeded(t: Task) {
   const prev = lastStatus.get(t.id); lastStatus.set(t.id, t.status);
   if (prev === t.status || !ATTN.includes(t.status)) return;
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.visibilityState !== 'visible') {
-    new Notification(`#${t.num} ${STATUS_LABEL[t.status]}`, { body: `${t.title}${t.ask ? ' — ' + t.ask : ''}`, tag: t.id });
+    new Notification(`${taskRef(t)} ${STATUS_LABEL[t.status]}`, { body: `${t.title}${t.ask ? ' — ' + t.ask : ''}`, tag: t.id });
   }
 }
 

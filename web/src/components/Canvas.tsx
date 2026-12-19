@@ -1,6 +1,7 @@
 // Canvas: live terminals for one view at a time. A view is a group (tab), a status-based set, or a hand-picked
 // list of tasks (a separate window). Layouts: Columns (full-height terminals in one row that scrolls sideways),
 // Grid, Rows. The keys are in keys.ts (⌃⌥ + key by default, so typing into agents is not affected).
+import { groupLabel, numOf, refOf, taskRef } from '../address';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Group, SpinOffExchange, Task } from '../api';
 import { AGENT_NAME, ATTN, STATUS_LABEL, api, confirmEnd, useStore } from '../api';
@@ -51,12 +52,13 @@ const UNGROUPED_COLOR = '#6e7681'; // a gray that is not in GCOLORS, so no group
 
 // view ids: g:<group id> · ungrouped · needs · live · t:<id,id,...>
 // ungrouped is not a group file: it is every task that no group lists, computed here from the groups
+const nameOf = (tasks: Task[], id: string) => { const t = tasks.find(x => x.id === id); return t ? taskRef(t) : '#?'; };
 export function viewName(view: string, groups: Group[], tasks: Task[]) {
-  if (view.startsWith('g:')) return groups.find(g => g.id === view.slice(2))?.name || 'Group';
+  if (view.startsWith('g:')) { const g = groups.find(g => g.id === view.slice(2)); return g ? groupLabel(g) : 'Group'; }
   if (view === 'ungrouped') return 'Ungrouped';
   if (view === 'needs') return 'Needs you + unread';
   if (view === 'live') return 'All live tasks';
-  return view.slice(2).split(',').map(id => '#' + (tasks.find(t => t.id === id)?.num ?? '?')).join(' ');
+  return view.slice(2).split(',').map(id => nameOf(tasks, id)).join(' ');
 }
 export function openInWindow(view: string) {
   window.open(`/?solo=1#canvas:${encodeURIComponent(view)}`, 'tb-' + view.slice(0, 60), 'popup,width=1500,height=950');
@@ -217,16 +219,16 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
   // the tile header's ⚙: copies this task's terminal debug record (Terminal.tsx) for a freeze that needs a diagnosis
   const copyDebugRecord = (t: Task) => {
     const record = terminalDebugRecord(t.id);
-    if (!record) { toast(`#${t.num} has no open terminal in this window, so there is no debug record.`); return; }
-    navigator.clipboard.writeText(JSON.stringify(record, null, 1)).then(() => toast(`Copied the terminal debug record of #${t.num}.`), e => toast(`Could not copy: ${e.message || e}`));
+    if (!record) { toast(`${taskRef(t)} has no open terminal in this window, so there is no debug record.`); return; }
+    navigator.clipboard.writeText(JSON.stringify(record, null, 1)).then(() => toast(`Copied the terminal debug record of ${taskRef(t)}.`), e => toast(`Could not copy: ${e.message || e}`));
   };
   // ends the tmux session and archives the task (as in its panel); the window then leaves the canvas by itself
   const endTask = (t: Task) => {
     setEnding(null);
     api.kill(t.id).then(() => {
       if (panelTaskId === t.id) openPanel(null);
-      toast(`#${t.num} ended and archived.`, { label: 'Restore', fn: () => { api.setStatus(t.id, 'idle'); } });
-    }, e => toast(`Could not end #${t.num}: ${e.message || e}`));
+      toast(`${taskRef(t)} ended and archived.`, { label: 'Restore', fn: () => { api.setStatus(t.id, 'idle'); } });
+    }, e => toast(`Could not end ${taskRef(t)}: ${e.message || e}`));
   };
 
   // a tile on another page is mounted only after the page changes, so look for it after the next render
@@ -297,7 +299,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
       else if (key(e, 'prevWindow')) move(-1);
       else if (key(e, 'layout')) setLayout(l => l === 'columns' ? 'grid' : l === 'grid' ? 'rows' : 'columns');
       else if (key(e, 'focusMode')) setFocusMode(!focusMode);
-      else if (key(e, 'groupLeft') || key(e, 'groupRight')) { if (group && !solo) reorderTabs(group.id, moveBy(groups.map(g => g.id), group.id, key(e, 'groupLeft') ? -1 : 1)); }
+      else if (key(e, 'groupLeft') || key(e, 'groupRight')) { if (group && !group.machine && !solo) reorderTabs(group.id, moveBy(groups.filter(g => !g.machine).map(g => g.id), group.id, key(e, 'groupLeft') ? -1 : 1)); }
       else if (key(e, 'windowEarlier') || key(e, 'windowLater')) { if (focused && !maxId) { const next = moveBy(wins.map(t => t.id), focused, key(e, 'windowEarlier') ? -1 : 1); reorderTiles(focused, next); if (next && per) setPage(Math.floor(next.indexOf(focused) / per)); } }
       else if (key(e, 'newGroup')) setMenu('new');
       else if (key(e, 'canvasNewTask')) newTask();
@@ -339,14 +341,14 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
   const startDrag = (e: React.PointerEvent, id: string) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
     if (e.metaKey || e.shiftKey) { toggleSel(id); return; }
-    const num = tasks.find(t => t.id === id)?.num ?? '?';
+    const at = tasks.find(t => t.id === id), num = at ? numOf(at) : '?';
     const fromGroup = group?.id;
     const order = wins.map(t => t.id);
     const first = per && !maxId ? pg * per : 0; // the place in `order` of the first window on screen
     const onScreen = shown.map(t => t.id);
     const sx = e.clientX, sy = e.clientY; let moving = false, key: string | null = null, plan: DropPlan | null = null, next: string[] | null = null, x = sx, y = sy;
     const ghost = document.createElement('div');
-    const idle = `#${num} → drop between two windows, on a group tab or on Ungrouped`;
+    const idle = `${refOf(num)} → drop between two windows, on a group tab or on Ungrouped`;
     const show = () => {
       const tab = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest('[data-drop]') as HTMLElement | null;
       key = tab ? tab.dataset.drop! : null;
@@ -360,7 +362,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
       if (!next) slot = null;
       setTileDrag({ id, slot });
       const refused = plan && 'refused' in plan ? plan.refused : undefined;
-      ghost.textContent = inStage ? tileHint(next, id, num) : !plan ? idle : 'change' in plan ? `#${num} → ${dropHint(plan.change)}` : `⊘ ${refused}`;
+      ghost.textContent = inStage ? tileHint(next, id, num) : !plan ? idle : 'change' in plan ? `${refOf(num)} → ${dropHint(plan.change)}` : `⊘ ${refused}`;
       ghost.classList.toggle('refused', !inStage && !!refused);
       setDropTab(key ? { key, refused } : null);
     };
@@ -395,12 +397,12 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
     if (order === 'links') setOrder('saved'); // a move by hand goes back to the saved order
     if (!next) return;
     const before = wins.map(t => t.id);
-    const num = tasks.find(t => t.id === moved)?.num ?? '?';
+    const at_ = tasks.find(t => t.id === moved), num = at_ ? numOf(at_) : '?';
     const at = view, inGroup = group?.id, k = orderKey(view);
     const save = (list: string[]) => inGroup ? api.reorderGroupTasks(inGroup, list) : api.setCanvasOrder(k!, list);
     setPendingTiles({ view: at, ids: next });
     save(next).then(
-      () => toast(`Moved #${num} to position ${next.indexOf(moved) + 1} of ${next.length}.`, { label: 'Undo', fn: () => { setPendingTiles({ view: at, ids: before }); save(before).catch(e => { setPendingTiles(null); toast(`Could not undo the move: ${e instanceof Error ? e.message : String(e)}`); }); } }),
+      () => toast(`Moved ${refOf(num)} to position ${next.indexOf(moved) + 1} of ${next.length}.`, { label: 'Undo', fn: () => { setPendingTiles({ view: at, ids: before }); save(before).catch(e => { setPendingTiles(null); toast(`Could not undo the move: ${e instanceof Error ? e.message : String(e)}`); }); } }),
       e => { setPendingTiles(null); toast(`Could not save the window order: ${e instanceof Error ? e.message : String(e)}`); });
   };
   // the bar for the drop slot: before the window at the slot, or after the last window for the slot at the end
@@ -409,7 +411,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
   // Saves a new tab order. Undo puts back the order from before the change.
   const reorderTabs = (moved: string, next: string[] | null) => {
     if (!next) return;
-    const before = groups.map(g => g.id);
+    const before = groups.filter(g => !g.machine).map(g => g.id);
     const name = groups.find(g => g.id === moved)?.name || 'the group';
     setPendingOrder(next);
     api.reorderGroups(next).then(
@@ -421,7 +423,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
   const startTabDrag = (e: React.PointerEvent, id: string) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('button,input')) return;
     const g = groups.find(x => x.id === id); if (!g) return;
-    const ids = groups.map(x => x.id);
+    const ids = groups.filter(x => !x.machine).map(x => x.id); // the groups of other machines stay after these
     const sx = e.clientX, sy = e.clientY; let moving = false, slot: number | null = null;
     const ghost = document.createElement('div');
     const rects = () => [...document.querySelectorAll<HTMLElement>('.gtabs [data-group-tab]')].map(el => el.getBoundingClientRect());
@@ -490,7 +492,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
   }
   if (newInSmart > 0) toolbar.push({ k: 'fresh', name: 'New windows', keep: 8, node: <button className="btn" onClick={() => { setFrozen(liveSet()); }} title="Windows never appear on their own while you work">{newInSmart} new · refresh</button> });
   if (hiddenIds.length > 0) toolbar.push({ k: 'hidden', name: 'Show hidden', keep: 5, node: <button className="btn" onClick={() => setHiddenBy(h => unhide(h, view))} title="Show the windows that you hid in this view">Show hidden ({hiddenIds.length})</button> });
-  if (suspendedHere.length > 0) toolbar.push({ k: 'resume', name: 'Resume', keep: 5, end: true, node: <button className="btn" title={`Not running: ${suspendedHere.map(t => '#' + t.num + ' ' + t.title).join(', ')}. Resume starts their agents again and continues their conversations.`} onClick={() => suspendedHere.forEach(t => api.resume(t.id).catch(() => {}))}>{suspendedHere.length} suspended · Resume</button> });
+  if (suspendedHere.length > 0) toolbar.push({ k: 'resume', name: 'Resume', keep: 5, end: true, node: <button className="btn" title={`Not running: ${suspendedHere.map(t => taskRef(t) + ' ' + t.title).join(', ')}. Resume starts their agents again and continues their conversations.`} onClick={() => suspendedHere.forEach(t => api.resume(t.id).catch(() => {}))}>{suspendedHere.length} suspended · Resume</button> });
   toolbar.push({ k: 'status', name: 'Status to chat', keep: 9, end: true, node: <StatusToChatButton send={api.statusToChat} toast={toast} tight={tight} /> });
   toolbar.push({ k: 'runtime', name: 'Browsers & processes', keep: 4, end: true, node: <button className={`btn ${runtimeOpen ? 'on' : ''}`} onClick={() => setRuntimeOpen(o => !o)} title={`The browsers and processes of the tasks in this view, with their memory. Each task owns its own.${runtimeText ? ` Running now: ${runtimeText}.` : ''}`}>Browsers & processes{runtimeText && <span className="rtb-total">{runtimeText}</span>}</button> });
   toolbar.push({ k: 'focus', name: 'Focus mode', keep: 2, end: true, node: <button className="btn" onClick={() => setFocusMode(!focusMode)} title={`Focus mode (${keysText('focusMode')})`}>Focus mode {keyLabel('focusMode') && <kbd>{keyLabel('focusMode')}</kbd>}</button> });
@@ -532,9 +534,9 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
       {!solo && <div className="gtabs-wrap"><div className="gtabs" ref={tabsRef} onScroll={tabEdges}>
         {groups.map((g, i) => { const l = g.tasks.filter(id => live(tasks.find(t => t.id === id))); const w = waiting(l); return (
           <div key={g.id} data-drop={'g:' + g.id} data-group-tab={g.id} className={`gtab ${view === 'g:' + g.id ? 'on' : ''} ${dropClass('g:' + g.id)} ${tabDrag?.id === g.id ? 'dragging' : ''} ${slotClass(i)}`} style={{ '--gc': g.color } as React.CSSProperties}
-            onPointerDown={e => startTabDrag(e, g.id)}
+            onPointerDown={e => { if (!g.machine) startTabDrag(e, g.id); }}
             onClick={e => { if (!draggedTab.current && !(e.target as HTMLElement).closest('button,input')) setView('g:' + g.id); }} onDoubleClick={() => setMenu({ group: g.id })} title={dropTitle('g:' + g.id) ?? `Drag sideways to move this tab. Drop a window here to move it from the current group, or add it from another view. Double-click for options. Next / previous tab: ${keysText('nextView')} / ${keysText('prevView')}. Move this tab left / right: ${keysText('groupLeft')} / ${keysText('groupRight')}`}>
-            <span className="gdot" /><span className="gname">{g.name}</span><span className="gn">{l.length}</span>{w > 0 && !groupManager(g) && <span className="gw">● {w}</span>}<ManagerMark manager={groupManager(g)} tasks={tasks} open={id => openPanel(id)} /><GroupNeeds group={g.id} open={id => openPanel(id)} toast={toast} />
+            <span className="gdot" /><span className="gname">{groupLabel(g)}</span><span className="gn">{l.length}</span>{w > 0 && !groupManager(g) && <span className="gw">● {w}</span>}<ManagerMark manager={groupManager(g)} tasks={tasks} open={id => openPanel(id)} /><GroupNeeds group={g.id} open={id => openPanel(id)} toast={toast} />
             <span className="gact"><button title="Open in its own window" onClick={() => openInWindow('g:' + g.id)}>↗</button><button title="Rename, colour, delete" onClick={() => setMenu({ group: g.id })}>⋯</button></span>
           </div>); })}
         {(() => { const l = ungrouped.filter(id => live(tasks.find(t => t.id === id))); const w = waiting(l); return (
@@ -556,7 +558,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
       <div className={`ctool ${toolFit.tight ? 'tight' : ''}`} ref={toolRef} data-overflow={toolFit.overflow.join(',')}>
         {toolbar.filter(x => !x.end && !inMore(x.k)).map(x => <div key={x.k} className="ct-i" data-k={x.k}>{x.node}</div>)}
         {/* also the spacer: its width starts at 0, so the text that a click on a window adds never wraps the toolbar */}
-        <span className="lbl ctool-count">{per && pageCount > 1 ? '' : `${wins.length} windows`}{focusedTask ? `${per && pageCount > 1 ? '' : ' · '}typing into #${focusedTask.num}` : ''}</span>
+        <span className="lbl ctool-count">{per && pageCount > 1 ? '' : `${wins.length} windows`}{focusedTask ? `${per && pageCount > 1 ? '' : ' · '}typing into ${taskRef(focusedTask)}` : ''}</span>
         {toolbar.filter(x => x.end && !inMore(x.k)).map(x => <div key={x.k} className="ct-i" data-k={x.k}>{x.node}</div>)}
         {toolFit.overflow.length > 0 && <div className="ct-more">
           <button ref={moreBtn} className={`btn ${moreOpen ? 'on' : ''}`} aria-haspopup="true" aria-expanded={moreOpen} onClick={() => { setMenu(null); setMoreOpen(o => !o); }} title={`More toolbar buttons: ${toolbar.filter(x => inMore(x.k)).map(x => x.name).join(', ')}`}>{toolFit.tight ? '⋯' : 'More ▾'}</button>
@@ -568,7 +570,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
           </PopMenu>}
         </div>}
         {menu === 'add' && <PopMenu anchor={inMore('add') ? moreBtn.current : addBtn.current} close={() => setMenu(null)} className="add-pop" label={group ? `Add to “${group.name}”` : 'Show here'}>
-          <div className="mh">{group ? `Add to “${group.name}”` : 'Show here'}</div>{off.length ? off.map(t => <button className="mi" key={t.id} onClick={() => { addToView(t.id); setMenu(null); setTimeout(() => focus(t.id), 80); }}><Dot s={t.status} />#{t.num} {t.title}</button>) : <div className="mi">Every live task is already here.</div>}
+          <div className="mh">{group ? `Add to “${group.name}”` : 'Show here'}</div>{off.length ? off.map(t => <button className="mi" key={t.id} onClick={() => { addToView(t.id); setMenu(null); setTimeout(() => focus(t.id), 80); }}><Dot s={t.status} />{taskRef(t)} {t.title}</button>) : <div className="mi">Every live task is already here.</div>}
         </PopMenu>}
       </div>
       {menu === 'new' && <NewGroupMenu tasks={tasks} onScreen={ids} selected={[...selected].filter(id => tasks.some(t => t.id === id))} close={() => setMenu(null)} done={g => { clearSel(); setMenu(null); setView('g:' + g.id); toast(`Group “${g.name}” created`); }} />}
@@ -637,7 +639,7 @@ const CanvasWin = memo(function CanvasWin({ t, accounts, i, act, linkTasks, cls,
         {(t.status === 'suspended' || t.openElsewhere) && <button className="b" onClick={() => a().openPanel(t.id)}>{t.openElsewhere ? 'Options…' : 'Resume…'}</button>}
         {direct.map(x => <button key={x.k} className={`b direct ${x.on ? 'on' : ''}`} title={x.title} aria-label={x.aria || x.text} onPointerDown={e => e.stopPropagation()} onClick={x.fn}>{x.k === 'end' ? 'End & archive' : x.icon}</button>)}
         <button ref={moreRef} className={`b wmore ${menuOpen ? 'on' : ''}`} aria-haspopup="true" aria-expanded={menuOpen} aria-label="Window menu" title="More actions, including Open Outbox" onPointerDown={e => e.stopPropagation()} onClick={() => setMenuOpen(o => !o)}>⋯</button>
-        {menuOpen && <PopMenu anchor={moreRef.current} close={closeMenu} className="wmenu" label={`Window #${t.num}`}>
+        {menuOpen && <PopMenu anchor={moreRef.current} close={closeMenu} className="wmenu" label={`Window ${taskRef(t)}`}>
           <div className="wmenu-chips"><CanvasFailureChip task={t} accounts={accounts} /><MachineChip t={t} /><WhereChip t={t} /><BrowserAskChip t={t} /></div>
           <button className="mi" onClick={() => { setMenuOpen(false); a().openPanel(t.id, 'docs'); }}><span className="mi-ico" aria-hidden="true">▤</span>Open Outbox</button>
           {extra.map(x => <button key={x.k} className={`mi ${x.on ? 'on' : ''}`} title={x.title} aria-label={x.aria} onClick={() => { setMenuOpen(false); x.fn(); }}><span className="mi-ico">{x.icon}</span>{x.text}</button>)}
@@ -652,7 +654,7 @@ const CanvasWin = memo(function CanvasWin({ t, accounts, i, act, linkTasks, cls,
         // a tmux window has one size: while this task's panel shows its terminal, the tile waits
         : heldTerminal ? <div className="tile-in-panel"><div>The terminal shows in the Terminal tab of the task panel.</div><div className="sub">One terminal per task at a time, so neither is cut off. Another tab in the panel, or closing the panel, brings it back here.</div><button className="btn" onClick={() => a().openPanel(null)}>Show it here instead</button></div>
         // the terminal stays the last child, so opening or closing the browser does not mount it again
-        : <>{sp.open && canBrowse(t) && !heldBrowser && <div className="wb-browser"><BrowserView id={t.id} title={`#${t.num} ${t.title}`} autostart={a().startsHere(t.id)} remote={t.machine?.name} /></div>}
+        : <>{sp.open && canBrowse(t) && !heldBrowser && <div className="wb-browser"><BrowserView id={t.id} title={`${taskRef(t)} ${t.title}`} autostart={a().startsHere(t.id)} remote={t.machine?.name} /></div>}
           <Terminal taskId={t.id} fontSize={font} onFocus={() => a().focus(t.id)} /></>}</div>
     </div>
   );
@@ -666,7 +668,7 @@ function NewGroupMenu({ tasks, onScreen, selected, close, done }: { tasks: Task[
     const list = from === 'sel' ? selected : from === 'screen' ? onScreen : [];
     done(await api.createGroup(name.trim(), list));
   };
-  const nums = (l: string[]) => l.map(id => '#' + tasks.find(t => t.id === id)?.num).join(', ');
+  const nums = (l: string[]) => l.map(id => nameOf(tasks, id)).join(', ');
   return (
     <div className="gmenu" style={{ left: 12, top: 44 }} onKeyDown={e => { if (e.key === 'Escape') close(); if (e.key === 'Enter') ok(); }}>
       <h4>New group</h4>
@@ -687,12 +689,13 @@ function GroupMenu({ g, tasks, archiveCount, onArchiveAll, close, onDeleted }: {
   return (
     <div className="gmenu" style={{ left: 12, top: 44 }} onKeyDown={e => { if (e.key === 'Escape') close(); }}>
       <h4>Group</h4>
+      {g.machine && <div style={{ color: 'var(--dim)', margin: '0 0 8px' }}>This group belongs to {g.machine.name}. Your changes are saved there. Set its manager on that machine.</div>}
       <input type="text" value={name} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { api.updateGroup(g.id, { name }); close(); } }} />
       <div style={{ color: 'var(--dim)', margin: '8px 0 2px' }}>Colour</div>
       <div className="colors">{GCOLORS.map(c => <i key={c} className={c === g.color ? 'on' : ''} style={{ background: c }} onClick={() => api.updateGroup(g.id, { color: c })} />)}</div>
-      <ManagerScope group={g.id} tasks={tasks} />
+      {!g.machine && <ManagerScope group={g.id} tasks={tasks} />}
       <div className="mi" onClick={() => { openInWindow('g:' + g.id); close(); }}>↗ Open in its own window</div>
-      <div className="mi" title="The state of every set of linked tasks that holds a task of this group" onClick={() => { showLinkedWork({ group: g.id }); close(); }}>Show linked work</div>
+      {!g.machine && <div className="mi" title="The state of every set of linked tasks that holds a task of this group" onClick={() => { showLinkedWork({ group: g.id }); close(); }}>Show linked work</div>}
       <div className={`mi danger ${archiveCount ? '' : 'off'}`} title={archiveCount ? 'Ends every task in this group and archives it. You confirm first.' : 'No task in this group is left to archive'} onClick={() => { if (archiveCount) onArchiveAll(g, false); }}>Close and archive all ({archiveCount})</div>
       {archiveCount > 0 && <div className="mi danger" onClick={() => onArchiveAll(g, true)}>Close, archive all and delete group</div>}
       <div className="mi danger" onClick={async () => { const d = await api.deleteGroup(g.id); close(); onDeleted(d); }}>Delete group <span style={{ color: 'var(--dim)' }}>(tasks are not affected)</span></div>
@@ -707,7 +710,7 @@ function ArchiveAllPanel({ g, deleteGroup, groups, tasks, close, onDeleted, onRe
   const plan = archivePlan(g, groups, tasks);
   const [run, setRun] = useState<null | { list: ArchiveTarget[]; finished: number; result?: ArchiveResult; deleted?: Group; deleteError?: string; restored?: 'running' | 'done' | string[] }>(null);
   const list = run ? run.list : plan.targets;
-  const num = (id: string) => '#' + (tasks.find(t => t.id === id)?.num ?? '?');
+  const num = (id: string) => nameOf(tasks, id);
   const plural = (n: number) => `${n} ${n === 1 ? 'task' : 'tasks'}`;
   const restore = async (done: ArchiveResult['done'], deleted?: Group) => {
     setRun(r => r && { ...r, restored: 'running' });
@@ -747,7 +750,7 @@ function ArchiveAllPanel({ g, deleteGroup, groups, tasks, close, onDeleted, onRe
       {run?.result && <div className="garch-sum">Archived {run.result.done.length} of {plural(run.list.length)} in {g.name}.{run.result.failed.length ? ` ${run.result.failed.length} failed (listed below).` : ''}</div>}
       {run?.result && deleteGroup && <div className={run.deleted ? 'garch-sum' : 'sel-warn'}>{run.deleted ? 'The group was deleted.' : run.deleteError ? `The group stays. Deletion failed: ${run.deleteError}` : 'The group stays. Retry the failed tasks from this group.'}</div>}
       <div className="garch-list">{list.map(({ task: t, alsoIn }) => { const f = run?.result?.failed.find(x => x.id === t.id); const ok = run?.result?.done.some(x => x.id === t.id); return (
-        <div key={t.id} className="garch-row"><Dot s={t.status} /><span className="n">#{t.num}</span><span className="ti" title={t.title}>{t.title}</span>
+        <div key={t.id} className="garch-row"><Dot s={t.status} /><span className="n">{taskRef(t)}</span><span className="ti" title={t.title}>{t.title}</span>
           <span className={`st-label ${t.status}`}>{STATUS_LABEL[t.status]}</span>
           {alsoIn.length > 0 && <span className="garch-also">also in {alsoIn.join(', ')}</span>}
           {ok && <span className="garch-ok">archived</span>}{f && <span className="sel-warn">failed: {f.error}</span>}</div>); })}</div>

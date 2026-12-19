@@ -1,5 +1,6 @@
 // Settings: what the controller and other agents may do without asking, and this machine's controller. The page has
 // one section for each entry of SECTIONS in settingsIndex.ts, a side list of those sections and a search box.
+import { taskRef } from '../address';
 import { useEffect, useRef, useState } from 'react';
 import type { AllowRule, BuiltInRule, BrowserMode, BrowserStatus, ConfirmRisk, ControllerApprovals, MachineInfo, MessageLevel, PushRecord, RestartImpact, RestartResult, Task } from '../api';
 import { cardNotify, cardSound, setCardNotify, setCardSound } from '../cardAlert';
@@ -48,7 +49,7 @@ function StandingRules({ tasks }: { tasks: Task[] }) {
     <div className="opt">Allow one action for one task and target, up to a daily limit.</div>
     <div className="row2">
       <label>Action <select value={action} onChange={e => setAction(e.target.value as StandingRule['action'])}><option value="push">Push to a branch</option><option value="deploy-dev">Deploy to Dev</option><option value="catalog-stage">Publish relay catalog draft to Stage</option></select></label>
-      <label>Task <select value={actor} onChange={e => setActor(e.target.value)}><option value="">Choose a task</option>{tasks.filter(t => t.role !== 'controller').map(t => <option value={t.id} key={t.id}>#{t.num} {t.title}</option>)}</select></label>
+      <label>Task <select value={actor} onChange={e => setActor(e.target.value)}><option value="">Choose a task</option>{tasks.filter(t => t.role !== 'controller').map(t => <option value={t.id} key={t.id}>{taskRef(t)} {t.title}</option>)}</select></label>
       <label>Target <input value={target} onChange={e => setTarget(e.target.value)} placeholder={action === 'push' ? 'branch name' : action === 'deploy-dev' ? 'service@dev' : 'catalog@stage'} /></label>
       <label>Uses each day <input type="number" min="1" max="20" value={limitPerDay} onChange={e => setLimit(Number(e.target.value))} /></label>
     </div>

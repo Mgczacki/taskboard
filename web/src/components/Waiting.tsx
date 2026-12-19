@@ -10,6 +10,7 @@
 // rowMatches in waitingSummary.ts), for example only the tasks to review. The filter shows as a chip with Show all.
 // Dismissed lists the items that the user dismissed (server/dismiss.ts), with Bring back. A dismissed item is not in
 // the other views until its signature changes. Approval and Message cards have no Dismiss: they carry their own decision.
+import { taskRef } from '../address';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Agent, Approval, Dismissal, PendingItem, QueuedMessage, Task } from '../api';
 import { ATTN, AGENT_NAME, api, fmtWait, useStore } from '../api';
@@ -45,13 +46,13 @@ export function waitingRows(tasks: Task[], approvals: Approval[], pending: Pendi
   const numOf = (id: string) => tasks.find(t => t.id === id);
   const rows: Row[] = [
     ...pending.map(i => ({ id: `p:${i.id}`, at: i.createdAt, taskId: i.taskId, agent: i.agent, title: `#${i.taskNum} ${i.taskTitle}`, question: i.question, kind: KIND_LABEL[i.kind], risky: i.options.some(o => o.risk), screen: i.source === 'screen', item: i })),
-    ...live.map(a => { const t = numOf(a.actor); return { id: `a:${a.id}`, at: sortTime(a), taskId: t?.id, agent: t?.agent, title: a.actor === 'controller' ? 'The controller' : t ? `#${t.num} ${t.title}` : a.actor, question: a.summary, kind: isMessage(a) ? 'Message' : KIND_OF_ACTION[a.action] || 'Approval', late: !!reminder(a), approval: a }; }),
+    ...live.map(a => { const t = numOf(a.actor); return { id: `a:${a.id}`, at: sortTime(a), taskId: t?.id, agent: t?.agent, title: a.actor === 'controller' ? 'The controller' : t ? `${taskRef(t)} ${t.title}` : a.actor, question: a.summary, kind: isMessage(a) ? 'Message' : KIND_OF_ACTION[a.action] || 'Approval', late: !!reminder(a), approval: a }; }),
   ];
   for (const { t, q } of lateMessages(withController))
-    rows.push({ id: `q:${t.id}:${q.id}`, at: q.queued, taskId: t.id, agent: t.agent, title: t.role === 'controller' ? 'The controller' : `#${t.num} ${t.title}`, question: `${queueLabel(q)}. ${q.state === 'failed' ? 'The agent did not read it.' : q.seen || q.reason}`, kind: LATE_KIND, late: true, queued: { t, q } });
+    rows.push({ id: `q:${t.id}:${q.id}`, at: q.queued, taskId: t.id, agent: t.agent, title: t.role === 'controller' ? 'The controller' : `${taskRef(t)} ${t.title}`, question: `${queueLabel(q)}. ${q.state === 'failed' ? 'The agent did not read it.' : q.seen || q.reason}`, kind: LATE_KIND, late: true, queued: { t, q } });
   const covered = new Set(rows.filter(r => !r.queued).map(r => r.taskId).filter(Boolean));
   for (const t of tasks) if (ATTN.includes(t.status) && !covered.has(t.id) && !quiet.has(t.id))
-    rows.push({ id: `t:${t.id}`, at: new Date(Date.now() - t.waitMin * 60000).toISOString(), taskId: t.id, agent: t.agent, title: `#${t.num} ${t.title}`, question: t.ask || t.stopReason || (t.status === 'review' ? 'Waits for your review' : 'Waits on you'), kind: t.status === 'stopped' ? 'Stopped' : t.status === 'review' ? 'Review' : 'Needs you', task: t });
+    rows.push({ id: `t:${t.id}`, at: new Date(Date.now() - t.waitMin * 60000).toISOString(), taskId: t.id, agent: t.agent, title: `${taskRef(t)} ${t.title}`, question: t.ask || t.stopReason || (t.status === 'review' ? 'Waits for your review' : 'Waits on you'), kind: t.status === 'stopped' ? 'Stopped' : t.status === 'review' ? 'Review' : 'Needs you', task: t });
   return rows.sort((a, b) => a.at.localeCompare(b.at));
 }
 
@@ -90,7 +91,7 @@ export function WaitingPage({ tasks, allTasks, openTask, openController, toast }
   const done: Row[] = [...answered.map(i => ({ id: `p:${i.id}`, at: i.answer?.at || i.createdAt, taskId: i.taskId, agent: i.agent, title: `#${i.taskNum} ${i.taskTitle}`, question: i.question, kind: KIND_LABEL[i.kind], item: i, done: true })),
     // decided Message cards, with their result: sent, failed with the reason, rejected, or sent back
     // a refused-command card shows here when you dismissed it (or denied it, before Dismiss existed)
-    ...approvals.filter(a => (isMessage(a) || a.action !== 'tool-refusal' || ['dismissed', 'denied'].includes(a.state)) && ['approved', 'failed', 'denied', 'returned', 'dismissed', 'stale', ...(isMessage(a) ? [] : ['expired', 'unknown'])].includes(a.state)).map(a => { const t = tasks.find(x => x.id === a.actor); return { id: `a:${a.id}`, at: a.decidedBy?.at || a.created, taskId: t?.id, agent: t?.agent, title: a.actor === 'controller' ? 'The controller' : t ? `#${t.num} ${t.title}` : a.actor, question: a.summary, kind: isMessage(a) ? 'Message' : KIND_OF_ACTION[a.action] || 'Approval', approval: a, done: true }; })]
+    ...approvals.filter(a => (isMessage(a) || a.action !== 'tool-refusal' || ['dismissed', 'denied'].includes(a.state)) && ['approved', 'failed', 'denied', 'returned', 'dismissed', 'stale', ...(isMessage(a) ? [] : ['expired', 'unknown'])].includes(a.state)).map(a => { const t = tasks.find(x => x.id === a.actor); return { id: `a:${a.id}`, at: a.decidedBy?.at || a.created, taskId: t?.id, agent: t?.agent, title: a.actor === 'controller' ? 'The controller' : t ? `${taskRef(t)} ${t.title}` : a.actor, question: a.summary, kind: isMessage(a) ? 'Message' : KIND_OF_ACTION[a.action] || 'Approval', approval: a, done: true }; })]
     .sort((x, y) => y.at.localeCompare(x.at));
   const test: Record<View, (r: Row) => boolean> = {
     all: () => true, questions: r => !!r.item, answered: () => true, messages: r => r.kind === 'Message' || r.kind === LATE_KIND,
@@ -144,11 +145,11 @@ export function WaitingPage({ tasks, allTasks, openTask, openController, toast }
           <div className={`pc-note ${cur.item.state === 'answered' ? 'ok' : 'info'}`}>{cur.item.answer ? <><b>Answered:</b> {cur.item.answer.label} · by {cur.item.answer.by === 'permissions' ? 'Settings > Permissions (auto-approved)' : cur.item.answer.by === 'controller' ? `the controller (${cur.item.answer.rule})` : 'you'} · {new Date(cur.item.answer.at).toLocaleTimeString()}{cur.item.answer.tasks ? ` · one answer for ${cur.item.answer.tasks.map(n => '#' + n).join(', ')}` : ''}<br />{cur.item.result}</> : cur.item.result}</div><UnknownReplyResult item={cur.item} /></div>}
         {cur.queued && <QueuedCard t={cur.queued.t} q={cur.queued.q} openTask={openTask} openController={openController} toast={toast} />}
         {cur.approval && <ApprovalCard key={cur.id} a={cur.approval} allTasks={allTasks} setOpenId={openTask} openController={openController} toast={toast} />}
-        {cur.task && !cur.dismissal && <div className="pcard"><div className="pc-h"><Dot s={cur.task.status} /><b>#{cur.task.num} {cur.task.title}</b><StatusLabel s={cur.task.status} /><AgentChip a={cur.task.agent} /><span className="pc-sp" /><span className="pc-age">waiting {fmtWait(cur.task.waitMin)}</span></div>
+        {cur.task && !cur.dismissal && <div className="pcard"><div className="pc-h"><Dot s={cur.task.status} /><b>{taskRef(cur.task)} {cur.task.title}</b><StatusLabel s={cur.task.status} /><AgentChip a={cur.task.agent} /><span className="pc-sp" /><span className="pc-age">waiting {fmtWait(cur.task.waitMin)}</span></div>
           <ThreeLines t={cur.task} />
           {cur.task.status === 'stopped' && cur.task.errorLabel && cur.task.agentError && <div className={`pc-note ${cur.task.agentError.kind === 'stalled' ? 'info' : 'warn'}`}><b>{cur.task.errorLabel}.</b> {errorDetail(cur.task.agentError)} {autoText(cur.task, autoMessage)}</div>}
           <div className="pc-row"><button className="btn" onClick={() => openTask(cur.task!.id)} title="Open task panel: the terminal and the details of this task.">Open task panel</button>
-            {cur.task.status === 'stopped' && cur.task.errorLabel && <button className="btn primary" title={`Type "${autoMessage}" into the agent now, as you would by hand`} onClick={() => void api.send(cur.task!.id, autoMessage).then(() => toast(`Sent "${autoMessage}" to #${cur.task!.num}.`)).catch(e => toast(String((e as Error).message || e)))}>Continue</button>}
+            {cur.task.status === 'stopped' && cur.task.errorLabel && <button className="btn primary" title={`Type "${autoMessage}" into the agent now, as you would by hand`} onClick={() => void api.send(cur.task!.id, autoMessage).then(() => toast(`Sent "${autoMessage}" to ${taskRef(cur.task!)}.`)).catch(e => toast(String((e as Error).message || e)))}>Continue</button>}
             {cur.task.status === 'stopped' && cur.task.errorLabel ? <button className="btn" onClick={() => void api.dismissAgentError(cur.task!.id).catch(e => toast(String((e as Error).message || e)))} title="Mark the error as seen. The task shows as idle and leaves this list; the same error is not shown again.">Dismiss</button>
             : <button className="btn" onClick={() => dismiss(cur)} title={`${DISMISS_TITLE} Key: ${keysText('waitingDismiss')}.`}>Dismiss</button>}
             <button className="btn" onClick={() => void api.setStatus(cur.task!.id, 'parked')} title={SET_ASIDE_TITLE}>Set aside</button></div></div>}
@@ -161,7 +162,7 @@ export function WaitingPage({ tasks, allTasks, openTask, openController, toast }
 // An undelivered message: the whole start of the text, the reason, and Deliver by hook, Type now and Remove.
 function QueuedCard({ t, q, openTask, openController, toast }: { t: Task; q: QueuedMessage; openTask: (id: string) => void; openController: () => void; toast: Toast }) {
   const act = (p: Promise<unknown>) => p.catch(e => { toast(String((e as Error).message || e)); });
-  return <div className="pcard"><div className="pc-h"><b>{t.role === 'controller' ? 'The controller' : `#${t.num} ${t.title}`}</b><AgentChip a={t.agent} /><span className="chip warn">{LATE_KIND}</span><span className="pc-sp" /><span className="pc-age">queued at {new Date(q.queued).toLocaleTimeString()}</span></div>
+  return <div className="pcard"><div className="pc-h"><b>{t.role === 'controller' ? 'The controller' : `${taskRef(t)} ${t.title}`}</b><AgentChip a={t.agent} /><span className="chip warn">{LATE_KIND}</span><span className="pc-sp" /><span className="pc-age">queued at {new Date(q.queued).toLocaleTimeString()}</span></div>
     <p className="pc-q">{queueLabel(q)}</p>
     <pre className="mail-flagged-body">{q.text}</pre>
     <div className={`pc-note ${q.state === 'failed' ? 'warn' : 'info'}`}>{queueReason(q)}</div>

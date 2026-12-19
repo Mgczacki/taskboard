@@ -1,4 +1,5 @@
 // The banner shows who turned on urgent mode and which actions still need the user.
+import { taskRef } from '../address';
 import { useState } from 'react';
 import type { Task } from '../api';
 import { api } from '../api';
@@ -20,7 +21,7 @@ export function UrgentButton({ t, act }: { t: Task; act: (p: Promise<unknown>) =
   if (t.urgent || t.role === 'controller' || t.status === 'archived' || t.machine) return null;
   if (!open) return <button className="btn" onClick={() => setOpen(true)} title="Auto-approve eligible new cards and remove request limits for this task">Urgent mode…</button>;
   return <span className="urgent-form">
-    <span className="sel-warn">Urgent mode auto-approves eligible new cards for #{t.num} until you turn it off. Protected operations still need a user decision.</span>
+    <span className="sel-warn">Urgent mode auto-approves eligible new cards for {taskRef(t)} until you turn it off. Protected operations still need a user decision.</span>
     <input value={reason} onChange={e => setReason(e.target.value)} placeholder="Reason (required)" maxLength={500} aria-label="Reason for urgent mode" />
     <button className="btn danger" disabled={!reason.trim()} onClick={() => { act(api.urgent(t.id, true, reason.trim())); setOpen(false); setReason(''); }}>Turn on</button>
     <button className="btn ghost" onClick={() => setOpen(false)}>Cancel</button>

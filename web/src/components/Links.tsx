@@ -1,5 +1,6 @@
 // Links between tasks in the interface: the ports on a Canvas window, the card that explains the links, the markers in
 // lists, the Links section of the task panel and the linked work overview. Rules: server/links.ts. Helpers: links.ts.
+import { taskRef } from '../address';
 import { useEffect, useRef, useState } from 'react';
 import type { LinkKind, LinkSet, LinkSets, LinkSuggestion, Task } from '../api';
 import { STATUS_LABEL, api } from '../api';
@@ -15,7 +16,7 @@ const err = (e: unknown) => e instanceof Error ? e.message : String(e);
 // A task number that goes to the task: the host decides (the Canvas moves to the window, other views open the panel).
 export function TaskNum({ id, tasks, onGo }: { id: string; tasks: Task[]; onGo: Go }) {
   const t = find(tasks, id);
-  return <a href="#" className="lk-num" title={t ? `#${t.num} ${t.title} (${STATUS_LABEL[t.status]})` : id} onClick={e => { e.preventDefault(); e.stopPropagation(); onGo(id); }}>#{t?.num ?? '?'}</a>;
+  return <a href="#" className="lk-num" title={t ? `${taskRef(t)} ${t.title} (${STATUS_LABEL[t.status]})` : id} onClick={e => { e.preventDefault(); e.stopPropagation(); onGo(id); }}>#{t?.num ?? '?'}</a>;
 }
 
 // Suggestions from data Taskboard already has (server: GET /api/links/suggestions). One copy for the page, read again
@@ -79,11 +80,11 @@ export function AddLink({ t, tasks, toast, close }: { t: Task; tasks: Task[]; to
   const submit = async () => {
     if (!target) return;
     setBusy(true);
-    try { await api.addLink(t.id, { kind, to: target.id, note: note || undefined, folded: kind === 'replaces' && folded }); toast(kind === 'replaces' && !['parked', 'archived'].includes(target.status) ? `Link added. #${target.num} is parked.` : 'Link added.'); close(); }
+    try { await api.addLink(t.id, { kind, to: target.id, note: note || undefined, folded: kind === 'replaces' && folded }); toast(kind === 'replaces' && !['parked', 'archived'].includes(target.status) ? `Link added. ${taskRef(target)} is parked.` : 'Link added.'); close(); }
     catch (e) { toast(err(e)); } finally { setBusy(false); }
   };
   return <div className="lk-add" onKeyDown={e => { if (e.key === 'Escape') close(); }}>
-    <span>#{t.num}</span>
+    <span>{taskRef(t)}</span>
     <select value={kind} onChange={e => setKind(e.target.value as LinkKind)} aria-label="Link type">
       <option value="dependsOn">depends on</option><option value="replaces">replaces</option><option value="followUpOf">is a follow-up of</option><option value="relatedTo">is related to</option>
     </select>
@@ -150,10 +151,10 @@ export function CanvasLinkTitle({ t, tasks, onOpen, onGo }: { t: Task; tasks: Ta
   };
   const leave = () => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setOpen(null), 200); };
   return <div ref={anchor} className="canvas-link-title" onPointerDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()} onMouseEnter={enter} onMouseLeave={leave} onFocus={enter} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) leave(); }}>
-    <button className="n" onClick={onOpen} aria-label={`Open task #${t.num}`} aria-describedby={open ? `canvas-links-${t.id}` : undefined}>#{t.num}</button>
-    <button className="ti" onClick={onOpen} title={t.title} aria-label={`Open task #${t.num}: ${t.title}`} aria-describedby={open ? `canvas-links-${t.id}` : undefined}>{t.title}</button>
-    {open && <div className="lk-card" role="dialog" aria-label={`Links of #${t.num}`} style={{ top: open.top, left: open.left, maxHeight: innerHeight - open.top - 12 }}>
-      <div className="lk-card-h">#{t.num} {t.title}</div>
+    <button className="n" onClick={onOpen} aria-label={`Open task ${taskRef(t)}`} aria-describedby={open ? `canvas-links-${t.id}` : undefined}>{taskRef(t)}</button>
+    <button className="ti" onClick={onOpen} title={t.title} aria-label={`Open task ${taskRef(t)}: ${t.title}`} aria-describedby={open ? `canvas-links-${t.id}` : undefined}>{t.title}</button>
+    {open && <div className="lk-card" role="dialog" aria-label={`Links of ${taskRef(t)}`} style={{ top: open.top, left: open.left, maxHeight: innerHeight - open.top - 12 }}>
+      <div className="lk-card-h">{taskRef(t)} {t.title}</div>
       <div className="lk-card-sub" id={`canvas-links-${t.id}`}>{STATUS_LABEL[t.status]}</div>
       <LinkList t={t} tasks={tasks} onGo={id => { setOpen(null); onGo(id); }} compact />
       <div className="lk-card-f">A click on a number goes to its window, or opens its task panel. <a href="#" onClick={e => { e.preventDefault(); setOpen(null); showLinkedWork({ task: t.id }); }}>Show linked work</a></div>
@@ -178,7 +179,7 @@ export function LinkedWork({ q, tasks, close, onGo }: { q: { task?: string; grou
   ].filter(Boolean).join('. ') : '';
   return <div className="lw-back" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}>
     <div className="lw-box" role="dialog" aria-label="Linked work">
-      <div className="lw-head"><h2>Linked work {start ? `of #${start.num}` : data?.group ? `from ${data.group.name}` : ''}</h2>
+      <div className="lw-head"><h2>Linked work {start ? `of ${taskRef(start)}` : data?.group ? `from ${data.group.name}` : ''}</h2>
         {data && <span className="sub">{data.sets.length} linked set{data.sets.length === 1 ? '' : 's'}{data.unlinked ? ` · ${data.unlinked} task${data.unlinked === 1 ? '' : 's'} of the group without links` : ''}</span>}
         <span className="sp" /><button className="btn ghost icon" onClick={close} aria-label="Close">✕</button></div>
       {error && <div className="banner stopped">{error}</div>}
