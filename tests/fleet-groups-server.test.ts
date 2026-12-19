@@ -64,7 +64,9 @@ test('tasks have machine addresses and groups belong to one machine', { timeout:
     // each machine has its own group "Release"; alpha puts its task and beta's task into beta's group
     await ok('alpha', 'POST', '/api/groups', { name: 'Release', tasks: ['fix-1'] });
     await ok('beta', 'POST', '/api/groups', { name: 'Release', tasks: ['fix-1'] });
-    await until(async () => (await ok('alpha', 'GET', '/api/groups')).length === 2, 'alpha shows both groups');
+    // each server reads the groups of the other with its own poll, so wait for both
+    for (const name of ['alpha', 'beta'] as const)
+      await until(async () => (await ok(name, 'GET', '/api/groups')).length === 2, `${name} shows both groups`);
     const changed = await ok('alpha', 'PATCH', '/api/groups/beta~release', { add: 'fix-1' });
     assert.deepEqual([changed.id, changed.machine.id, changed.tasks], ['beta~release', 'beta', ['beta~fix-1', 'fix-1']]);
     const onBeta = await ok('beta', 'GET', '/api/groups');
