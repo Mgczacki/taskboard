@@ -32,6 +32,10 @@ function claude(lines: string[]): Omit<TranscriptState, 'mtime'> {
     const o = parse(lines[i]); if (!o || (o.type !== 'user' && o.type !== 'assistant')) continue;
     // records Claude Code adds itself (background-task notifications, meta notes) are not a prompt from anyone
     if (o.type === 'user' && (o.isMeta || (typeof o.message?.content === 'string' && /^\s*<(task-notification|local-command|command-name|system-reminder)/.test(o.message.content)))) continue;
+    // The summary that Claude Code writes when it compacts the conversation is a user record, but not a prompt. It also
+    // compacts an idle conversation, after the turn ended (task 510). The record before it shows the state: the end of
+    // a turn, or a prompt or tool result when the compaction came in the middle of a turn.
+    if (o.isCompactSummary) continue;
     const c = o.message?.content;
     const parts: any[] = Array.isArray(c) ? c : [{ type: 'text', text: String(c ?? '') }];
     if (o.type === 'assistant') {
