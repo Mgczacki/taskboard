@@ -127,3 +127,22 @@ test('typed text does not answer the Codex limit dialogs', () => {
   assert.ok(agents.blockingQuestion.test('  Usage limit reached\n  Request a limit increase from your owner to continue using codex. Request increase?\n› 1. Yes (y)\n  2. No (default) (n)'));
   assert.ok(agents.blockingQuestion.test('  Approaching rate limits\n  Switch to gpt-6-luna for lower credit usage?\n  1. Switch to gpt-6-luna\n› 2. Keep current model'));
 });
+
+test('a lost connection of Antigravity does not mark its account as limited; a quota error does', async () => {
+  const events = await import('../server/events.ts');
+  const account = accounts.get('antigravity-default')!, fixture = account.limited;
+  const t = store.create({ id: 'agy-network', num: 156, title: 'Agy', agent: 'antigravity', status: 'working', cwd: root, folder: root, session: 'agy-network', sessionId: 'c1', desc: '', account: account.id });
+  const url = 'https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse';
+  const stop = (error: string) => {
+    delete account.limited; store.update(t.id, { status: 'working' });
+    events.antigravityEvent(t.id, 'Stop', { conversationId: 'c1', fullyIdle: true, error });
+    assert.equal(store.get(t.id)!.status, 'stopped', error);
+    return !!accounts.get(account.id)!.limited;
+  };
+  try {
+    for (const cause of ['net/http: TLS handshake timeout', 'dial tcp: lookup daily-cloudcode-pa.googleapis.com: no such host', 'context deadline exceeded'])
+      assert.equal(stop(`generating and executing: request failed: Post "${url}": ${cause}`), false, cause);
+    for (const error of ['generating and executing: RESOURCE_EXHAUSTED (code 429): Individual quota reached.', `Post "${url}": rate limit exceeded`, 'Insufficient AI credits', 'Resource has been exhausted'])
+      assert.equal(stop(error), true, error);
+  } finally { account.limited = fixture; }
+});

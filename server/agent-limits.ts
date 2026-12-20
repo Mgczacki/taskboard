@@ -41,6 +41,11 @@ export function limitFromScreen(agent: Agent, screen: string): LimitHit | null {
   return null;
 }
 
+// True when the error of an agy Stop hook reports a usage limit or no credit. URLs are left out first: a lost connection
+// on "…/v1internal:streamGenerateContent" has "rate" in "Generate", and that marked the account of task 156 as limited.
+export const agyLimitError = (error: string) =>
+  /\brate.?limit|usage limit|hit your (?:[\w-]+ )?limit|limit reached|quota|resource.?(?:has been )?exhausted|billing|credits|\b429\b/i.test(error.replace(/\bhttps?:\/\/[^\s"']+/gi, ''));
+
 // The newest turn result in a Codex rollout file, read from its last 512 KB. A turn that failed for credit or a limit
 // ends with a task_complete event whose error has codex_error_info "usage_limit_exceeded" (Codex 0.160.0), after a
 // token_count event whose rate_limits has rate_limit_reached_type (for example "workspace_member_credits_depleted").

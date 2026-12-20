@@ -28,6 +28,29 @@ const scopeList: store.Scope[] = [
 const task = (agent: store.Agent, num: number) => store.create({ id: `scoped-${agent}`, num, title: `Scoped ${agent}`, agent, status: 'idle', cwd: root, folder: root,
   session: `scoped-${num}`, desc: '', scopes: scopeList });
 
+test('a resumed Codex task keeps its sandbox, vault and attached worktree without --add-dir (Codex 0.179.0 refuses it)', () => {
+  const t = { ...task('codex', 4), sessionId: 'thread-4' };
+  for (const prompt of [null, 'go']) {
+    const c = agents.command(t, prompt, true);
+    assert.deepEqual(c.slice(0, 2), ['codex', 'resume']);
+    assert.deepEqual(c.slice(prompt ? -2 : -1), prompt ? ['thread-4', prompt] : ['thread-4']);
+    assert.ok(!c.includes('--add-dir'));
+    assert.ok(!c.includes('--dangerously-bypass-approvals-and-sandbox'));
+    assert.deepEqual(c.slice(c.indexOf('-a'), c.indexOf('-a') + 4), ['-a', 'on-request', '-s', 'workspace-write']);
+    assert.ok(c.includes('sandbox_workspace_write.network_access=true'));
+    assert.ok(c.includes('approvals_reviewer="auto_review"'));
+    const lists = c.filter(x => x.startsWith('sandbox_workspace_write.writable_roots='));
+    assert.equal(lists.length, 1, 'Codex keeps only the last value of a key');
+    const roots = JSON.parse(lists[0].slice(lists[0].indexOf('=') + 1));
+    assert.deepEqual(roots.slice(0, 2), [join(root, 'vault'), wt]);
+    assert.ok(!roots.includes(docs), 'a read folder stays read-only');
+  }
+  // without a session id the task starts a new conversation, which accepts --add-dir
+  const fresh = agents.command({ ...t, sessionId: undefined }, 'go', true);
+  assert.ok(!fresh.includes('resume'));
+  assert.ok(fresh.join('\n').includes(`--add-dir\n${join(root, 'vault')}\n--add-dir\n${wt}`));
+});
+
 test('each agent gets --add-dir for an attached worktree, and Claude Code gets a Read rule for a read folder', () => {
   try {
     for (const [agent, num] of [['claude', 1], ['codex', 2], ['antigravity', 3]] as const) {
