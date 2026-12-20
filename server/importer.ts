@@ -196,4 +196,40 @@ export function transcriptFor(agent: Agent, sessionId: string, accountDir?: stri
   return walk(root, agent === 'claude' ? 1 : 3);
 }
 
+// Codex saves each sub-agent thread in its own rollout file, as it does for a conversation. The session_meta record in
+// the first line tells them apart: source.subagent, and for a spawned sub-agent the thread that started it.
+// Returns null for a conversation, or when the file cannot be read.
+export function codexSubagent(rollout: string | undefined): { parent?: string } | null {
+  if (!rollout) return null;
+  try {
+    const fd = openSync(rollout, 'r'); let head = '';
+    try {
+      const buf = Buffer.alloc(65536), parts: Buffer[] = [];
+      for (let size = 0; size < 4 * 1024 * 1024;) { // the line holds the base instructions, so it can be long
+        const n = readSync(fd, buf, 0, buf.length, null); if (!n) break;
+        const end = buf.subarray(0, n).indexOf(10);
+        parts.push(Buffer.from(buf.subarray(0, end < 0 ? n : end))); size += n;
+        if (end >= 0) break;
+      }
+      head = Buffer.concat(parts).toString('utf8');
+    } finally { closeSync(fd); }
+    const p = JSON.parse(head).payload || {}, sub = p.source?.subagent;
+    if (!sub && p.thread_source !== 'subagent') return null;
+    return { parent: sub?.thread_spawn?.parent_thread_id || p.parent_thread_id || undefined };
+  } catch { return null; }
+}
+// The conversation that a Codex thread belongs to: the thread itself, or for a sub-agent the thread at the top of its
+// parents. Undefined when a parent is unknown or has no rollout file.
+export function codexConversation(threadId: string, accountDir?: string): string | undefined {
+  let id = threadId;
+  for (let depth = 0; depth < 20; depth++) {
+    const file = transcriptFor('codex', id, accountDir);
+    if (!file) return id === threadId ? id : undefined;
+    const sub = codexSubagent(file);
+    if (!sub) return id;
+    if (!sub.parent) return;
+    id = sub.parent;
+  }
+}
+
 export function alive(pid: number) { try { process.kill(pid, 0); return true; } catch { return false; } }

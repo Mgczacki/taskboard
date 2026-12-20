@@ -18,7 +18,7 @@ import * as external from './external.ts';
 import * as store from './store.ts';
 import type { Task } from './store.ts';
 import * as messageQueue from './message-queue.ts';
-import { transcriptFor } from './importer.ts';
+import { codexSubagent, transcriptFor } from './importer.ts';
 import * as agentErrors from './agent-error-watch.ts';
 import { transcriptError } from './agent-errors.ts';
 import { CODEX_QUESTIONS, CODEX_QUESTION_OPEN, CODEX_ASYNC_OPEN } from './screen-prompts.ts';
@@ -230,6 +230,8 @@ function controllerUsage() {
 // - Stop: queued messages, with {decision: "block", reason}; Codex then runs one more turn with the reason
 export function codexHookEvent(taskId: string, input: any): { output?: unknown } {
   const t = store.get(taskId); if (!t || t.status === 'archived' || !acceptsEvent(t, 'codex', input.session_id)) return {};
+  // a sub-agent must not take the messages of the task or replace its conversation
+  if (input.session_id && input.session_id !== t.sessionId && codexSubagent(input.transcript_path || codexRollout(t, input.session_id))) return {};
   const ids: Partial<Task> = {};
   if (input.session_id && input.session_id !== t.sessionId) ids.sessionId = input.session_id;
   if (input.transcript_path && input.transcript_path !== t.transcript) ids.transcript = input.transcript_path;
@@ -264,9 +266,13 @@ export function codexHookEvent(taskId: string, input: any): { output?: unknown }
   return {};
 }
 
+const codexRollout = (t: Task, thread: string) => transcriptFor('codex', thread, (accounts.get(t.account) || accounts.defaultFor('codex')).dir);
 export function codexEvent(taskId: string, p: any) {
   const t = store.get(taskId); if (!t || t.status === 'archived' || !acceptsEvent(t, 'codex', p['thread-id'])) return;
   if (p.type !== 'agent-turn-complete') return;
+  // Codex also reports the end of a sub-agent's turn. It has its own session file, so it looked like /new, and the id of
+  // the sub-agent replaced the conversation (tasks 303, 408 and 481). Codex cannot resume a sub-agent.
+  if (p['thread-id'] && p['thread-id'] !== t.sessionId && codexSubagent(codexRollout(t, p['thread-id']))) return;
   // a turn that failed on a model error: the rollout file has the error (agent-error-watch.ts shows it)
   const failed = t.role !== 'controller' && t.transcript ? transcriptError('codex', t.transcript) : null;
   if (failed && !failed.limit) { agentErrors.stop(t, failed); lastCodexEvent.set(t.id, Date.now()); return; }
@@ -283,7 +289,7 @@ export function codexEvent(taskId: string, p: any) {
     // Codex also ends turns in background threads that have no session file. One answered about the handoff file of
     // the controller (codex-cli 0.160.0); taking it as /new hid every later event of the real conversation. Only a
     // thread with its own session file is a new conversation.
-    if (!transcriptFor('codex', thread, (accounts.get(t.account) || accounts.defaultFor('codex')).dir)) return;
+    if (!codexRollout(t, thread)) return;
     store.update(t.id, { ...clearedPatch(t, thread, '/new'), transcript: undefined });
   }
   // questions Codex asked during the turn can still be open on screen; codexQuestionCheck sets the status when they close
