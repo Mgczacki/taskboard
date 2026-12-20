@@ -230,6 +230,35 @@ test('the controller on Codex: hooks give the inbox notice, queued messages and 
   assert.deepEqual(events.codexHookEvent(c.id, { hook_event_name: 'UserPromptSubmit', session_id: 'thread-ctl' }), {});
 });
 
+test('Codex: a sub-agent does not replace the conversation, and a task that was saved with one gets its conversation back', () => {
+  const day = join(process.env.HOME!, '.codex', 'sessions', '2026', '12', '17'); mkdirSync(day, { recursive: true });
+  const rollout = (id: string, parent?: string) => {
+    const f = join(day, `rollout-2026-12-17T02-53-32-${id}.jsonl`);
+    // the first line is longer than one read, as with the real base instructions
+    writeFileSync(f, JSON.stringify({ type: 'session_meta', payload: { base_instructions: 'é'.repeat(70000), id, ...(parent ? { parent_thread_id: parent, thread_source: 'subagent', source: { subagent: { thread_spawn: { parent_thread_id: parent, depth: 1 } } } } : { thread_source: 'user', source: 'cli' }) } }) + '\n{"type":"event_msg"}\n');
+    return f;
+  };
+  const main = rollout('thread-root'); rollout('thread-child', 'thread-root'); const deep = rollout('thread-grandchild', 'thread-child'); rollout('thread-orphan', 'thread-gone');
+  const t = store.create({ ...ctl('codex'), id: 'codex-sub-8', num: 8, role: undefined, sessionId: 'thread-root', transcript: main, status: 'working' });
+  events.codexEvent(t.id, { type: 'agent-turn-complete', 'thread-id': 'thread-child', 'last-assistant-message': 'Sub-agent done.' });
+  for (const ev of ['UserPromptSubmit', 'PostToolUse', 'Stop'])
+    assert.deepEqual(events.codexHookEvent(t.id, { hook_event_name: ev, session_id: 'thread-grandchild', transcript_path: deep }), {});
+  let now = store.get(t.id)!;
+  assert.deepEqual([now.sessionId, now.transcript, now.status, now.pastSessions], ['thread-root', main, 'working', undefined]);
+  assert.equal(agents.codexMainSession(now).sessionId, 'thread-root');
+  // the state that tasks 303, 408 and 481 had
+  store.update(t.id, { sessionId: 'thread-grandchild', transcript: deep, pastSessions: ['thread-root', 'thread-old'] });
+  now = agents.codexMainSession(store.get(t.id)!);
+  assert.deepEqual([now.sessionId, now.transcript, now.pastSessions], ['thread-root', main, ['thread-old', 'thread-grandchild']]);
+  assert.ok(agents.command(now, null, true).includes('thread-root'));
+  // the main conversation counts again
+  events.codexEvent(t.id, { type: 'agent-turn-complete', 'thread-id': 'thread-root', 'last-assistant-message': 'Done.' });
+  assert.notEqual(store.get(t.id)!.status, 'working');
+  // a parent without a file: the saved id stays
+  store.update(t.id, { sessionId: 'thread-orphan' });
+  assert.equal(agents.codexMainSession(store.get(t.id)!).sessionId, 'thread-orphan');
+});
+
 test('Codex: a turn in a background thread without a session file does not replace the conversation', () => {
   const t = store.create({ ...ctl('codex'), id: 'codex-bg-7', num: 7, role: undefined, sessionId: 'thread-main', transcript: '/x/main.jsonl', status: 'working' });
   events.codexEvent(t.id, { type: 'agent-turn-complete', 'thread-id': 'thread-background', 'last-assistant-message': 'I cannot read that file.' });

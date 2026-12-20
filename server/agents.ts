@@ -24,7 +24,7 @@ import * as machine from './machine.ts';
 import { controllerMailToken } from './a2anotes/auth.ts';
 import { writingGuide as a2aWritingGuide } from './a2anotes/setup.ts';
 import { buildHandoff } from './handoff.ts';
-import { transcriptFor } from './importer.ts';
+import { codexConversation, transcriptFor } from './importer.ts';
 import { movingTasks, resetSessionEvents } from './events.ts';
 import * as workspaceTrust from './trust.ts';
 import { credentialGuidance } from './credential-guidance.ts';
@@ -1069,8 +1069,20 @@ export async function resumeTask(t: Task, force = false): Promise<Task> {
     return store.update(t.id, { status: 'working', startFailed: undefined, statusSource: 'Started a new session with its first prompt, because it had no saved session.' })!;
   }
   if (!t.sessionId) throw new Error('No session id recorded for this task, so it cannot be resumed.');
+  t = codexMainSession(t);
   await launch(t, null, true);
   return store.update(t.id, { status: 'idle', agentError: undefined, startFailed: undefined, statusSource: `Resumed with ${resumeCommand(t.agent)} ${t.sessionId}.` })!;
+}
+
+// Before task 529 the end of a sub-agent's turn replaced the session id of a Codex task with the id of the sub-agent.
+// Codex refuses to resume it ("cannot resume an unloaded multi-agent v2 sub-agent"), so the task gets its conversation back.
+export function codexMainSession(t: Task): Task {
+  if (t.agent !== 'codex' || !t.sessionId) return t;
+  const dir = (accounts.get(t.account) || accounts.defaultFor('codex')).dir, main = codexConversation(t.sessionId, dir);
+  if (!main || main === t.sessionId) return t;
+  store.appendLog(t.id, { did: `The saved session ${t.sessionId} was a sub-agent. Taskboard resumes its main conversation ${main}.`, next: 'The agent continues the main conversation.' });
+  // the main conversation leaves pastSessions, because events of past sessions are ignored
+  return store.update(t.id, { sessionId: main, transcript: transcriptFor('codex', main, dir), pastSessions: [...(t.pastSessions || []).filter(x => x !== main), t.sessionId] })!;
 }
 
 // A task whose agent never saved a conversation: Codex and Antigravity report their session id only after they
