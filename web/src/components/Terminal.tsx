@@ -172,7 +172,7 @@ function TerminalView({ taskId, session, fontSize = 13, autoFocus = false, onFoc
         const num = Number(/\d+$/.exec(ref.text)![0]), named = ref.text.includes('#') ? ref.text.split('#')[0] : '';
         // a number alone names a task of the machine of this terminal. studio#12 names its machine.
         const here = taskId.includes('~') ? taskId.split('~')[0] : undefined;
-        const task = currentTasks().find(t => t.num === num && t.machine?.id === (named || here));
+        const task = currentTasks().find(t => t.num === num && (named ? !!t.machine && [t.machine.address, t.machine.id].includes(named) : t.machine?.id === here));
         if (!task) continue;
         refLinks.push({ range: range(ref.start, ref.start + ref.text.length), text: ref.text,
           activate: event => { if (modified(event)) dispatchEvent(new CustomEvent('taskboard:task-link', { detail: task.id })); },
