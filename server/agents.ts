@@ -773,12 +773,20 @@ function codexOriginalNotify(t?: Task): string | undefined {
 // On macOS, gh and the Git helper `gh auth git-credential` read the GitHub token from the login keychain. The keychain
 // tool writes a lock file in the user cache folder (getconf DARWIN_USER_CACHE_DIR). The Codex workspace-write sandbox
 // denies that write, and gh then reports "The token in default is invalid". This folder is writable for Codex commands.
-export function codexKeychainArgs(platform = process.platform): string[] {
+function codexKeychainDirs(platform = process.platform): string[] {
   if (platform !== 'darwin') return [];
   try {
     const dir = execFileSync('getconf', ['DARWIN_USER_CACHE_DIR'], { encoding: 'utf8' }).trim().replace(/\/+$/, '');
-    return dir.startsWith('/') ? ['-c', `sandbox_workspace_write.writable_roots=${JSON.stringify([dir])}`] : [];
+    return dir.startsWith('/') ? [dir] : [];
   } catch { return []; }
+}
+// The folders that Codex commands may write besides the task folder: the vault and each attached worktree, and the
+// keychain folder above. `codex resume` of 0.179.0 refuses every --add-dir ("Cannot confirm --add-dir in the current
+// workspace before resuming") and exits with status 1. A resume therefore names the folders in writable_roots, which
+// gives the same workspace-write sandbox. Codex keeps only the last -c value of a key, so all folders are in one list.
+export function codexWritableArgs(dirs: string[], resume: boolean, platform = process.platform): string[] {
+  const roots = [...(resume ? dirs : []), ...codexKeychainDirs(platform)];
+  return [...(resume ? [] : dirs.flatMap(d => ['--add-dir', d])), ...(roots.length ? ['-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`] : [])];
 }
 
 export function baseEnv(t: Task): Record<string, string> {
@@ -919,7 +927,7 @@ function buildCommand(t: Task, prompt: string | null, resume: boolean, codexTrus
   const c = ['codex', ...codexFlags(t), ...codexTrust, ...codexBrowserFlags(t), ...codexComputerUseFlags(t)];
   // the controller with Settings > Controller: skip permission prompts has no approvals and no sandbox
   if (skipsPermissions(t)) c.push(CONTROLLER_SKIP_FLAGS.codex);
-  else c.push('-a', 'on-request', '-s', 'workspace-write', '--add-dir', VAULT, ...scopeDirs(t), '-c', 'sandbox_workspace_write.network_access=true', ...codexKeychainArgs(), '-c', `approvals_reviewer="${machine.get().permissions.autoReview ? 'auto_review' : 'user'}"`);
+  else c.push('-a', 'on-request', '-s', 'workspace-write', ...codexWritableArgs([realpathSync(VAULT), ...worktreeScopes(t).map(s => realpathSync(s.path))], resume && !!t.sessionId), '-c', 'sandbox_workspace_write.network_access=true', '-c', `approvals_reviewer="${machine.get().permissions.autoReview ? 'auto_review' : 'user'}"`);
   if (t.model) c.push('-m', t.model);
   // Codex has no flag that appends to its system prompt. developer_instructions is a config value, so it is written as a
   // TOML string (a JSON string is also a valid TOML basic string). The controller reads AGENTS.md in its folder instead.
@@ -941,8 +949,8 @@ export function namedCommand(t: Pick<Task, 'num' | 'role'>, cmd: string[], platf
   return sh && cmd.length ? [sh, '-c', 'exec -a "$0" "$@"', processName(t, cmd[0]), ...cmd] : cmd;
 }
 
-// --add-dir for each attached worktree that exists. All three agents read the flag at start: Claude Code adds the
-// folder to its allowed folders, Codex adds it to the writable roots of its sandbox, and Antigravity to its workspace.
+// --add-dir for each attached worktree that exists: Claude Code adds the folder to its allowed folders, and Antigravity
+// to its workspace. Codex gets its folders from codexWritableArgs.
 const scopeDirs = (t: Task) => worktreeScopes(t).flatMap(s => ['--add-dir', realpathSync(s.path)]);
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'task';

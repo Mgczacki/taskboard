@@ -1,6 +1,7 @@
 // Turning hook events into task status. Status must be trustworthy, so each rule is tied to a specific event.
 import * as launchLimit from './launch-limit.ts';
 import { claudeKind } from './agent-errors.ts';
+import { agyLimitError } from './agent-limits.ts';
 import { resolve } from 'node:path';
 import { statSync } from 'node:fs';
 import { lastRefusal } from './claude-refusal.ts';
@@ -371,7 +372,7 @@ export function antigravityEvent(taskId: string, ev: string, input: any): { outp
       }
       agyPendingTool.delete(t.id);
       if (err) {
-        if (/rate|limit|quota|exhaust|billing|credits/i.test(err)) accounts.markLimited(t.account || accounts.defaultFor(t.agent).id, `${err.slice(0, 80)} on #${t.num}`);
+        if (agyLimitError(err)) accounts.markLimited(t.account || accounts.defaultFor(t.agent).id, `${err.slice(0, 80)} on #${t.num}`);
         store.update(t.id, { status: 'stopped', stopReason: err.slice(0, 200), statusSource: `Antigravity Stop hook at ${clock()}: ${input.terminationReason || 'error'}.` });
         break;
       }
