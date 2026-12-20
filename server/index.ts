@@ -18,6 +18,7 @@ import * as releasePermit from './release-permit.ts';
 import { runsScript } from './hooks/script-command.mjs';
 import * as events from './events.ts';
 import * as groups from './groups.ts';
+import * as groupRequest from './group-request.ts';
 import * as links from './links.ts';
 import * as canvasOrder from './canvasOrder.ts';
 import * as importer from './importer.ts';
@@ -531,18 +532,18 @@ app.post('/api/manager/:group', (req, res) => {
   const dashboard = fromDashboard(req);
   const controller = isController(req);
   if (!dashboard && !controller) return res.status(403).json({ error: 'Only the dashboard or controller on the user request sets a manager.' });
-  const words = String(req.body.userRequest || '').trim();
+  let words = String(req.body.userRequest || '').trim();
   const preset = req.body.preset ? String(req.body.preset) as managerRole.ManagerPreset : undefined;
   if (preset && !(preset in managerRole.PRESETS)) return res.status(400).json({ error: 'Choose the preset watch, direct or create.' });
   if (preset && !task) return res.status(400).json({ error: 'A preset needs a manager task.' });
   if (controller && preset && !words.toLowerCase().includes(managerRole.PRESETS[preset].name.toLowerCase())) return res.status(403).json({ error: 'The user message must name the preset.' });
   if (controller) {
-    const transcript = controllerTranscript();
-    const count = permits.userWroteCount(transcript.path, transcript.agent, words);
-    const used = managerRole.actions(g.id).filter(x => x.userRequest === words).length;
-    const intent = task ? /\b(set|make|appoint|assign|change)\b/i : /\b(revoke|remove|unset|stop)\b/i;
-    if (!words || !intent.test(words) || /\b(no|not|don't|deny|cancel|wait)\b/i.test(words) || !words.includes(g.name) || (task && !new RegExp(`(?:#|task\\s*)${task.num}\\b`, 'i').test(words)) || count <= used)
-      return res.status(403).json({ error: 'Give one exact user message from the controller chat that names this task and group and asks for this role change.' });
+    const current = g.manager ? store.get(g.manager)?.num : undefined;
+    try {
+      words = checkGroupRequest(words, { change: task ? 'set-manager' : 'remove-manager', group: g.name, tasks: task ? [task.num] : [],
+        mayName: !task && current !== undefined ? [current] : [], otherGroups: otherGroupNames(g.id) },
+      w => managerRole.actions(g.id).filter(x => x.userRequest && groupRequest.unquote(x.userRequest) === w).length);
+    } catch (e) { return res.status(403).json({ error: (e as Error).message }); }
   }
   try { res.json({ group: managerRole.set(g, task, dashboard ? 'user' : 'controller', controller ? words : undefined, preset) }); }
   catch (e) { fail(res, e); }
@@ -732,6 +733,16 @@ const isController = (req: express.Request) => req.get('x-tb-actor') === 'contro
 function controllerTranscript() {
   const c = store.get('controller');
   return { path: c?.transcript || (c?.sessionId ? importer.transcriptFor(c.agent, c.sessionId, (accounts.get(c.account) || accounts.defaultFor(c.agent)).dir) : undefined), agent: c?.agent || '', sessionId: c?.sessionId, account: c?.account };
+}
+// The user's words for a group or manager change by the controller (group-request.ts).
+// The controller changes groups of this machine only, so a group of another machine with the same name is not a conflict.
+const otherGroupNames = (id?: string) => {
+  const own = groups.all().filter(g => g.id !== id).map(g => g.name), mine = id && groups.get(id)?.name;
+  return [...own, ...machines.remoteGroups().map(g => g.name).filter(n => !mine || groupRequest.foldName(n) !== groupRequest.foldName(mine))];
+};
+function checkGroupRequest(words: unknown, r: groupRequest.GroupRequest, used?: (words: string) => number) {
+  const t = controllerTranscript();
+  return groupRequest.check(String(words || ''), r, (w, same) => permits.userWroteCount(t.path, t.agent, w, same), used);
 }
 // every open card that the controller may approve, with its task (a card of the controller itself has none)
 function openCards(): controllerApprove.OpenCard[] {
@@ -2058,13 +2069,12 @@ app.post('/api/groups', (req, res) => {
   if (ids.some(id => !store.get(id) && !addresses.split(id))) return fail(res, 'tasks must be existing task ids');
   if (controller && ids.some(id => !store.get(id))) return fail(res, 'The controller adds tasks of this machine only. The user adds a task of another machine on the dashboard.');
   if (controller) {
-    const words = String(req.body.userRequest || '').trim();
-    const transcript = controllerTranscript();
-    if (!words || !/\b(create|make|add)\b/i.test(words) || /\b(no|not|don't|deny|cancel|wait)\b/i.test(words)
-      || !words.includes(name) || ids.some((id: string) => { const task = store.get(id)!; return task.role === 'controller' || !new RegExp(`(?:#|task\\s*)${task.num}\\b`, 'i').test(words); })
-      || !permits.userWroteCount(transcript.path, transcript.agent, words))
-      return res.status(403).json({ error: 'Give one exact user message from the controller chat that asks to create this group and names each task.' });
-    if (groups.all().some(g => g.name === name)) return res.status(409).json({ error: 'A group with this name already exists.' });
+    // a name that differs only in case, spaces or dashes is the same group for the user's words
+    const same = groups.all().find(g => groupRequest.foldName(g.name) === groupRequest.foldName(name));
+    if (same) return res.status(409).json({ error: `A group with this name already exists: "${same.name}".` });
+    if (ids.some(id => store.get(id)!.role === 'controller')) return res.status(403).json({ error: 'The controller is not a member of a group.' });
+    try { checkGroupRequest(req.body.userRequest, { change: 'create', group: name, tasks: ids.map(id => store.get(id)!.num), otherGroups: otherGroupNames() }); }
+    catch (e) { return res.status(403).json({ error: (e as Error).message }); }
   }
   res.json(groupOut(req)(groups.create(name, ids)));
 });
@@ -2116,15 +2126,12 @@ app.patch('/api/groups/:id', (req, res) => {
     const adding = Array.isArray(add) ? add : add ? [add] : [];
     const removing = Array.isArray(remove) ? remove : remove ? [remove] : [];
     const ids = adding.length ? adding : removing;
-    const words = String(req.body.userRequest || '').trim();
-    const transcript = controllerTranscript();
-    const intent = adding.length ? /\b(add|put|include)\b/i : /\b(remove|take|exclude)\b/i;
-    if (name !== undefined || color !== undefined || tasks !== undefined || (adding.length > 0) === (removing.length > 0)
-      || !ids.every((id: unknown) => typeof id === 'string' && !!store.get(id) && store.get(id)?.role !== 'controller') || !words || !intent.test(words)
-      || /\b(no|not|don't|deny|cancel|wait)\b/i.test(words) || !words.includes(g.name)
-      || ids.some((id: string) => !new RegExp(`(?:#|task\\s*)${store.get(id)!.num}\\b`, 'i').test(words))
-      || !permits.userWroteCount(transcript.path, transcript.agent, words))
-      return res.status(403).json({ error: 'Give one exact user message from the controller chat that names this group and each task for this membership change.' });
+    if (name !== undefined || color !== undefined || tasks !== undefined || (adding.length > 0) === (removing.length > 0))
+      return res.status(403).json({ error: 'The controller adds tasks to a group or removes tasks from it, one kind of change at a time.' });
+    if (!ids.every((id: unknown) => typeof id === 'string' && !!store.get(id) && store.get(id)?.role !== 'controller'))
+      return res.status(403).json({ error: 'The controller changes only tasks of this machine. The user changes other members on the dashboard.' });
+    try { checkGroupRequest(req.body.userRequest, { change: adding.length ? 'add' : 'remove', group: g.name, tasks: ids.map((id: string) => store.get(id)!.num), otherGroups: otherGroupNames(g.id) }); }
+    catch (e) { return res.status(403).json({ error: (e as Error).message }); }
   } else if (!fromDashboardOrManagementPeer(req)) {
     const actor = req.get('x-tb-actor') || '';
     const ids = Array.isArray(add) ? add.map(String) : add ? [String(add)] : [];

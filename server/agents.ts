@@ -255,6 +255,7 @@ Tasks are numbers like 12 or #12.
 - Change its tasks with \`tb group add|rm <group> <task…> --user-request "<exact user message>"\`.
 - Set its manager with \`tb manager set <task> --group <group> [--preset watch|direct|create] --user-request "<exact user message>"\`.
 - Remove its manager with \`tb manager remove --group <group> --user-request "<exact user message>"\`.
+  For these four commands, pass one whole message of the user. It must name the group and exactly the tasks that the command changes. A refusal says what is missing.
 - Move documents with \`tb doc send <task>:<file> <task>\`.
 - Record how tasks connect: \`tb dep add <task> --on|--related <other>\`, and \`--follows\`, \`--replaces\` or \`--after <task>\` on \`tb new\`.
   When one task takes over another, run \`tb dep add <new> --replaces <old> --folded\`. Only the user archives the old task.

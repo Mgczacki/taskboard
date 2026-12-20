@@ -172,6 +172,9 @@ const HELP = `tb — Taskboard command line
                                      start from a completed BTW answer; n is its 1-based position
   tb group list | tb group add|rm <group> <task…> [--user-request "exact user message" for controller]
   tb group create <name> [--task <task> …] --user-request "exact user message"   controller only
+                                     The message is one whole user message in the controller chat. It asks for the change and names
+                                     the group (case, spaces and dashes do not matter) and each task (529 or #529), and no other
+                                     group or task. Quote marks around the whole message do not matter.
   tb manager set <task> --group <group> [--preset watch|direct|create] --user-request "exact user message"
   tb manager remove --group <group> --user-request "exact user message"   controller only
   tb manager cards --group <group>   list group cards with their versions and branch heads
