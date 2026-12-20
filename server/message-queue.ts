@@ -104,6 +104,8 @@ function write(taskId: string, items: Queued[], touch = true) {
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
 const clock = () => new Date().toLocaleTimeString();
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
+// A task on another machine is its address here, for example studio#12 (index.ts /api/peer/message).
+const fromPeer = (from: string) => /^[a-z0-9-]+#\d+$/.test(from) || from.startsWith('the controller of ');
 const sender = (from: string) => from === 'you' ? 'you' : from === 'taskboard' ? 'Taskboard' : store.get(from) ? `#${store.get(from)!.num}` : from;
 // The wait limit of a message starts when it was queued, or when Taskboard queued it again after a cleanup.
 const waitStart = (q: Queued) => q.requeuedAt || q.queued;
@@ -336,7 +338,7 @@ export function takeForHook(taskId: string, event: string, room = HOOK_ROOM): st
   hookAnswers.set(taskId, taken.map(q => q.id));
   store.update(taskId, { statusSource: `${taken.length === 1 ? 'A queued message was' : `${taken.length} queued messages were`} given to the agent by the ${event} hook at ${clock()}.` });
   const rest = waiting.length - taken.length;
-  const fromTask = taken.some(q => store.get(q.from));
+  const fromTask = taken.some(q => store.get(q.from) || fromPeer(q.from));
   return [
     `Taskboard gives you ${taken.length === 1 ? 'a message' : `${taken.length} messages`} from your message queue. Taskboard could not type ${taken.length === 1 ? 'it' : 'them'} into your input box when ${taken.length === 1 ? 'it was' : 'they were'} sent. They are in the order they were sent, and each is shown to you once.`,
     ...blocks,
@@ -364,6 +366,7 @@ function origin(q: Queued): string {
   if (t) return `task #${t.num} "${t.title}" (task id ${t.id}), an agent`;
   if (q.from === 'you') return q.kind === 'review' ? 'the user (review feedback, sent from the Taskboard dashboard)' : 'the user (sent from the Taskboard dashboard)';
   if (q.from === 'taskboard') return q.kind === 'permit' ? 'Taskboard (a permit result)' : 'Taskboard';
+  if (fromPeer(q.from)) return `${q.from.includes('#') ? 'task ' : ''}${q.from} on another machine, an agent`;
   return `${q.from} (not a known task)`;
 }
 function messageBlock(t: Task, q: Queued, n: number, longFile?: string): string {
@@ -787,7 +790,7 @@ const REVIVE_MS = 24 * 60 * 60_000;
 export function resumeStuck(t: Task, now = Date.now()) {
   if (typing.has(t.id) || recovery.active.has(t.id) || recovery.read(t.id)) return;
   for (const q of list(t.id)) {
-    if (q.state !== 'failed' || !q.blockedAt || q.requeues || q.sourceCard || (!store.get(q.from) && !['approval', 'permit'].includes(q.kind)) || !stoppedBefore.test(q.reason)) continue;
+    if (q.state !== 'failed' || !q.blockedAt || q.requeues || q.sourceCard || (!store.get(q.from) && !fromPeer(q.from) && !['approval', 'permit'].includes(q.kind)) || !stoppedBefore.test(q.reason)) continue;
     if (now - Date.parse(q.queued) >= REVIVE_MS) continue;
     // older versions did not always save when typing started: then every entry since the send counts
     const shows = transcriptShows(t, q.text, Date.parse(q.typingStartedAt || q.queued) - 1000);

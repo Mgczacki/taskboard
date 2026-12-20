@@ -432,6 +432,12 @@ keeps its own choice (`tb-group-filter` in localStorage). It does not stop a tas
   service makes names unique in the whole network. When two machines still have one name, the address gets the start of
   the identity, for example `studio-d93b#12`. The identity (`~/.taskboard/machine-id`) is unique and does not change with
   the name. Group files keep the identity, not the name.
+- **Messages and files between machines:** `tb send studio#12 "<text>"` and `tb doc send 5:plan.md studio#12` reach a task of another machine.
+  On the dashboard, drop a file on that task or use **Send to task…** in an outbox. The receiving task sees the address of the sender
+  (`macbook-pro#5`), so it can answer. The text says that it comes from another agent. A task needs your card for each send, or the all-task
+  communication setting. If the other machine is off, a message or file from a task waits in `~/.taskboard/peer-outbox/` for at most a day. It goes out when the
+  machine is online, and the sending task gets the result in its inbox. Both machines need this version. A message that you type yourself does not wait:
+  you see an error.
 - **Groups across machines:** one machine owns each group and keeps its file, order, manager and rules. Every paired machine shows the
   group with the name of its owner, for example `Release · Studio`. Two machines can each own a group named `Release`. A
   group can hold tasks of any machine that its owner is paired with. The dashboard sends a change to the owner, so the owner must be online.
@@ -451,10 +457,12 @@ keeps its own choice (`tb-group-filter` in localStorage). It does not stop a tas
 - The manager of a group runs on the machine that owns the group. It gets status events for the tasks of other machines,
   but no check-ins, cards or reported waits. Its messages to those tasks follow the rules for other machines (a card, or the all-task
   communication setting).
-- Documents cannot yet be sent between tasks on different machines (only within one machine).
+- A file between two machines can have at most 25 MB. A file that you drop on a task can have at most 200 MB. Comments and questions on a
+  document work only on the machine that has the document.
 - The `task-browser` MCP server needs Node 20.19 or 22.12 or newer. Taskboard uses the first such Node it finds (for
   example `/opt/homebrew/opt/node@22/bin/node`). Without one, tasks get no task browser tools.
-- Antigravity keeps its own browser. Task browsers are not available for tasks on other machines.
+- Antigravity keeps its own browser. The browser of a task on another machine opens here in the task panel and on the
+  Canvas, but not in its own window. A task cannot control the browser of another machine.
 - A task browser has no sign-ins of your normal Chrome profile, only those of the template profile. Some sites refuse
   sign-in in a browser that a program controls.
 - macOS does not show the environment of some system programs (for example `/bin/sleep`) to `ps`. A child of such a

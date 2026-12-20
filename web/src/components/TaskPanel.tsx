@@ -177,9 +177,9 @@ export function TaskPanel({ t, tasks, groups, onClose, onCanvas, onOpenTask, ini
 
   return (
     <aside className={`drawer open ${dropping ? 'dropping' : ''} ${resizing ? 'resizing' : ''} ${isCtl ? 'ctl-view' : ''} ${see ? `glass txt-${readable.level} tint-${see.tint}` : ''} ${see && through ? 'through' : ''}`} style={{ width: width ? `clamp(${MIN_W}px, ${width}px, calc(100vw - ${EDGE}px))` : 'min(880px, 55vw)', ...(see ? { '--glass-a': `${glassAlpha(see) * 100}%`, '--glass-bar-a': `${Math.max(BAR_ALPHA, glassAlpha(see)) * 100}%`, '--glass-s': see.see / 100, backdropFilter: `blur(${see.blur}px)`, WebkitBackdropFilter: `blur(${see.blur}px)` } as React.CSSProperties : {}) }}
-      onDragOver={e => { if (!hasFiles(e) || t.machine) return; e.preventDefault(); setDropping(true); }}
+      onDragOver={e => { if (!hasFiles(e)) return; e.preventDefault(); setDropping(true); }}
       onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false); }}
-      onDrop={e => { if (!hasFiles(e) || t.machine) return; e.preventDefault(); setDropping(false); uploadAll(t.id, e.dataTransfer.files, setDropMsg); }}>
+      onDrop={e => { if (!hasFiles(e)) return; e.preventDefault(); setDropping(false); uploadAll(t.id, e.dataTransfer.files, setDropMsg); }}>
       <div className={`drawer-resize ${resizing ? 'on' : ''}`} onPointerDown={startResize} onDoubleClick={resetWidth} title="Drag to resize. Double-click to reset." />
       {dropping && <div className="dropnote">Drop to put in {taskRef(t)}'s inbox</div>}
       <div className={`dr-head thin ${isCtl ? 'ctl' : ''} ${collapsed ? 'collapsed' : ''}`}>

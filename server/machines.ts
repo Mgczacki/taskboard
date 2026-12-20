@@ -63,6 +63,9 @@ export async function call(m: Machine, method: string, path: string, body?: unkn
   return { status: r.status, data, type: r.headers.get('content-type') || 'application/json' };
 }
 
+// The same request with the answer as a stream: a file keeps its bytes and its type.
+export const open = (m: Machine, path: string, timeoutMs = 120_000) => fetch(m.url + path, { headers: { 'x-taskboard-token': m.token }, signal: AbortSignal.timeout(timeoutMs) });
+
 // The machine of a task or a group, as the page and tb show it
 export const tagOf = (m: Machine) => ({ id: m.id, name: m.name, address: addressOf(m, fleet()) });
 const tag = (m: Machine, t: any) => ({ ...t, id: m.id + SEP + t.id, machine: tagOf(m), parent: t.parent ? m.id + SEP + t.parent : undefined });

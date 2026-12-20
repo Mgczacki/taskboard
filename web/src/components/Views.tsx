@@ -88,9 +88,9 @@ export function BoardView({ tasks, groups, shown, machineFilter, open, openDocs,
   const card = (t: Task, from: string) => (
     <div className={`card ${t.status} ${selected.has(t.id) ? 'selected' : ''}`} key={t.id} draggable
       onDragStart={e => { e.dataTransfer.setData('text/plain', `${t.id}|${from}`); setDragging({ id: t.id, from }); }} onDragEnd={() => { setDragging(null); setOver(null); }}
-      onDragOver={e => { if (hasFiles(e) && !t.machine) { e.preventDefault(); e.stopPropagation(); e.currentTarget.classList.add('filedrop'); } }}
+      onDragOver={e => { if (hasFiles(e)) { e.preventDefault(); e.stopPropagation(); e.currentTarget.classList.add('filedrop'); } }}
       onDragLeave={e => e.currentTarget.classList.remove('filedrop')}
-      onDrop={e => { if (!hasFiles(e) || t.machine) return; e.preventDefault(); e.stopPropagation(); e.currentTarget.classList.remove('filedrop'); uploadAll(t.id, e.dataTransfer.files, toast); }}
+      onDrop={e => { if (!hasFiles(e)) return; e.preventDefault(); e.stopPropagation(); e.currentTarget.classList.remove('filedrop'); uploadAll(t.id, e.dataTransfer.files, toast); }}
       onClick={e => { if ((e.target as HTMLElement).closest('button')) return; if (e.metaKey || e.shiftKey) toggleSel(t.id); else open(t.id); }}>
       <div className="h"><Dot s={t.status} /><div className={`ti ${isReplaced(t) ? 'lk-strike' : ''}`}>{t.title}</div><LinkMarker t={t} tasks={tasks} /><span className="n">{taskRef(t)}</span></div>
       <div className="meta"><ManagerBadge id={t.id} /><ByController t={t} /><AgentChip a={t.agent} /><MachineChip t={t} /><WhereChip t={t} /><BrowserAskChip t={t} /><ErrorChip t={t} /><span className="chip mono">{shortPath(t.cwd).replace('~/', '')}</span><GroupDots t={t} groups={groups} /></div>

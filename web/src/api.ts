@@ -391,7 +391,7 @@ export const api = {
   foldersOn: (machine: string) => call<{ used: { path: string; uses: number; last: string; pinned?: boolean }[]; found: string[] }>('GET', `/api/folders${machine && machine !== 'local' ? '?machine=' + machine : ''}`),
   folders: () => call<{ used: { path: string; uses: number; last: string; pinned?: boolean }[]; found: string[] }>('GET', '/api/folders'),
   pin: (path: string, pinned: boolean) => call('POST', '/api/folders/pin', { path, pinned }),
-  sendDoc: (from: string, name: string, to: string) => call<{ path: string } & NoticeResult>('POST', '/api/docs/send', { from, name, to }),
+  sendDoc: (from: string, name: string, to: string) => call<{ path: string; waits?: boolean } & NoticeResult>('POST', '/api/docs/send', { from, name, to }),
   queueAction: (id: string, qid: string, action: 'retry' | 'remove' | 'hook' | 'type') => call<{ state?: 'delivered' | 'queued' | 'failed'; reason?: string }>('POST', `/api/tasks/${id}/queue/${encodeURIComponent(qid)}/${action}`),
   removeInbox: (id: string, name: string) => call('POST', `/api/tasks/${id}/inbox/remove`, { name }),
   tellInbox: (id: string) => call<{ told: boolean } & Partial<NoticeResult>>('POST', `/api/tasks/${id}/inbox/tell`, {}),
