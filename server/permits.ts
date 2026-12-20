@@ -531,8 +531,15 @@ export function explicitControllerRequest(transcript: string | undefined, agent:
 // True when one user message in the controller transcript is exactly these words. Text that a tool returned, a task
 // log or a mail is not a user message, so it does not count.
 export const userWrote = (transcript: string | undefined, agent: string, words: string): boolean => userWroteCount(transcript, agent, words) > 0;
-// How many user messages in the controller transcript are exactly these words.
-export function userWroteCount(transcript: string | undefined, agent: string, words: string): number {
+// Text that a program typed into the chat. The CLI records it as a user message, but the user did not write it:
+// - a message from a task or a notice (message-queue.ts marks each one that goes to the controller)
+// - an inbox notice (docs.ts), a comment or browser notice, a status report (status-summary.ts)
+// - a tag of the CLI, for example <task-notification> or <bash-stdout>
+const PROGRAM_TEXT = /^\s*(\[(Message|Stopped by|Taskboard)\b|New files? in your Taskboard inbox\b|Review comments on \S|The user (commented on the document|finished in the browser)\b|<[a-z])/i;
+export type UserRows = (text: string) => string;
+// How many user messages in the controller transcript are exactly these words. `same` prepares both texts for the
+// comparison (group-request.ts ignores quote marks around the whole message).
+export function userWroteCount(transcript: string | undefined, agent: string, words: string, same: UserRows = s => s.trim()): number {
   if (!transcript || !words.trim() || words.length > 2000) return 0;
   let content = '';
   let count = 0;
@@ -540,7 +547,7 @@ export function userWroteCount(transcript: string | undefined, agent: string, wo
   for (const line of content.split('\n')) {
     let row: any; try { row = JSON.parse(line); } catch { continue; }
     let message = '';
-    if (agent === 'claude' && row.type === 'user' && !row.isMeta && !row.isSidechain) {
+    if (agent === 'claude' && row.type === 'user' && !row.isMeta && !row.isSidechain && !row.isCompactSummary && (!row.origin?.kind || row.origin.kind === 'human')) {
       const c = row.message?.content;
       message = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x?.type === 'text').map(x => x.text).join('\n') : '';
     } else if (agent === 'codex' && row.type === 'response_item' && row.payload?.type === 'message' && row.payload.role === 'user') {
@@ -548,7 +555,7 @@ export function userWroteCount(transcript: string | undefined, agent: string, wo
     } else if (agent === 'antigravity' && row.type === 'USER_INPUT') {
       message = typeof row.content === 'string' ? row.content : Array.isArray(row.content) ? row.content.filter((x: any) => x.type === 'text').map((x: any) => x.text).join('\n') : '';
     }
-    if (message.trim() === words.trim()) count++;
+    if (!PROGRAM_TEXT.test(message) && same(message) === same(words)) count++;
   }
   return count;
 }
