@@ -18,6 +18,8 @@ import { ManagerBadge } from './components/ManagerBoard';
 import { setManagerGroups } from './managerBoard';
 import { BoardView, ListView } from './components/Views';
 import { GraphView } from './components/Graph';
+import { MachineFilter } from './components/GroupFilter';
+import { groupFilter, hideKey, setGroupFilter, setHidden, splitGroups, useGroupFilter } from './groupFilter';
 import { LinkedWork, LinkMarker } from './components/Links';
 import { isReplaced, linkOrder, treeDepth, waitingCount } from './links';
 import { InboxPage } from './components/Mail';
@@ -182,6 +184,12 @@ export function App() {
   // the linked work overview (components/Links.tsx), opened from any view with showLinkedWork() in links.ts
   const [linked, setLinked] = useState<{ task?: string; group?: string } | null>(null);
   useEffect(() => { const on = (e: Event) => setLinked((e as CustomEvent<{ task?: string; group?: string }>).detail); addEventListener('tb-linked-work', on); return () => removeEventListener('tb-linked-work', on); }, []);
+  // the groups to list (groupFilter.ts): the machine choice and the groups that the user hid
+  const gfilter = useGroupFilter();
+  const listed = useMemo(() => splitGroups(groups, gfilter, machines.map(m => m.id)), [groups, gfilter, machines]);
+  const [hiddenOpen, setHiddenOpen] = useState(false);
+  const groupsSec = useRef<HTMLDivElement>(null);
+  const machineFilter = <MachineFilter machines={machines} groups={groups} />;
   // groups opened as a tree in the sidebar
   const [openGroups, setOpenGroups] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('tb-rail-groups') || '[]'); } catch { return []; } });
   // the Manager badges read which task manages which group (managerBoard.ts)
@@ -270,6 +278,13 @@ export function App() {
     addEventListener('keydown', on, true); return () => removeEventListener('keydown', on, true);
   });
 
+  const hideGroup = (g: Group) => {
+    setGroupFilter(setHidden(groupFilter(), g, true));
+    if (view === 'g:' + g.id) setView('live');
+    toast(`Hid “${groupLabel(g)}”. Its tasks keep running.`, { label: 'Undo', fn: () => setGroupFilter(setHidden(groupFilter(), g, false)) });
+  };
+  // from the Canvas tabs: the sidebar with the machine choice and the hidden groups
+  const showHidden = () => { setFocusMode(false); setRailHidden(false); setHiddenOpen(true); setTimeout(() => groupsSec.current?.scrollIntoView({ block: 'start' }), 50); };
   const toggleSel = (id: string) => setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const showOnCanvas = (id: string) => {
     if (view.startsWith('g:')) { const g = groups.find(x => x.id === view.slice(2)); if (g && !g.tasks.includes(id)) api.updateGroup(g.id, { add: id }); }
@@ -304,14 +319,18 @@ export function App() {
           {<div className="rail-sec"><h6>Machines<span className="addg" title="Add a machine" onClick={() => setAddMachine(true)}>＋</span></h6>
             {machines.map(m => <div key={m.id} className={`rail-item ${m.online ? '' : 'off'}`} title={m.local ? 'This machine' : `${m.url}${m.error ? ' · ' + m.error : ''}`}><span className={`mdot ${m.online ? '' : 'off'}`} /><span className="t">{m.name}{m.local ? ' (this)' : ''}</span><span className="m">{m.local ? tasks.filter(t => !t.machine && t.status !== 'archived').length : m.online ? `${m.latency ?? '?'} ms · ${m.tasks ?? 0}` : 'offline'}</span></div>)}
           </div>}
-          <div className="rail-sec"><h6>Groups<span className="addg" title="New group" onClick={() => setGroupPrompt([])}>＋</span></h6>
-            {groups.map(g => { const w = g.tasks.filter(id => ATTN.includes(tasks.find(t => t.id === id)?.status as Task['status']) && !quiet.has(id)).length; return (
+          <div className="rail-sec" ref={groupsSec}><h6>Groups<span className="addg" title="New group" onClick={() => setGroupPrompt([])}>＋</span></h6>
+            {machineFilter}
+            {listed.shown.map(g => { const w = g.tasks.filter(id => ATTN.includes(tasks.find(t => t.id === id)?.status as Task['status']) && !quiet.has(id)).length; return (
               <div key={g.id}><div className={`rail-item ${page === 'canvas' && view === 'g:' + g.id ? 'on' : ''}`} onClick={() => { setView('g:' + g.id); setPage('canvas'); }}>
                 <span className="gcaret" role="button" aria-label={openGroups.includes(g.id) ? 'Close the task tree' : 'Open the task tree'} title="Show the tasks of this group, each under the task it waits for" onClick={e => { e.stopPropagation(); toggleGroup(g.id); }}>{openGroups.includes(g.id) ? '▾' : '▸'}</span>
                 <span className="dot" style={{ background: g.color, borderRadius: 3 }} /><span className="t" title={g.machine ? `This group belongs to ${g.machine.name}` : undefined}>{groupLabel(g)}</span><span className="m">{w > 0 && <span style={{ color: 'var(--st-needs)' }}>● </span>}{g.tasks.length}</span>
+                <button className="gopen" title="Hide this group. Its tasks keep running." onClick={e => { e.stopPropagation(); hideGroup(g); }}>Hide</button>
                 <button className="gopen" title="Open in its own window" onClick={e => { e.stopPropagation(); openInWindow('g:' + g.id); }}>↗</button></div>
                 {openGroups.includes(g.id) && <GroupTree g={g} tasks={tasks} open={setOpenId} />}</div>); })}
-            {!groups.length && <div className="rail-empty">No groups yet</div>}
+            {!listed.shown.length && <div className="rail-empty">{groups.length ? 'No groups to show' : 'No groups yet'}</div>}
+            {listed.hidden.length > 0 && <button type="button" className="rail-hidden" aria-expanded={hiddenOpen} onClick={() => setHiddenOpen(o => !o)}>{hiddenOpen ? '▾' : '▸'} Hidden groups ({listed.hidden.length})</button>}
+            {hiddenOpen && listed.hidden.map(g => <div key={hideKey(g)} className="rail-item ghid"><span className="dot" style={{ background: g.color, borderRadius: 3 }} /><span className="t">{groupLabel(g)}</span><button className="gopen" title="Show this group again" onClick={() => setGroupFilter(setHidden(groupFilter(), g, false))}>Show</button></div>)}
           </div>
         </div>
         <div className="rail-foot">
@@ -333,15 +352,15 @@ export function App() {
         </header>}
         <div className="view" ref={pageScroll}>
           {page === 'list' && <ListView tasks={tasks} groups={groups} open={setOpenId} showArchived={showArchived} selected={selected} toggleSel={toggleSel} />}
-          {page === 'board' && <BoardView tasks={tasks} groups={groups} open={setOpenId} openDocs={id => setOpenId(id, 'docs')} selected={selected} toggleSel={toggleSel} newGroup={() => setGroupPrompt([])} toast={toast} />}
+          {page === 'board' && <BoardView tasks={tasks} groups={groups} shown={listed.shown} machineFilter={machineFilter} open={setOpenId} openDocs={id => setOpenId(id, 'docs')} selected={selected} toggleSel={toggleSel} newGroup={() => setGroupPrompt([])} toast={toast} />}
           {page === 'accounts' && <AccountsPage tasks={allTasks} />}
           {page === 'stats' && <StatsPage />}
           {page === 'settings' && <SettingsPage tasks={allTasks} />}
           {page === 'permits' && <PermitsPage openTask={setOpenId} />}
           {page === 'waiting' && <WaitingPage tasks={tasks} allTasks={allTasks} openTask={setOpenId} openController={openController} toast={toast} />}
           {page === 'inbox' && <InboxPage tasks={tasks} open={(id, tab) => setOpenId(id, tab)} documentLink={documentLink?.reviewId ? documentLink : null} />}
-          {page === 'graph' && <GraphView tasks={tasks} groups={groups} open={(id, tab) => setOpenId(id, tab)} />}
-          {page === 'canvas' && <Canvas tasks={tasks} groups={groups} view={view} setView={setView} openPanel={(id, tab) => setOpenId(id, tab)} panelTaskId={openId} panelTab={panelTab} selected={selected} toggleSel={toggleSel} clearSel={() => setSelected(new Set())} solo={SOLO} focusMode={focusMode} setFocusMode={setFocusMode} toast={toast} newTask={() => setNewOpen(true)} newTaskToFocus={newTaskToFocus} onNewTaskFocused={() => setNewTaskToFocus(null)} onSpinOff={(exchange, task) => { setSpinOff({ exchange, task }); setNewOpen(true); }} />}
+          {page === 'graph' && <GraphView tasks={tasks} groups={groups} shownGroups={listed.shown} machineFilter={machineFilter} open={(id, tab) => setOpenId(id, tab)} />}
+          {page === 'canvas' && <Canvas tasks={tasks} groups={groups} shown={listed.shown} hideGroup={hideGroup} showHidden={showHidden} view={view} setView={setView} openPanel={(id, tab) => setOpenId(id, tab)} panelTaskId={openId} panelTab={panelTab} selected={selected} toggleSel={toggleSel} clearSel={() => setSelected(new Set())} solo={SOLO} focusMode={focusMode} setFocusMode={setFocusMode} toast={toast} newTask={() => setNewOpen(true)} newTaskToFocus={newTaskToFocus} onNewTaskFocused={() => setNewTaskToFocus(null)} onSpinOff={(exchange, task) => { setSpinOff({ exchange, task }); setNewOpen(true); }} />}
         </div>
       </div>
       {selected.size > 0 && <SelectionBar ids={[...selected]} tasks={tasks} groups={groups} clear={() => setSelected(new Set())} newGroup={ids => setGroupPrompt(ids)} toast={toast} />}

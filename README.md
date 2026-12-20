@@ -184,6 +184,12 @@ Drag a window header (the ⠿ handle) between two windows to move it there. A bl
 A group view keeps that order in the group's task list. The other views keep it in `~/.taskboard/canvas-order.json`.
 A move between windows never changes a task's groups. A new task goes after the windows that you moved.
 
+**Choose the groups you see:** with a paired machine, the Groups section of the sidebar has a button for each machine. Click one
+machine to show only its groups. Click more machines to add them. Click **All** to show every group again. **Hide** on a group
+(sidebar, or the menu of its Canvas tab) takes it out of view. **Hidden groups** at the end of the list brings it back.
+The choice applies to the sidebar, the Canvas tabs, the Board columns by group and the Graph lanes by group. Each browser or app
+keeps its own choice (`tb-group-filter` in localStorage). It does not stop a task. Tasks of a hidden group that need you still show in Waiting.
+
 ## How it works
 
 - **Agents run in tmux** on a separate tmux server (`tmux -L taskboard`). Closing a terminal in Taskboard only detaches.
