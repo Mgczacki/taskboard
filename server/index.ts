@@ -1705,7 +1705,7 @@ app.use('/api', async (req, res, next) => {
       return res.status(r.status).json(Array.isArray(r.data) ? r.data.map(shown) : shown(r.data));
     }
     if (r.type.includes('json')) {
-      const tagIds = (x: any) => x && typeof x === 'object' && typeof x.id === 'string' && x.session ? { ...x, id: mc.id + machines.SEP + x.id, machine: { id: mc.id, name: mc.name } } : x;
+      const tagIds = (x: any) => x && typeof x === 'object' && typeof x.id === 'string' && x.session ? { ...x, id: mc.id + machines.SEP + x.id, machine: machines.tagOf(mc) } : x;
       res.status(r.status).json(tagIds(r.data));
     } else res.status(r.status).type(r.type).send(r.data);
   } catch (e) { res.status(502).json({ error: `${mc.name}: ${e instanceof Error ? e.message : String(e)}` }); }
@@ -1760,6 +1760,7 @@ app.patch('/api/info', async (req, res) => {
       return res.status(400).json({ error: 'Pick a valid model for questions.' });
     if (reviewAccount && accounts.get(reviewAccount)?.agent !== 'claude') return res.status(400).json({ error: 'Pick a Claude Code account for auto review.' });
     if (defaultMaxParallel !== undefined) machine.checkMaxParallel(defaultMaxParallel); // refuse before anything is saved
+    if (typeof name === 'string' && name.trim()) machines.checkOwnName(name);
     machine.update({ permissionAutoApprove, name, routingRules, autostart, remoteControl, controllerComputerUse, dangerouslySkipPermissions, controllerSkipPermissions, controllerModels, controllerNeedsApproval, agentsNeedApproval, allTaskCommunication: allTaskCommunicationOn, trustWorkspaces, autoReview, agySkipPermissions, controllerCanApprovePermits, holdPermissionHook, managerRelease, permitFolders, permitRequestLimits, scopeLimit, pushTaskBranches, ownRepositories, protectedBranches, askAgent, askAccount, askModel, reviewAccount, reviewModel, autoMoveOnLimit, defaultMaxParallel, newTaskDefaultAgent, browserClaude, browserCodex, chromePath, browserIdleStopMinutes, browserSharp, browserScale, browserAutoSwitch, claudeInChromeTasks, claudeInChromeController, confirmRisk, a2aSlackClientId, a2aSlackTeamId, controllerApprovals, agentErrors });
     // the Settings page confirms first; running tasks keep running, only new starts check the new maximum
     if (applyMaxParallelToAll === true) accounts.setAllMaxParallel(machine.get().accounts.defaultMaxParallel);
@@ -1775,19 +1776,25 @@ app.put('/api/rules/:kind', (req, res) => {
   if (!rules.isKind(req.params.kind)) return res.status(404).json({ error: 'There is no such rules file.' });
   try { res.json(rules.write(req.params.kind, req.body?.text)); } catch (e) { fail(res, e); }
 });
-app.get('/api/machines', (_req, res) => res.json([{ id: 'local', address: addresses.slug(machine.get().name), name: machine.get().name, url: URL_BASE, identity: MACHINE_ID, local: true, online: true }, ...machines.all().map(m => ({ id: m.id, name: m.name, url: m.url, identity: m.identity, online: !!machines.stateOf(m.id)?.online, latency: machines.stateOf(m.id)?.latency, lastSeen: machines.stateOf(m.id)?.lastSeen, error: machines.stateOf(m.id)?.error, tasks: machines.stateOf(m.id)?.tasks.length || 0 }))]));
+app.get('/api/machines', (_req, res) => res.json([{ id: 'local', address: addresses.slug(machine.get().name), name: machine.get().name, url: URL_BASE, identity: MACHINE_ID, local: true, online: true }, ...machines.all().map(m => ({ ...machines.tagOf(m), url: m.url, identity: m.identity, online: !!machines.stateOf(m.id)?.online, latency: machines.stateOf(m.id)?.latency, lastSeen: machines.stateOf(m.id)?.lastSeen, error: machines.stateOf(m.id)?.error, tasks: machines.stateOf(m.id)?.tasks.length || 0 }))]));
 app.post('/api/machines', async (req, res) => {
-  const { name, url, token } = req.body; if (!name || !url || !token) return fail(res, 'name, url and token are required');
+  const { url, token } = req.body; if (!url || !token) return fail(res, 'url and token are required');
+  const key = String(req.body.name || '').trim();
+  let name = key;
   let identity: string | undefined;
   try {
-    const candidate = { id: 'x', name, url: String(url).replace(/\/+$/, ''), token };
+    const candidate = { id: 'x', name: name || 'the machine', url: String(url).replace(/\/+$/, ''), token };
     const r = await machines.call(candidate, 'POST', '/api/transfer/identity', {});
     if (r.status === 200) identity = r.data.machineId;
     else if (r.status !== 404 || (await machines.call(candidate, 'GET', '/api/machines')).status !== 200) throw new Error(`the server answered ${r.status}`);
+    // the machine sets its own name (machines.ts checkPeer)
+    const about = await machines.call(candidate, 'GET', '/api/info');
+    if (about.status === 200 && typeof about.data?.machine === 'string' && about.data.machine.trim()) name = about.data.machine.trim();
+    if (!name) throw new Error('the server did not report its name');
   }
   catch (e) { return fail(res, `Could not reach ${url}: ${e instanceof Error ? e.message : e}`); }
   let m: machines.Machine;
-  try { m = machines.add(name, url, token, identity); } catch (e) { return fail(res, e); }
+  try { m = machines.add(name, url, token, identity, key || name); } catch (e) { return fail(res, e); }
   res.json({ id: m.id, name: m.name, url: m.url });
 });
 app.delete('/api/machines/:id', (req, res) => { machines.remove(req.params.id); res.json({}); });

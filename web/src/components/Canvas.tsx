@@ -14,6 +14,7 @@ import { archiveAll, archiveAndDelete, archivePlan, restoreAll, restoreGroupAndT
 import { dropHint, planCanvasTabDrop, type DropPlan } from '../groupMove';
 import { runGroupChange } from '../groupActions';
 import { inOrder, moveBy, moveToSlot, slotAt, slotHint } from '../groupOrder';
+import { mergeOrder } from '../groupFilter';
 import { orderKey, renderOrder, slotNear, tileHint, withSavedOrder } from '../tileOrder';
 import { GroupRuntime } from './GroupRuntime';
 import { RuntimeButton, canBrowse, canRun } from './TaskRuntime';
@@ -65,7 +66,8 @@ export function openInWindow(view: string) {
 }
 
 interface Props {
-  tasks: Task[]; groups: Group[]; view: string; setView: (v: string) => void; openPanel: (id: string | null, tab?: PanelTab) => void;
+  tasks: Task[]; groups: Group[]; shown: Group[]; // shown: the groups with a tab (groupFilter.ts)
+  hideGroup: (g: Group) => void; showHidden: () => void; view: string; setView: (v: string) => void; openPanel: (id: string | null, tab?: PanelTab) => void;
   panelTaskId?: string | null; // the task whose panel is open
   panelTab?: PanelTab; // the tab in front in that panel: its tile yields only the part that tab shows (panelShare.ts)
   selected: Set<string>; toggleSel: (id: string) => void; clearSel: () => void; solo: boolean;
@@ -74,7 +76,7 @@ interface Props {
   onSpinOff: (exchange: SpinOffExchange, task: Task) => void;
 }
 
-export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTaskId, panelTab, selected, toggleSel, clearSel, solo, focusMode, setFocusMode, toast, newTask, newTaskToFocus, onNewTaskFocused, onSpinOff }: Props) {
+export function Canvas({ tasks, groups: saved, shown: listed, hideGroup, showHidden, view, setView, openPanel, panelTaskId, panelTab, selected, toggleSel, clearSel, solo, focusMode, setFocusMode, toast, newTask, newTaskToFocus, onNewTaskFocused, onSpinOff }: Props) {
   // the boards of all groups: the ◆ need you chip of each group tab and the wait text of each window header
   useBoards();
   const [accounts, setAccounts] = useState<Pick<Account, 'id' | 'name'>[]>([]);
@@ -123,6 +125,8 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
   const [pendingOrder, setPendingOrder] = useState<string[] | null>(null);
   useEffect(() => setPendingOrder(null), [saved]);
   const groups = useMemo(() => inOrder(saved, pendingOrder), [saved, pendingOrder]);
+  // the groups with a tab: the listed ones, and the group in front also when the filter leaves it out
+  const tabGroups = useMemo(() => { const on = new Set(listed.map(g => g.id)); return groups.filter(g => on.has(g.id) || view === 'g:' + g.id); }, [groups, listed, view]);
   const draggedTab = useRef(false); // true from the end of a tab drag until its click event, so the drop does not open the tab
   // Dragging a window: the dragged task and the slot (gap between two windows on screen) under the pointer (tileOrder.ts).
   const [tileDrag, setTileDrag] = useState<{ id: string; slot: number | null } | null>(null);
@@ -283,7 +287,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
     return () => el.removeEventListener('wheel', on, { capture: true });
   }, []);
 
-  const tabs = [...groups.map(g => 'g:' + g.id), 'ungrouped', 'needs', 'live'];
+  const tabs = [...tabGroups.map(g => 'g:' + g.id), 'ungrouped', 'needs', 'live'];
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (document.querySelector('.scrim.open')) return;
@@ -299,7 +303,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
       else if (key(e, 'prevWindow')) move(-1);
       else if (key(e, 'layout')) setLayout(l => l === 'columns' ? 'grid' : l === 'grid' ? 'rows' : 'columns');
       else if (key(e, 'focusMode')) setFocusMode(!focusMode);
-      else if (key(e, 'groupLeft') || key(e, 'groupRight')) { if (group && !group.machine && !solo) reorderTabs(group.id, moveBy(groups.filter(g => !g.machine).map(g => g.id), group.id, key(e, 'groupLeft') ? -1 : 1)); }
+      else if (key(e, 'groupLeft') || key(e, 'groupRight')) { if (group && !group.machine && !solo) reorderTabs(group.id, moveBy(tabGroups.filter(g => !g.machine).map(g => g.id), group.id, key(e, 'groupLeft') ? -1 : 1)); }
       else if (key(e, 'windowEarlier') || key(e, 'windowLater')) { if (focused && !maxId) { const next = moveBy(wins.map(t => t.id), focused, key(e, 'windowEarlier') ? -1 : 1); reorderTiles(focused, next); if (next && per) setPage(Math.floor(next.indexOf(focused) / per)); } }
       else if (key(e, 'newGroup')) setMenu('new');
       else if (key(e, 'canvasNewTask')) newTask();
@@ -408,13 +412,14 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
   // the bar for the drop slot: before the window at the slot, or after the last window for the slot at the end
   const tileSlotClass = (i: number) => tileDrag?.slot === i ? 'slot-before' : tileDrag?.slot === shown.length && i === shown.length - 1 ? 'slot-after' : '';
 
-  // Saves a new tab order. Undo puts back the order from before the change.
+  // Saves a new order of the tabs on screen; the groups without a tab keep their places. Undo puts back the order from before the change.
   const reorderTabs = (moved: string, next: string[] | null) => {
     if (!next) return;
     const before = groups.filter(g => !g.machine).map(g => g.id);
     const name = groups.find(g => g.id === moved)?.name || 'the group';
-    setPendingOrder(next);
-    api.reorderGroups(next).then(
+    const all = mergeOrder(before, next);
+    setPendingOrder(all);
+    api.reorderGroups(all).then(
       () => toast(`Moved ${name} to position ${next.indexOf(moved) + 1} of ${next.length}.`, { label: 'Undo', fn: () => { setPendingOrder(before); api.reorderGroups(before).catch(e => { setPendingOrder(null); toast(`Could not undo the move: ${e instanceof Error ? e.message : String(e)}`); }); } }),
       e => { setPendingOrder(null); toast(`Could not save the tab order: ${e instanceof Error ? e.message : String(e)}`); });
   };
@@ -423,7 +428,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
   const startTabDrag = (e: React.PointerEvent, id: string) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('button,input')) return;
     const g = groups.find(x => x.id === id); if (!g) return;
-    const ids = groups.filter(x => !x.machine).map(x => x.id); // the groups of other machines stay after these
+    const ids = tabGroups.filter(x => !x.machine).map(x => x.id); // the groups of other machines stay after these
     const sx = e.clientX, sy = e.clientY; let moving = false, slot: number | null = null;
     const ghost = document.createElement('div');
     const rects = () => [...document.querySelectorAll<HTMLElement>('.gtabs [data-group-tab]')].map(el => el.getBoundingClientRect());
@@ -453,7 +458,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
     addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('keydown', esc, true);
   };
   // the bar for the drop slot: before the tab at the slot, or after the last tab for the slot at the end
-  const slotClass = (i: number) => tabDrag?.slot === i ? 'slot-before' : tabDrag?.slot === groups.length && i === groups.length - 1 ? 'slot-after' : '';
+  const slotClass = (i: number) => tabDrag?.slot === i ? 'slot-before' : tabDrag?.slot === tabGroups.length && i === tabGroups.length - 1 ? 'slot-after' : '';
 
   // the window handlers for CanvasWin: one object that keeps its identity, so a window draws again only when its own
   // values change (each change of any task drew every window, its terminal and its buttons before)
@@ -508,7 +513,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
   const scrollTabs = (d: number) => tabsRef.current?.scrollBy({ left: d * Math.max(120, tabsRef.current.clientWidth * 0.7), behavior: 'smooth' });
   useEffect(() => { const el = tabsRef.current; if (!el) return; const ro = new ResizeObserver(tabEdges); ro.observe(el); return () => ro.disconnect(); }, [tabEdges, solo]);
   // the tab of the view in front comes into sight, and the arrows follow a change of the tabs
-  useLayoutEffect(() => { tabsRef.current?.querySelector('.gtab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); tabEdges(); }, [view, groups.length, tabEdges]);
+  useLayoutEffect(() => { tabsRef.current?.querySelector('.gtab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); tabEdges(); }, [view, tabGroups.length, tabEdges]);
   // Measure the items in the toolbar before the paint and move items to the More menu, or back, when the width changes
   // (the ResizeObserver above) or when an item comes, goes or changes its text. The widths of the items in the menu are
   // the widths they had in the toolbar. Items that never move are measured with their full texts while the toolbar is
@@ -532,7 +537,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
   return (
     <div className={`canvas ${focusMode ? 'focus-mode' : ''} ${reveal ? 'reveal' : ''}`}>
       {!solo && <div className="gtabs-wrap"><div className="gtabs" ref={tabsRef} onScroll={tabEdges}>
-        {groups.map((g, i) => { const l = g.tasks.filter(id => live(tasks.find(t => t.id === id))); const w = waiting(l); return (
+        {tabGroups.map((g, i) => { const l = g.tasks.filter(id => live(tasks.find(t => t.id === id))); const w = waiting(l); return (
           <div key={g.id} data-drop={'g:' + g.id} data-group-tab={g.id} className={`gtab ${view === 'g:' + g.id ? 'on' : ''} ${dropClass('g:' + g.id)} ${tabDrag?.id === g.id ? 'dragging' : ''} ${slotClass(i)}`} style={{ '--gc': g.color } as React.CSSProperties}
             onPointerDown={e => { if (!g.machine) startTabDrag(e, g.id); }}
             onClick={e => { if (!draggedTab.current && !(e.target as HTMLElement).closest('button,input')) setView('g:' + g.id); }} onDoubleClick={() => setMenu({ group: g.id })} title={dropTitle('g:' + g.id) ?? `Drag sideways to move this tab. Drop a window here to move it from the current group, or add it from another view. Double-click for options. Next / previous tab: ${keysText('nextView')} / ${keysText('prevView')}. Move this tab left / right: ${keysText('groupLeft')} / ${keysText('groupRight')}`}>
@@ -549,6 +554,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
         {(['needs', 'live'] as const).map(v => { const l = v === 'needs' ? tasks.filter(t => ATTN.includes(t.status) || t.status === 'unread') : tasks.filter(t => live(t) && t.status !== 'parked'); return (
           <div key={v} className={`gtab smart ${view === v ? 'on' : ''}`} onClick={() => setView(v)} title={v === 'needs' ? `Shortcut: ${keysText('needsView')}` : undefined}><span className="gdot" /><span className="gname">{viewName(v, groups, tasks)}</span><span className="gn">{l.length}</span></div>); })}
         {view.startsWith('t:') && <div className="gtab on smart"><span className="gdot" /><span className="gname">{viewName(view, groups, tasks)}</span></div>}
+        {tabGroups.length < groups.length && <div className="gtab" onClick={showHidden} title="Groups without a tab because of the machine choice, or because you hid them. Click to change this in the sidebar.">{groups.length - tabGroups.length} {groups.length - tabGroups.length === 1 ? 'group' : 'groups'} not shown</div>}
         <div className="gtab newg" onClick={() => setMenu('new')} title={`New group (${keysText('newGroup')})`}>＋ New group</div>
       </div>
         {/* the tab row scrolls sideways; an arrow with a fade shows at each end that has more tabs past it */}
@@ -574,7 +580,7 @@ export function Canvas({ tasks, groups: saved, view, setView, openPanel, panelTa
         </PopMenu>}
       </div>
       {menu === 'new' && <NewGroupMenu tasks={tasks} onScreen={ids} selected={[...selected].filter(id => tasks.some(t => t.id === id))} close={() => setMenu(null)} done={g => { clearSel(); setMenu(null); setView('g:' + g.id); toast(`Group “${g.name}” created`); }} />}
-      {menu && typeof menu === 'object' && <GroupMenu tasks={tasks} g={groups.find(x => x.id === menu.group)!} archiveCount={(g => g ? archivePlan(g, groups, tasks).targets.length : 0)(groups.find(x => x.id === menu.group))} onArchiveAll={(g, deleteGroup) => { setMenu(null); setArchiving({ group: { ...g, tasks: [...g.tasks] }, deleteGroup }); }} close={() => setMenu(null)} onDeleted={g => { if (view === 'g:' + g.id) setView('live'); toast(`Deleted “${g.name}”. Its tasks keep running.`, { label: 'Undo', fn: () => { api.restoreGroup(g); setView('g:' + g.id); } }); }} />}
+      {menu && typeof menu === 'object' && <GroupMenu tasks={tasks} onHide={g => { setMenu(null); hideGroup(g); }} g={groups.find(x => x.id === menu.group)!} archiveCount={(g => g ? archivePlan(g, groups, tasks).targets.length : 0)(groups.find(x => x.id === menu.group))} onArchiveAll={(g, deleteGroup) => { setMenu(null); setArchiving({ group: { ...g, tasks: [...g.tasks] }, deleteGroup }); }} close={() => setMenu(null)} onDeleted={g => { if (view === 'g:' + g.id) setView('live'); toast(`Deleted “${g.name}”. Its tasks keep running.`, { label: 'Undo', fn: () => { api.restoreGroup(g); setView('g:' + g.id); } }); }} />}
       {archiving && <ArchiveAllPanel g={archiving.group} deleteGroup={archiving.deleteGroup} groups={groups} tasks={tasks} close={() => setArchiving(null)} onDeleted={() => { if (view === 'g:' + archiving.group.id) setView('live'); }} onRestored={() => setView('g:' + archiving.group.id)} onEnded={ids => { if (panelTaskId && ids.includes(panelTaskId)) openPanel(null); }} toast={toast} />}
       {runtimeOpen && <GroupRuntime tasks={runtimeTasks} group={group} onOpen={(id, tab) => openPanel(id, tab)} />}
       <div className="stage-grid" ref={stage} style={style}>
@@ -683,7 +689,7 @@ function NewGroupMenu({ tasks, onScreen, selected, close, done }: { tasks: Task[
   );
 }
 
-function GroupMenu({ g, tasks, archiveCount, onArchiveAll, close, onDeleted }: { g: Group; tasks: Task[]; archiveCount: number; onArchiveAll: (g: Group, deleteGroup: boolean) => void; close: () => void; onDeleted: (g: Group) => void }) {
+function GroupMenu({ g, tasks, onHide, archiveCount, onArchiveAll, close, onDeleted }: { g: Group; tasks: Task[]; onHide: (g: Group) => void; archiveCount: number; onArchiveAll: (g: Group, deleteGroup: boolean) => void; close: () => void; onDeleted: (g: Group) => void }) {
   const [name, setName] = useState(g?.name || '');
   if (!g) return null;
   return (
@@ -695,6 +701,7 @@ function GroupMenu({ g, tasks, archiveCount, onArchiveAll, close, onDeleted }: {
       <div className="colors">{GCOLORS.map(c => <i key={c} className={c === g.color ? 'on' : ''} style={{ background: c }} onClick={() => api.updateGroup(g.id, { color: c })} />)}</div>
       {!g.machine && <ManagerScope group={g.id} tasks={tasks} />}
       <div className="mi" onClick={() => { openInWindow('g:' + g.id); close(); }}>↗ Open in its own window</div>
+      <div className="mi" onClick={() => onHide(g)}>Hide group <span style={{ color: 'var(--dim)' }}>(tasks are not affected)</span></div>
       {!g.machine && <div className="mi" title="The state of every set of linked tasks that holds a task of this group" onClick={() => { showLinkedWork({ group: g.id }); close(); }}>Show linked work</div>}
       <div className={`mi danger ${archiveCount ? '' : 'off'}`} title={archiveCount ? 'Ends every task in this group and archives it. You confirm first.' : 'No task in this group is left to archive'} onClick={() => { if (archiveCount) onArchiveAll(g, false); }}>Close and archive all ({archiveCount})</div>
       {archiveCount > 0 && <div className="mi danger" onClick={() => onArchiveAll(g, true)}>Close, archive all and delete group</div>}

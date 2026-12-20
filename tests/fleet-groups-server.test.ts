@@ -34,7 +34,7 @@ test('tasks have machine addresses and groups belong to one machine', { timeout:
     const state = join(root, name, 'state'), tasks = join(root, name, 'vault', 'tasks');
     mkdirSync(state, { recursive: true }); mkdirSync(tasks, { recursive: true });
     writeFileSync(join(state, 'token'), tokens[name]); writeFileSync(join(state, 'machine-id'), ids[name]);
-    writeFileSync(join(state, 'machine.json'), JSON.stringify({ name, controller: { autostart: false } }));
+    writeFileSync(join(state, 'machine.json'), JSON.stringify({ name: name === 'beta' ? 'Beta-Host' : name, controller: { autostart: false } }));
     writeFileSync(join(state, 'machines.json'), JSON.stringify([{ id: peer, name: peer, url: url[peer], token: tokens[peer] }]));
     const now = new Date().toISOString();
     writeFileSync(join(tasks, 'fix-1.md'), `---\nid: fix-1\nnum: 1\ntitle: Fix on ${name}\nagent: claude\nstatus: parked\ncwd: ${root}\nfolder: ${root}\nsession: fix-1\ncreated: '${now}'\nupdated: '${now}'\nstatusAt: '${now}'\ndesc: test\n---\n`);
@@ -52,13 +52,15 @@ test('tasks have machine addresses and groups belong to one machine', { timeout:
   try {
     start('alpha'); let betaServer = start('beta');
     for (const [name, peer] of [['alpha', 'beta'], ['beta', 'alpha']] as const)
-      await until(async () => (await ok(name, 'GET', '/api/machines')).some((m: any) => m.id === peer && m.online && m.identity === ids[peer]), `${name} sees ${peer}`);
+      await until(async () => (await ok(name, 'GET', '/api/machines')).some((m: any) => m.id === peer && m.online && m.identity === ids[peer] && m.address === (peer === 'beta' ? 'beta-host' : 'alpha')), `${name} sees ${peer} by its own name`);
 
     // the same number on both machines
     assert.equal((await ok('alpha', 'GET', '/api/resolve?ref=1')).id, 'fix-1');
     assert.equal((await ok('alpha', 'GET', `/api/resolve?ref=${encodeURIComponent('beta#1')}`)).id, 'beta~fix-1');
+    // alpha paired beta as "beta", and beta calls itself Beta-Host: addresses show its own name, and both names reach it
+    assert.equal((await ok('alpha', 'GET', `/api/resolve?ref=${encodeURIComponent('beta-host#1')}`)).id, 'beta~fix-1');
     assert.match((await tb('alpha', 'show', '1')).out, /Fix on alpha/);
-    assert.match((await tb('alpha', 'show', 'beta#1')).out, /beta#1 .*Fix on beta/);
+    assert.match((await tb('alpha', 'show', 'beta#1')).out, /beta-host#1 .*Fix on beta/);
     assert.match((await tb('alpha', 'info')).out, /alpha#<number> · identity aaaaaaaa/);
 
     // each machine has its own group "Release"; alpha puts its task and beta's task into beta's group
@@ -77,9 +79,9 @@ test('tasks have machine addresses and groups belong to one machine', { timeout:
     const board = await ok('beta', 'GET', '/api/board?group=release');
     assert.deepEqual(board.columns.free.map((r: any) => r.ref), ['#1', 'alpha#1']);
     const list = await tb('alpha', 'group', 'list');
-    assert.match(list.out, /Release \(1\)\n/); assert.match(list.out, /Release \(2\)  on beta, id beta~release/);
+    assert.match(list.out, /Release \(1\)\n/); assert.match(list.out, /Release \(2\)  on Beta-Host, id beta~release/);
     const filtered = (await tb('alpha', 'list', '--group', 'beta~release')).out;
-    assert.match(filtered, /Fix on alpha/); assert.match(filtered, /beta#1 .*Fix on beta/);
+    assert.match(filtered, /Fix on alpha/); assert.match(filtered, /beta-host#1 .*Fix on beta/);
 
     // only a dashboard changes a group of another machine, and an unpaired machine is refused
     assert.equal((await call('alpha', 'PATCH', '/api/groups/beta~release', { name: 'X' }, false)).status, 403);
@@ -111,6 +113,14 @@ test('tasks have machine addresses and groups belong to one machine', { timeout:
     // a machine is paired once, and never with itself
     assert.match((await call('alpha', 'POST', '/api/machines', { name: 'again', url: url.beta, token: tokens.beta })).data.error, /already paired/);
     assert.match((await call('alpha', 'POST', '/api/machines', { name: 'me', url: url.alpha, token: tokens.alpha })).data.error, /identity of this machine/);
+
+    // beta sets its own name, and alpha follows it. Keys and groups do not change. A name that a paired machine has is refused.
+    assert.match((await call('beta', 'PATCH', '/api/info', { name: 'Alpha' })).data.error, /already uses this name/);
+    await ok('beta', 'PATCH', '/api/info', { name: 'Studio Two' });
+    await until(async () => (await ok('alpha', 'GET', '/api/machines')).some((m: any) => m.id === 'beta' && m.name === 'Studio Two' && m.address === 'studio-two'), 'alpha shows the new name of beta');
+    assert.equal((await ok('alpha', 'GET', `/api/resolve?ref=${encodeURIComponent('studio-two#1')}`)).id, 'beta~fix-1');
+    assert.deepEqual((await ok('alpha', 'GET', '/api/groups')).find((g: any) => g.id === 'beta~release').machine, { id: 'beta', name: 'Studio Two', address: 'studio-two' });
+    assert.match((await tb('alpha', 'list', '--group', 'studio-two~release')).out, /studio-two#1 .*Fix on beta/);
 
     // beta stops: its group stays visible, and a change reports the failure. After a restart its group still has alpha's task.
     const exited = new Promise(r => betaServer.once('exit', r)); betaServer.kill(); await exited;

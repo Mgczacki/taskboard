@@ -184,6 +184,12 @@ Drag a window header (the ⠿ handle) between two windows to move it there. A bl
 A group view keeps that order in the group's task list. The other views keep it in `~/.taskboard/canvas-order.json`.
 A move between windows never changes a task's groups. A new task goes after the windows that you moved.
 
+**Choose the groups you see:** with a paired machine, the Groups section of the sidebar has a button for each machine. Click one
+machine to show only its groups. Click more machines to add them. Click **All** to show every group again. **Hide** on a group
+(sidebar, or the menu of its Canvas tab) takes it out of view. **Hidden groups** at the end of the list brings it back.
+The choice applies to the sidebar, the Canvas tabs, the Board columns by group and the Graph lanes by group. Each browser or app
+keeps its own choice (`tb-group-filter` in localStorage). It does not stop a task. Tasks of a hidden group that need you still show in Waiting.
+
 ## How it works
 
 - **Agents run in tmux** on a separate tmux server (`tmux -L taskboard`). Closing a terminal in Taskboard only detaches.
@@ -421,8 +427,11 @@ A move between windows never changes a task's groups. A new task goes after the 
   actions and terminals are forwarded to it.
 - **Task addresses:** each machine counts its own task numbers. `#12` is task 12 of this machine. `studio#12` is task 12 of
   the paired machine `studio`. The dashboard and `tb` write both forms. A number alone never selects a task of another
-  machine. `tb info` prints the address and the identity of each machine. The identity (`~/.taskboard/machine-id`) does
-  not change when a machine gets a new name. The machine part of an address also takes the first characters of the identity.
+  machine. `tb info` prints the address and the identity of each machine. Each machine sets its own name on its
+  Settings page, and every paired machine uses that name. Taskboard refuses a name that a paired machine already uses. No
+  service makes names unique in the whole network. When two machines still have one name, the address gets the start of
+  the identity, for example `studio-d93b#12`. The identity (`~/.taskboard/machine-id`) is unique and does not change with
+  the name. Group files keep the identity, not the name.
 - **Groups across machines:** one machine owns each group and keeps its file, order, manager and rules. Every paired machine shows the
   group with the name of its owner, for example `Release · Studio`. Two machines can each own a group named `Release`. A
   group can hold tasks of any machine that its owner is paired with. The dashboard sends a change to the owner, so the owner must be online.
