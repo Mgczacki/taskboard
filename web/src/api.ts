@@ -20,7 +20,7 @@ export interface Task {
   lastFailure?: { account?: string; name?: string; agent: Agent; reason: string; at?: string };
   // the length of the whole description when desc has only its start (the /ws/events task list, server/index.ts listView)
   descCut?: number;
-  waitMin: number; waitSig?: string; attach: string; docs?: { inbox: number; outbox: number }; role?: 'controller'; computerUse?: boolean; parent?: string; links?: TaskLink[]; link?: LinkInfo; account?: string; model?: string; machine?: { id: string; name: string }; imported?: string; openElsewhere?: { pid: number; tty: string }; moveWhenDone?: boolean; remoteUrl?: string; restartWhenDone?: boolean; restartFor?: string; restartWait?: string; restartOverdue?: boolean; restartFailed?: string; startFailed?: string; urgent?: { startedAt: string; by: 'user' | 'controller'; reason: string }; newSessionWhenDone?: boolean; unscrollable?: boolean; tokenEstimate?: number | null;
+  waitMin: number; waitSig?: string; attach: string; docs?: { inbox: number; outbox: number }; role?: 'controller'; computerUse?: boolean; parent?: string; links?: TaskLink[]; link?: LinkInfo; account?: string; model?: string; machine?: { id: string; name: string; address?: string }; imported?: string; openElsewhere?: { pid: number; tty: string }; moveWhenDone?: boolean; remoteUrl?: string; restartWhenDone?: boolean; restartFor?: string; restartWait?: string; restartOverdue?: boolean; restartFailed?: string; startFailed?: string; urgent?: { startedAt: string; by: 'user' | 'controller'; reason: string }; newSessionWhenDone?: boolean; unscrollable?: boolean; tokenEstimate?: number | null;
   // the agent's open request for help in the task browser (tb browser ask)
   browserAsk?: string;
   scopes?: Scope[];
@@ -160,7 +160,7 @@ export interface DocumentContext {
 export interface DocumentCommentResult { via: 'review' | 'task'; path: string; taskNum: number; version?: number; comments: number; resumed: boolean; delivery: 'delivered' | 'queued'; reason?: string }
 export interface SpinOffExchange { sourceNum: number; question: string; answer: string }
 // machine: the group belongs to this other machine (server/machines.ts viewGroup). Its tasks can run on any machine.
-export interface Group { id: string; name: string; machine?: { id: string; name: string }; color: string; tasks: string[]; created: string; order?: number; manager?: string; managerPreset?: 'watch' | 'direct' | 'create'; delegation?: { enabled: boolean; kinds: string[]; dangerous: string[] }; autonomy?: { on: boolean; policy: string; at: string } }
+export interface Group { id: string; name: string; machine?: { id: string; name: string; address?: string }; color: string; tasks: string[]; created: string; order?: number; manager?: string; managerPreset?: 'watch' | 'direct' | 'create'; delegation?: { enabled: boolean; kinds: string[]; dangerous: string[] }; autonomy?: { on: boolean; policy: string; at: string } }
 
 export { taskRef, groupLabel } from './address';
 import { taskRef } from './address';
@@ -386,7 +386,7 @@ export const api = {
     call<Group[]>('POST', onMachine('/api/groups/move', machine), { taskId, fromId, toId }),
   restoreMachineGroup: (machine: string, group: Group) =>
     call('POST', onMachine('/api/groups/restore', machine), group),
-  addMachine: (name: string, url: string, token: string) => call<Machine>('POST', '/api/machines', { name, url, token }),
+  addMachine: (url: string, token: string) => call<Machine>('POST', '/api/machines', { url, token }),
   removeMachine: (id: string) => call('DELETE', `/api/machines/${id}`),
   foldersOn: (machine: string) => call<{ used: { path: string; uses: number; last: string; pinned?: boolean }[]; found: string[] }>('GET', `/api/folders${machine && machine !== 'local' ? '?machine=' + machine : ''}`),
   folders: () => call<{ used: { path: string; uses: number; last: string; pinned?: boolean }[]; found: string[] }>('GET', '/api/folders'),

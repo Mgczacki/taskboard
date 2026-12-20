@@ -60,9 +60,9 @@ async function call(method, path, body) {
   return data;
 }
 // #12, or studio#12 for a task of another machine
-const address = t => `${t.machine ? t.machine.id : ''}#${t.num}`;
+const address = t => `${t.machine ? t.machine.address || t.machine.id : ''}#${t.num}`;
 // a group by id or name. A name alone prefers the group of this machine; studio~<id> names a group of another machine.
-const groupNamed = (gs, ref) => gs.find(g => g.id === ref) || gs.find(g => !g.machine && g.name === ref);
+const groupNamed = (gs, ref) => gs.find(g => g.id === ref) || gs.find(g => g.machine && `${g.machine.address}~${g.id.slice(g.machine.id.length + 1)}` === ref) || gs.find(g => !g.machine && g.name === ref);
 let tasksCache;
 const tasks = async () => (tasksCache ||= await call('GET', '/api/tasks'));
 function noGroup(gs, ref) {
@@ -513,7 +513,7 @@ switch (cmd) {
     console.log(`Machine:     ${i.machine} (host ${i.host})`);
     const ms = await call('GET', '/api/machines');
     console.log(`Address:     ${ms.find(m => m.local)?.address || i.machine}#<number> · identity ${i.machineId}`);
-    for (const m of ms.filter(m => !m.local)) console.log(`Paired:      ${m.id}#<number> · ${m.name} · ${m.online ? 'online' : `offline${m.error ? `: ${m.error}` : ''}`}${m.identity ? ` · identity ${m.identity}` : ''}`);
+    for (const m of ms.filter(m => !m.local)) console.log(`Paired:      ${m.address || m.id}#<number> · ${m.name} · ${m.online ? 'online' : `offline${m.error ? `: ${m.error}` : ''}`}${m.identity ? ` · identity ${m.identity}` : ''}`);
     console.log(`Taskboard:   ${i.url} · process ${i.pid} · ${i.tasks} tasks`);
     if (i.controller) console.log(`Controller:  “${i.controller.label}” · ${i.controller.agentName || i.controller.agent} · account ${i.controller.account || 'default'} · ${i.controller.status}${i.controller.skipPermissions ? ' · permission prompts skipped' : ''}${i.controller.remoteUrl ? `\nRemote:      ${i.controller.remoteUrl}` : ''}`);
     else console.log('Controller:  not started');

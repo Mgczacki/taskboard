@@ -407,22 +407,21 @@ function KeysHelp({ close, settings }: { close: () => void; settings: () => void
 }
 
 function AddMachine({ close }: { close: () => void }) {
-  const [name, setName] = useState(''), [url, setUrl] = useState(''), [token, setToken] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
-  const ok = async () => { setBusy(true); setErr(''); try { await api.addMachine(name.trim(), url.trim(), token.trim()); close(); } catch (e) { setErr(String((e as Error).message || e)); setBusy(false); } };
+  const [url, setUrl] = useState(''), [token, setToken] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const ok = async () => { setBusy(true); setErr(''); try { await api.addMachine(url.trim(), token.trim()); close(); } catch (e) { setErr(String((e as Error).message || e)); setBusy(false); } };
   return (
     <div className="scrim open" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}>
       <div className="modal" style={{ width: 620 }}>
         <header><h2>Add a machine</h2><button className="btn ghost icon" onClick={close}>✕</button></header>
         <div className="body">
           <div className="help" style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-            On the other machine: install Taskboard (<code>git clone … ~/taskboard && pnpm install && pnpm build && pnpm start</code>), then publish it on your Tailscale network only with <code>tailscale serve --bg 4317</code>. Its address is shown by <code>tailscale serve status</code> (for example <code>https://studio.your-tailnet.ts.net</code>) and its token is in <code>~/.taskboard/token</code> on that machine.
+            On the other machine: install Taskboard (<code>git clone … ~/taskboard && pnpm install && pnpm build && pnpm start</code>), then publish it on your Tailscale network only with <code>tailscale serve --bg 4317</code>. Its address is shown by <code>tailscale serve status</code> (for example <code>https://studio.your-tailnet.ts.net</code>) and its token is in <code>~/.taskboard/token</code> on that machine. The machine sets its own name on its Settings page.
           </div>
-          <div className="field"><label>Name</label><input type="text" autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="e.g. studio, gpu-box" /></div>
-          <div className="field"><label>Address</label><input type="text" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://studio.your-tailnet.ts.net" /></div>
+          <div className="field"><label>Address</label><input type="text" autoFocus value={url} onChange={e => setUrl(e.target.value)} placeholder="https://studio.your-tailnet.ts.net" /></div>
           <div className="field"><label>Token</label><input type="text" value={token} onChange={e => setToken(e.target.value)} placeholder="contents of ~/.taskboard/token on that machine" /></div>
           {err && <div className="banner stopped">{err}</div>}
         </div>
-        <footer><span style={{ flex: 1 }} /><button className="btn" onClick={close}>Cancel</button><button className="btn primary" disabled={busy || !name || !url || !token} onClick={ok}>{busy ? 'Connecting…' : 'Connect'}</button></footer>
+        <footer><span style={{ flex: 1 }} /><button className="btn" onClick={close}>Cancel</button><button className="btn primary" disabled={busy || !url || !token} onClick={ok}>{busy ? 'Connecting…' : 'Connect'}</button></footer>
       </div>
     </div>
   );

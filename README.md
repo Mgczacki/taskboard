@@ -421,8 +421,11 @@ A move between windows never changes a task's groups. A new task goes after the 
   actions and terminals are forwarded to it.
 - **Task addresses:** each machine counts its own task numbers. `#12` is task 12 of this machine. `studio#12` is task 12 of
   the paired machine `studio`. The dashboard and `tb` write both forms. A number alone never selects a task of another
-  machine. `tb info` prints the address and the identity of each machine. The identity (`~/.taskboard/machine-id`) does
-  not change when a machine gets a new name. The machine part of an address also takes the first characters of the identity.
+  machine. `tb info` prints the address and the identity of each machine. Each machine sets its own name on its
+  Settings page, and every paired machine uses that name. Taskboard refuses a name that a paired machine already uses. No
+  service makes names unique in the whole network. When two machines still have one name, the address gets the start of
+  the identity, for example `studio-d93b#12`. The identity (`~/.taskboard/machine-id`) is unique and does not change with
+  the name. Group files keep the identity, not the name.
 - **Groups across machines:** one machine owns each group and keeps its file, order, manager and rules. Every paired machine shows the
   group with the name of its owner, for example `Release · Studio`. Two machines can each own a group named `Release`. A
   group can hold tasks of any machine that its owner is paired with. The dashboard sends a change to the owner, so the owner must be online.
