@@ -64,7 +64,7 @@ test('a sandbox server shows and decides a push to a local bare remote', { timeo
     const deniedPermit = await post('/api/permits', { reason: 'push', steps: [{ command: 'git push --force origin task-push' }] });
     assert.equal(deniedPermit.status, 400);
     assert.match(deniedPermit.data.error, /tb git push-request/);
-    assert.ok(deniedPermit.data.refusal);
+    assert.equal(deniedPermit.data.refused, true);
     const userHeaders = { 'content-type': 'application/json', origin: base };
     const decided = await post(`/api/git/pushes/${push.id}/decide`, { approve: true }, userHeaders);
     assert.equal(decided.status, 200, output);

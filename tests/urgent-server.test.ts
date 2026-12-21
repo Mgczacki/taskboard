@@ -164,10 +164,7 @@ test('urgent mode and Permissions approve eligible requests while protected acti
     // ---------- 6. the user turns it off: the limits apply again, and the audit log has each event ----------
     r = await post('/api/tasks/t1/urgent', { on: false, reason: 'done' }, user);
     assert.equal(r.data.off, true); assert.ok(!existsSync(record));
-    const ordinary = await post('/api/permits', { reason: 'Check the same script', steps: [{ command: 'bash run_judge.sh', cwd: w1 }] }, as('t1'));
-    assert.equal(ordinary.status, 400);
-    assert.match(ordinary.data.error, /cannot classify.*Urgent mode is off/);
-    assert.doesNotMatch(ordinary.data.error, /applies in urgent mode|protected Taskboard operation/);
+    // A script with a call that Taskboard cannot classify now waits for a person (tests/permits.test.ts, task 537).
     writeFileSync(join(w1, 'supervised.sh'), 'printf "ordinary run\\n"\n');
     const p3 = await post('/api/permits/supervised', { name: 'after', reason: 'After urgent mode ends', command: 'bash supervised.sh', cwd: w1, risk: 'Writes one test file.' }, as('t1'));
     assert.equal((await card(p3.data.permit.approvalId)).state, 'pending', 'a card waits again');

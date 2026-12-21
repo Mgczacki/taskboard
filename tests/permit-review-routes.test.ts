@@ -62,7 +62,7 @@ test('CLI and routes review exact settings and explain a conflicting directory',
     // A request from an attached worktree uses the CLI directory instead of the parent task folder.
     const suggested = await cli(['suggest', 'pwd', '--why', 'Read the attached worktree', '--env', `GH_CONFIG_DIR=${config}`, '--unset-env', 'GH_TOKEN']);
     assert.equal(suggested.code, 0, suggested.out + output);
-    assert.ok(suggested.out.includes(`resolved cwd: ${attached}`));
+    assert.ok(suggested.out.includes(`resolved cwd: ${attached}`), suggested.out);
     const p = await latest();
     assert.ok(p, suggested.out + output + JSON.stringify(await permits()));
     assert.equal(p.steps[0].cwd, attached);
@@ -107,6 +107,9 @@ test('CLI and routes review exact settings and explain a conflicting directory',
     assert.match(rejected.out, /cwd-overlaps-other-worktree/);
     assert.ok(rejected.out.includes(attached)); assert.match(rejected.out, /--cwd/);
     assert.equal((await cards()).length, cardCount);
+    const listed = await cli(['refusals', '--days', '1']);
+    assert.equal(listed.code, 0, listed.out);
+    assert.match(listed.out, /permit {2}cwd-overlaps-other-worktree {2}\(1 task\)/);
     assert.equal((await cards()).some(card => card.action === 'tool-refusal'), false);
     const logged = await (await fetch(base + '/api/refusals?days=1', { headers: { 'x-taskboard-token': token } })).json();
     assert.ok(logged.entries.some((e: any) => e.source === 'permit' && e.task === 't216' && e.rules.includes('cwd-overlaps-other-worktree')), JSON.stringify(logged));
