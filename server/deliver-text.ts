@@ -318,14 +318,39 @@ async function settled(io: DeliverIO, session: string, ms = 2500): Promise<strin
   }
   return last;
 }
+// Task 536: an agent can keep its old screen for a time after a resize and draw its box later. Observed on 2026-12-21
+// in Antigravity 1.6.1 (task 198, a long conversation, 68x27 to 200x50): the screen stayed the same, without the box,
+// for about 1.5 s, then the box came back. settled() saw two equal reads and returned at once, the box check found no
+// box, and Taskboard typed nothing. Every try did the same for 3 hours, so a task whose turn had ended got no message.
+// So when the box showed before the resize, Taskboard waits until it shows again, at most REDRAW_MS.
+// Task 539: this fix (commit 2b9c9f4) was released from its branch on 2026-12-21 06:53 UTC but was not merged to
+// master. The release of master at 15:31 UTC removed it, and task 198 again got no message. Test:
+// tests/resize-redraw.test.ts, with the real screens of task 198 in tests/fixtures/screens.
+export const REDRAW_MS = 6000;
+async function redrawn(io: DeliverIO, session: string, agent: PromptAgent): Promise<string> {
+  let screen = await settled(io, session);
+  for (let waited = 0; boxState(screen, agent) === 'no-box' && waited < REDRAW_MS; waited += 250) {
+    await io.wait(250);
+    screen = await io.capture(session);
+  }
+  return screen;
+}
 // Gives a small pane a usable size. Returns the function that gives a watched pane its size back. A pane that no
 // terminal shows keeps the new size: nobody sees it, and the next check of the queue reads the same screen.
-export async function usableSize(io: DeliverIO, session: string): Promise<() => Promise<void>> {
+export async function usableSize(io: DeliverIO, session: string, agent?: PromptAgent): Promise<() => Promise<void>> {
   const size = await io.size(session);
   if (!size || (size.cols >= MIN_COLS && size.rows >= MIN_ROWS)) return async () => {};
   const cols = Math.max(size.cols, USABLE_COLS), rows = Math.max(size.rows, USABLE_ROWS);
+  const boxBefore = !!agent && boxState(await io.capture(session), agent) !== 'no-box';
   await io.resize(session, cols, rows);
-  await settled(io, session);
+  if (boxBefore && boxState(await redrawn(io, session, agent!), agent!) === 'no-box') {
+    // Task 539: the box showed at the old size and not within REDRAW_MS at the new size. Give the pane its old size
+    // back and type there when the box shows again. A message that waits for ever is worse than a narrow box.
+    await io.resize(session, size.cols, size.rows);
+    await redrawn(io, session, agent!);
+    return async () => {};
+  }
+  if (!boxBefore) await settled(io, session);
   if (!size.clients) return async () => {};
   return async () => {
     // a viewer that changed the size in the meantime keeps its own size
@@ -852,7 +877,7 @@ export async function deliverText(t: Target, raw: string, io: DeliverIO = realIO
   // A pane in copy mode would take the keys as copy-mode commands. A person who reads older output keeps the view:
   // no key, no resize, and the message waits. Otherwise copy mode ends right before the first key (leaveCopyMode).
   if ((await readView(io, t.session)).reading) throw new NotTyped(readingReason(t.num), 'busy');
-  const restoreSize = await usableSize(io, t.session);
+  const restoreSize = await usableSize(io, t.session, agent);
   const release = io.hold(t.session);
   if (t.id) recovery.active.add(t.id);
   try {
