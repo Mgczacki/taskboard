@@ -1056,7 +1056,6 @@ switch (cmd) {
     } else { console.error('tb pending list | answer'); process.exit(1); }
     break;
   }
-  case 'suggest':
   case 'refusals': {
     const days = Number(flag('--days') || 7);
     const result = await call('GET', `/api/refusals?days=${Number.isFinite(days) ? days : 7}`);
@@ -1065,6 +1064,7 @@ switch (cmd) {
     for (const g of result.summary) console.log(`${String(g.count).padStart(5)}  ${g.source.padEnd(6)}  ${g.rule}  (${g.tasks} task${g.tasks === 1 ? '' : 's'})`);
     break;
   }
+  case 'suggest':
   case 'permit': {
     const action = args[0] === 'suggest' ? 'request' : rest[0];
     const env = Object.create(null);
