@@ -7,7 +7,7 @@
 import { appendFileSync, readFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { commandCalls, gitOperation, gitReadOnly, productionWrite, runsScript, runsShellScript, runsServerStop } from './script-command.mjs';
+import { commandCalls, commandStart, commandWords, gitOperation, gitReadOnly, gitWorkingTreeOnly, productionWrite, runsScript, runsShellScript, runsServerStop } from './script-command.mjs';
 
 let input = '';
 process.stdin.setEncoding('utf8');
@@ -66,8 +66,8 @@ for (const words of calls) {
   const match = bin === 'git' ? [p, git.sub, ' ' + git.args.join(' ')] : null;
   // `git branch --show-current` reads the branch name. Other branch forms can change refs.
   if ((!urgent || match?.[1] === 'push') && process.env.TASK_ID && process.env.TASK_ID !== 'controller' && match && gitWrite.test(match[1]) &&
-      !gitReadOnly(words))
-    ownText.push('local Git write rule. ' + (/^(?:merge|pull)$/.test(match[1]) ? 'to merge a base such as origin/main into your task branch without a rebase, run `tb git merge-from origin/main`. Otherwise, ' : '') + (attached.length
+      !gitReadOnly(words) && !gitWorkingTreeOnly(words))
+    ownText.push('local Git write rule. ' + (match[1] === 'add' ? '`tb git commit` stages every change itself, so run it without `git add`. ' : '') + (/^(?:merge|pull)$/.test(match[1]) ? 'to merge a base such as origin/main into your task branch without a rebase, run `tb git merge-from origin/main`. Otherwise, ' : '') + (attached.length
       ? `run \`tb git commit\`, \`tb git rebase\`, \`tb git merge-from\`, \`tb git repair\`, or \`tb git merge-request\` for Git writes. This task has attached worktrees: ${attached.map(s => s.name).join(', ')}. Select one with \`--worktree <name>\`. The main checkouts and other tasks' worktrees are outside this task's write scope`
       : process.env.TASK_WORKTREE
       ? 'run `tb git commit`, `tb git rebase`, `tb git merge-from`, `tb git repair`, or `tb git merge-request` for Git writes in a Taskboard task. To change another repository, run `tb scope request worktree --repo <main checkout> --base origin/<branch> --branch <new branch> --reason "<why>"` and then use `tb git commit --worktree <name>`'
@@ -138,7 +138,17 @@ function releaseRefusal(taskId, now = Date.now()) {
 const release = runsShellScript(cmd, 'release') || calls.some(w => runsScript(w, 'release'));
 const rollback = runsShellScript(cmd, 'rollback') || calls.some(w => runsScript(w, 'rollback'));
 // reasons that are complete without the text about stopping the server
-if (calls.some(w => w[0] === 'tb' && w[1] === 'git' && ['push-request', 'push-result'].includes(w[2])))
+// A push request or result may share the line with other commands (cd, | tail, 2>&1), which the rules above check on
+// their own. The tb program must be the installed one: `tb` on PATH or ~/.taskboard/bin/tb, and the line must not
+// change PATH or define a tb function or alias.
+const tbPushCalls = calls.filter(w => w[0] === 'tb' && w[1] === 'git' && ['push-request', 'push-result'].includes(w[2]));
+const installedTb = word => word === 'tb' || word === join(tbDir, 'bin', 'tb');
+const rawTbPush = commandWords(cmd).commands.flatMap(w => {
+  const i = w[0] === 'env' ? w.findIndex((x, j) => j > 0 && !x.startsWith('-') && !/^[A-Za-z_]\w*=/.test(x)) : commandStart(w);
+  return i >= 0 && /(?:^|\/)tb$/.test(w[i] || '') && w[i + 1] === 'git' && ['push-request', 'push-result'].includes(w[i + 2]) ? [w[i]] : [];
+});
+const tbRedefined = /(?:^|[\s;&|(])PATH\+?=|(?:^|[\s;&|(])(?:function\s+tb\b|tb\s*\(\s*\)|alias\s+tb=)/.test(cmd);
+if (tbPushCalls.length && (tbRedefined || rawTbPush.length !== tbPushCalls.length || !rawTbPush.every(installedTb)))
   ownText.push('command form rule. Run `tb git push-request …` or `tb git push-result …` alone on the command line, with no env, cd, variable or other command before or after it. This refusal is not a decision about the push. Do not ask the user about it. Run the command again in that form');
 if (process.env.TASK_ID && calls.some(w => w[0] === 'git' && gitOperation(w).sub === 'push'))
   ownText.push('Git push rule. Use `tb git push-request` for pushes. A force push gets its own approval card');
@@ -178,6 +188,11 @@ if (reasons.length || ownText.length) {
       'To stop a test server, kill it by the process id you started it with (for example `... & PID=$!` and later `kill $PID`), or run `pnpm stop` with that server\'s TASKBOARD_DIR set. ' +
       'Test servers must use their own TASKBOARD_PORT, TASKBOARD_DIR, TASKBOARD_VAULT and TASKBOARD_TMUX_SOCKET (see CLAUDE.md in the Taskboard repository).'] : [])].join(' ') +
       ` ${urgent ? 'Urgent mode is on. The rules listed above still apply.' : 'Urgent mode is off.'} Refused call: ${JSON.stringify(cmd)}. Only this call was refused. Continue authorized local work. Finish the report.\nYou may continue:\n- File reads.\n- Source edits within your scope.\n- Local tests.\n- Reports.\nDo not bypass a protected operation. A task cannot approve a card.`;
+  // One line for each denial, so that the user can review refused calls later (server/refusal-log.ts reads it).
+  try {
+    appendFileSync(join(tbDir, 'refusals.jsonl'), JSON.stringify({ at: new Date().toISOString(), source: 'guard', agent: agy ? 'antigravity' : process.env.TASK_AGENT || 'unknown',
+      task: process.env.TASK_ID || '', rules: [...ownText.map(r => r.split('.')[0]), ...(stops.length ? ['Taskboard server protection'] : [])], command: cmd.slice(0, 2000) }) + '\n');
+  } catch { /* the denial still applies */ }
   // agy: no output means "no decision" (the normal approval question follows); so we print only a denial
   process.stdout.write(JSON.stringify(agy ? { decision: 'deny', reason }
     : { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }));

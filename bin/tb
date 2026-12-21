@@ -218,6 +218,8 @@ const HELP = `tb — Taskboard command line
   tb suggest "program args" --why "reason" [--cwd PATH] [--env NAME=VALUE] [--unset-env NAME] [--risk "risk"] [--timeout 30] [--local-script]
   tb suggest --steps steps.json --why "reason" [--risk "risk"]
   tb permit result ID [--wait] | tb permit list
+  tb refusals [--days 7] [--json]    refused tool calls and permit requests: the guard, permit checks and the
+                                     agents' own checks, counted by rule (a task sees its own; the controller all)
   tb permit withdraw ID [--reason "text"]   cancel your own pending permit; nothing runs and its card closes
   tb permit approve ID [--user-request "the user's chat message"]   controller only
   tb approvals list [--json]         controller only: the open approval cards (merge, push, release, restart, scope,
@@ -1055,6 +1057,14 @@ switch (cmd) {
     break;
   }
   case 'suggest':
+  case 'refusals': {
+    const days = Number(flag('--days') || 7);
+    const result = await call('GET', `/api/refusals?days=${Number.isFinite(days) ? days : 7}`);
+    if (has('--json')) { console.log(JSON.stringify(result, null, 2)); break; }
+    console.log(`Refusals in the last ${result.days} days: ${result.entries.length}${result.entries.length >= 500 ? ' (the last 500 are listed)' : ''}.`);
+    for (const g of result.summary) console.log(`${String(g.count).padStart(5)}  ${g.source.padEnd(6)}  ${g.rule}  (${g.tasks} task${g.tasks === 1 ? '' : 's'})`);
+    break;
+  }
   case 'permit': {
     const action = args[0] === 'suggest' ? 'request' : rest[0];
     const env = Object.create(null);

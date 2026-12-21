@@ -7,6 +7,7 @@ import { statSync } from 'node:fs';
 import { lastRefusal } from './claude-refusal.ts';
 import { lastCodexRefusal, type CommandRefusal } from './command-refusal.ts';
 import * as permits from './permits.ts';
+import * as refusalLog from './refusal-log.ts';
 import * as pending from './pending.ts';
 import * as approvals from './approvals.ts';
 import * as agents from './agents.ts';
@@ -299,9 +300,35 @@ export function codexEvent(taskId: string, p: any) {
   lastCodexEvent.set(t.id, Date.now());
 }
 
+// Set by index.ts: turns a refused shell command into a permit card (the same as "Run as permit" on the refusal card).
+// The card follows the Permissions setting, or the user or the controller (on the user's words) decides it. Returns
+// the permit id, or undefined when no permit was made.
+const TB_LATER_IN_LINE = /(?:[;&|\n]|\$\(|\bthen|\bdo)\s*(?:\S*\/)?tb\s+(?:suggest|permit|git|scope|review|run|release-request|inbox|browser|proc)\b/;
+let refusalPermitter: ((t: Task, refusal: CommandRefusal, source: string) => string | undefined) | undefined;
+export const setRefusalPermitter = (fn: typeof refusalPermitter) => { refusalPermitter = fn; };
 export function recordCommandRefusal(t: Task, refusal: CommandRefusal, source: string) {
   if (t.role === 'controller' || !refusal.command || !refusal.id) return;
   const canPermit = permits.canPermitRefusal(t, refusal);
+  // A command that Taskboard can run as a permit does not wait for a dismiss on the dashboard: it becomes a permit card
+  // at once, so a task does not stop on a refusal while the user is away.
+  if (canPermit && !approvals.hasRefusal(t.id, refusal.id) && !permits.all().some(p => p.refusalId === refusal.id)) {
+    let permitId: string | undefined;
+    try { permitId = refusalPermitter?.(t, refusal, source); } catch (e) { console.error('could not turn a refused command into a permit', e); }
+    refusalLog.record({ source: 'agent', agent: t.agent, task: t.id, rules: [source], command: refusal.command, reason: refusal.reason, outcome: permitId ? `permit ${permitId}` : 'card' });
+    if (permitId) {
+      try { docs.uploadSystem(t.id, `refusal-${refusal.id.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}.md`, `# Refused command sent as a permit\n\n${source} refused this command: \`${refusal.command.slice(0, 500)}\`\n\nTaskboard asked for permit ${permitId} to run it. The Permissions setting or the user decides it. Read the result with \`tb permit result ${permitId} --wait\`. Do not run the command another way.\n`); }
+      catch (e) { console.error('could not send the permit notice', e); }
+      return;
+    }
+  } else if (!approvals.hasRefusal(t.id, refusal.id)) {
+    refusalLog.record({ source: 'agent', agent: t.agent, task: t.id, rules: [source], command: refusal.command, reason: refusal.reason, outcome: 'card' });
+    // The allow rules of the task settings (Bash(tb suggest:*), Bash(tb permit run-request:*) and others) match only a
+    // command that starts the line. `D=...; tb permit run-request ...` went to the auto mode check (task 12, 2026-12-19).
+    if (TB_LATER_IN_LINE.test(refusal.command) && !/^\s*(?:\S*\/)?tb\s/.test(refusal.command)) {
+      try { docs.uploadSystem(t.id, `refusal-${refusal.id.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}.md`, `# Run the tb command alone\n\n${source} refused a line that runs a tb command after other commands. The task settings allow tb suggest, tb permit and similar commands only when the command starts the line. Run the tb command alone, with literal paths and no cd or variable before it.\n`); }
+      catch (e) { console.error('could not send the tb hint', e); }
+    }
+  }
   const next = refusal.toolName && refusal.toolName !== 'Bash'
     ? `Taskboard refused ${refusal.toolName}. A shell permit cannot run it. Do not retry this tool call. Continue authorized local work and finish the report. Report the missing step to the user.`
     : 'Only this call was refused. Continue authorized local work and finish the report. Use tb suggest for a reviewed command. Use --local-script for a Node report that writes only your outbox. Do not bypass a protected operation.';
