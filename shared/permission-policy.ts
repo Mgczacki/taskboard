@@ -41,7 +41,9 @@ export function permissionType(card: { action: string; payload?: unknown }): str
 }
 export function cardNeedsManual(card: { action: string; payload?: unknown }): boolean {
   if (!known(permissionType(card))) return true;
-  const payload = card.payload as { stage?: string; managerArchive?: boolean; managerRelease?: unknown } | undefined;
+  const payload = card.payload as { stage?: string; managerArchive?: boolean; managerRelease?: unknown; manual?: string } | undefined;
+  // a permit whose script has a process call that Taskboard could not classify (server/permits.ts manualReason)
+  if ((card.action === 'permit' || card.action === 'external') && payload?.manual) return true;
   if (card.action === 'kill' && payload?.managerArchive) return true;
   // a release that a group manager requested: only the user decides it on the dashboard (server/manager-release.ts)
   if (card.action === 'release' && payload?.managerRelease) return true;

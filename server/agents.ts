@@ -793,7 +793,7 @@ export function codexWritableArgs(dirs: string[], resume: boolean, platform = pr
 export function baseEnv(t: Task): Record<string, string> {
   const env: Record<string, string> = {
     TB_ACCOUNT_ID: t.account || accounts.defaultFor(t.agent).id,
-    TASK_ID: t.id, TASK_DIR: store.taskDir(t.id), TASK_NUM: String(t.num),
+    TASK_ID: t.id, TASK_DIR: store.taskDir(t.id), TASK_NUM: String(t.num), TASK_AGENT: t.agent,
     ...(t.worktree ? { TASK_WORKTREE: t.cwd } : {}),
     TASK_ATTACHED_WORKTREES: JSON.stringify(worktreeScopes(t).map(s => ({ name: s.name, path: realpathSync(s.path) }))),
     TB_URL: URL_BASE, TB_TOKEN_FILE: t.id === 'controller' ? TOKEN_FILE : taskToken.fileFor(t.id), TASKBOARD_VAULT: VAULT,

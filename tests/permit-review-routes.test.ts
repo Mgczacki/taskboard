@@ -62,7 +62,7 @@ test('CLI and routes review exact settings and explain a conflicting directory',
     // A request from an attached worktree uses the CLI directory instead of the parent task folder.
     const suggested = await cli(['suggest', 'pwd', '--why', 'Read the attached worktree', '--env', `GH_CONFIG_DIR=${config}`, '--unset-env', 'GH_TOKEN']);
     assert.equal(suggested.code, 0, suggested.out + output);
-    assert.ok(suggested.out.includes(`resolved cwd: ${attached}`));
+    assert.ok(suggested.out.includes(`resolved cwd: ${attached}`), suggested.out);
     const p = await latest();
     assert.ok(p, suggested.out + output + JSON.stringify(await permits()));
     assert.equal(p.steps[0].cwd, attached);
@@ -98,19 +98,21 @@ test('CLI and routes review exact settings and explain a conflicting directory',
     const withdrawn = await cli(['permit', 'withdraw', localPermit.id, '--reason', 'The local test only checks the request']);
     assert.equal(withdrawn.code, 0, withdrawn.out);
 
-    // A rejected parent directory makes a card with a correction and no execution button.
+    // A rejected parent directory answers the task with a correction. It makes no card for the user and does not
+    // set the task to "needs you": the task corrects the request itself (task 537).
+    const cardCount = (await cards()).length;
     const rejected = await cli(['suggest', 'pwd', '--why', 'Inspect the parent', '--cwd', parent]);
     assert.equal(rejected.code, 1);
     assert.ok(rejected.out.includes(parent)); assert.ok(rejected.out.includes(other));
     assert.match(rejected.out, /cwd-overlaps-other-worktree/);
     assert.ok(rejected.out.includes(attached)); assert.match(rejected.out, /--cwd/);
-    const refusal = (await cards()).find(card => card.payload?.diagnostic);
-    assert.ok(refusal);
-    assert.equal(refusal.payload.canPermit, false);
-    assert.equal(refusal.payload.diagnostic.conflictingTask, 'the worktree of task #217');
-    assert.equal((await post(`/api/refusals/${refusal.id}/permit`, {}, userHeaders)).status, 400);
-    const controllerCards = await (await fetch(base + '/api/controller/approvals', { headers: controllerHeaders })).json();
-    assert.equal(controllerCards.cards.find((c: any) => c.id === refusal.id).controllerMayApprove, false);
+    assert.equal((await cards()).length, cardCount);
+    const listed = await cli(['refusals', '--days', '1']);
+    assert.equal(listed.code, 0, listed.out);
+    assert.match(listed.out, /permit {2}cwd-overlaps-other-worktree {2}\(1 task\)/);
+    assert.equal((await cards()).some(card => card.action === 'tool-refusal'), false);
+    const logged = await (await fetch(base + '/api/refusals?days=1', { headers: { 'x-taskboard-token': token } })).json();
+    assert.ok(logged.entries.some((e: any) => e.source === 'permit' && e.task === 't216' && e.rules.includes('cwd-overlaps-other-worktree')), JSON.stringify(logged));
 
     // Vault-root tasks can request permits, including from the vault itself.
     const vaultRequest = await cli(['suggest', 'pwd', '--why', 'Inspect the vault'], vault);
@@ -132,14 +134,11 @@ test('CLI and routes review exact settings and explain a conflicting directory',
     ]) {
       const result = await post('/api/permits', body);
       assert.equal(result.status, 400);
-      assert.ok(result.data.refusal, JSON.stringify(result.data));
-      const card = (await cards()).find(item => item.id === result.data.refusal);
-      assert.equal(card.payload.canPermit, false);
-      assert.equal(card.payload.permitValidation, true);
-      assert.equal((await post(`/api/refusals/${card.id}/permit`, {}, userHeaders)).status, 400);
+      assert.equal(result.data.refused, true, JSON.stringify(result.data));
+      assert.ok(result.data.error);
+      assert.equal((await cards()).some(card => card.action === 'tool-refusal'), false);
       const task = (await (await fetch(base + '/api/tasks')).json()).find((item: any) => item.id === 't216');
-      assert.equal(task.status, 'needs-you');
-      assert.match(task.ask, /Refused: correct the permit request/);
+      assert.notEqual(task.status, 'needs-you');
     }
 
     // A new task warns before waiting for approval. No agent starts in this test.
@@ -244,14 +243,14 @@ test('CLI and routes review exact settings and explain a conflicting directory',
     assert.equal(runDirectory.status, 400);
     assert.ok(runDirectory.data.diagnostic, JSON.stringify(runDirectory.data));
     assert.equal(runDirectory.data.diagnostic.rule, 'cwd-overlaps-other-worktree');
-    assert.ok(runDirectory.data.refusal);
+    assert.ok(runDirectory.data.refused);
     const protectedRun = await post('/api/permits/supervised', { ...runBody, cwd: alias });
     assert.equal(protectedRun.status, 400);
     assert.equal(protectedRun.data.diagnostic.protectedPath, join(vault, 'tasks'));
-    assert.ok(protectedRun.data.refusal);
+    assert.ok(protectedRun.data.refused);
     const malformedRun = await post('/api/permits/supervised', { ...runBody, command: 'echo first; echo second' });
     assert.equal(malformedRun.status, 400);
-    assert.ok(malformedRun.data.refusal);
+    assert.ok(malformedRun.data.refused);
   } finally {
     await resources.stop();
     rmSync(root, { recursive: true, force: true });

@@ -73,7 +73,17 @@ export function commandWords(source) {
   let i = 0, hasInputOperator = false;
   function scan(end = '') {
     let words = [], word = '', active = false, quote = '', receivesInput = false;
+    // Each value that this part of the script assigns to a variable. A variable is dynamic when one assignment is not
+    // literal text (an expansion, a loop, read, +=). References resolve after the scan, so an assignment after the use
+    // (for example in a loop body) also counts.
     const variables = new Map();
+    const references = [];
+    const assignValue = (name, value) => {
+      const v = variables.get(name) || { values: [], dynamic: false };
+      if (value.some(w => /[$`]/.test(w))) v.dynamic = true; else v.values.push(value);
+      variables.set(name, v);
+    };
+    const markDynamic = name => { if (/^[A-Za-z_]\w*$/.test(name || '')) assignValue(name, ['$']); };
     let arrayName = '';
     const flushWord = () => { if (active) words.push(word); word = ''; active = false; };
     const flushCommand = () => {
@@ -81,18 +91,43 @@ export function commandWords(source) {
       if (words.length) {
         commands.push(words);
         if (receivesInput) inputCommands.push({ words });
-        // Keep the unknown call. Also check a command name that the script assigns directly.
-        const assign = words.length === 1 && words[0].match(/^([A-Za-z_]\w*)=(.*)$/);
-        if (arrayName) variables.set(arrayName, words);
-        else if (assign) variables.set(assign[1], [assign[2]]);
+        const assign = words.length === 1 && words[0].match(/^([A-Za-z_]\w*)(\+?)=(.*)$/);
+        if (arrayName) assignValue(arrayName, words);
+        else if (assign) { if (assign[2]) markDynamic(assign[1]); else assignValue(assign[1], [assign[3]]); }
+        else if (['export', 'readonly', 'declare', 'typeset', 'local'].includes(words[0])) {
+          for (const w of words.slice(1)) {
+            const a = w.match(/^([A-Za-z_]\w*)(\+?)=(.*)$/);
+            if (a) { if (a[2]) markDynamic(a[1]); else assignValue(a[1], [a[3]]); }
+          }
+        } else if (['for', 'select'].includes(words[0])) markDynamic(words[1]);
+        else if (['read', 'mapfile', 'readarray'].includes(words[0])) words.slice(1).filter(w => !w.startsWith('-')).forEach(markDynamic);
+        else if (words[0] === 'getopts') markDynamic(words[2]);
+        else if (words[0] === 'printf' && words[1] === '-v') markDynamic(words[2]);
+        // A command name in a variable: resolved after the scan (see resolveReferences)
         const start = commandStart(words);
         const ref = words[start]?.match(/^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)(\[@\])?\})$/);
-        const value = ref && variables.get(ref[1] || ref[2]);
-        if (value?.[0] && !/[$`]/.test(value[0]))
-          commands.push([...(ref[3] ? value : [value[0]]), ...words.slice(start + 1)]);
+        if (ref) references.push({ words, start, name: ref[1] || ref[2], array: !!ref[3] });
       }
       words = []; receivesInput = false; arrayName = '';
     };
+    // Replace each `$NAME args` call by one call for each literal value of NAME. An unquoted value splits at white
+    // space, as the shell does. A variable that is not assigned here or has a dynamic value keeps the unknown name.
+    const resolveReferences = () => {
+      for (const r of references) {
+        const v = variables.get(r.name);
+        if (!v || v.dynamic || !v.values.length) continue;
+        const variants = v.values.map(value => words0(r.array ? value : value.flatMap(w => w.split(/\s+/))));
+        const usable = variants.filter(x => x.length).map(x => [...r.words.slice(0, r.start), ...x, ...r.words.slice(r.start + 1)]);
+        if (!usable.length) continue;
+        const index = commands.indexOf(r.words);
+        if (index !== -1) { commands[index] = usable[0]; commands.push(...usable.slice(1)); }
+        for (const input of inputCommands.filter(x => x.words === r.words)) {
+          input.words = usable[0];
+          for (const other of usable.slice(1)) inputCommands.push({ ...input, words: other });
+        }
+      }
+    };
+    const words0 = list => list.filter(w => w !== '');
     while (i < source.length) {
       const c = source[i++];
       if (!quote && end && c === end) break;
@@ -104,6 +139,14 @@ export function commandWords(source) {
         const next = source[i++];
         if (next !== '\n') { word += next; active = true; }
         continue;
+      }
+      // $(( ... )) is arithmetic, not a command. Its text can still hold a command substitution.
+      if (c === '$' && source[i] === '(' && source[i + 1] === '(') {
+        const close = arithmeticEnd(source, i);
+        if (close !== -1) {
+          commands.push(...heredocExpansions(source.slice(i + 2, close - 1)));
+          i = close + 1; word += '0'; active = true; continue;
+        }
       }
       if (c === '$' && source[i] === '(') {
         i++; scan(')'); word += '$()'; active = true; continue;
@@ -167,9 +210,24 @@ export function commandWords(source) {
       word += c; active = true;
     }
     flushCommand();
+    resolveReferences();
   }
   scan();
   return { commands, hasInputOperator, inputCommands };
+}
+
+// The index of the second ) that closes the $(( that starts at source[open] (the first open parenthesis), or -1
+function arithmeticEnd(source, open) {
+  let depth = 0;
+  for (let j = open; j < source.length; j++) {
+    const c = source[j];
+    if (c === '\\') { j++; continue; }
+    if (c === "'" || c === '"') { const k = source.indexOf(c, j + 1); if (k === -1) return -1; j = k; continue; }
+    if (c === '(') depth++;
+    if (c === ')' && --depth === 0) return source[j - 1] === ')' && j - 1 > open + 1 ? j : -1;
+    if (c === '\n' && depth <= 2) return -1;
+  }
+  return -1;
 }
 
 function heredocExpansions(source) {
@@ -196,7 +254,7 @@ function heredocExpansions(source) {
 }
 
 const executableName = word => (word || '').split('/').pop();
-function commandStart(words) {
+export function commandStart(words) {
   let i = 0;
   while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i] || '') || /^(?:if|then|do|else|elif|while|until|!|time|command|exec)$/.test(words[i] || '')) {
     const prefix = words[i++];
@@ -425,8 +483,20 @@ export function gitOperation(words) {
   return { sub: words[i], args: words.slice(i + 1) };
 }
 
+// The words of a call without its output redirects: commandWords keeps `>` and its target (and a file descriptor
+// such as the 2 of `2>/dev/null`) as words, and they are not Git options.
+export function withoutRedirects(words) {
+  const out = [];
+  for (let i = 0; i < words.length; i++) {
+    if (words[i] === '>') { i++; continue; }
+    if (/^\d$/.test(words[i]) && words[i + 1] === '>') continue;
+    out.push(words[i]);
+  }
+  return out;
+}
+
 export function gitReadOnly(words) {
-  const { sub, args } = gitOperation(words);
+  const { sub, args } = gitOperation(withoutRedirects(words));
   if (sub === 'stash') return ['list', 'show'].includes(args[0]);
   if (sub === 'worktree') return args[0] === 'list';
   if (!['branch', 'tag'].includes(sub)) return false;
@@ -441,6 +511,18 @@ export function gitReadOnly(words) {
     if (arg.startsWith('-') || !patterns) return false;
   }
   return true;
+}
+
+// `git checkout [--ours|--theirs] -- <paths>` changes only files in the working tree, never a ref or the index of
+// a merge in progress. The agent's own permission check still reviews it. (git add stays with the Git write rule:
+// tb git commit stages every change itself, and a raw git add can mark a conflict as resolved.)
+export function gitWorkingTreeOnly(words) {
+  const { sub, args } = gitOperation(withoutRedirects(words));
+  if (sub === 'checkout') {
+    const dash = args.indexOf('--');
+    return dash !== -1 && dash < args.length - 1 && args.slice(0, dash).every(a => ['--ours', '--theirs', '-q', '--quiet'].includes(a));
+  }
+  return false;
 }
 
 export function pathArguments(words) {
