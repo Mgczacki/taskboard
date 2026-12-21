@@ -31,7 +31,10 @@ export function lastCodexRefusal(path: string, since: number): CommandRefusal | 
     }
     if (!['function_call_output', 'custom_tool_call_output'].includes(p.type) || !p.call_id || !calls.has(p.call_id)) continue;
     const output = String(p.output || p.content || '');
-    const match = output.match(/(?:rejected by (?:auto.review|the sandbox)|sandbox (?:denied|blocked)|Command blocked by (?:PreToolUse|the sandbox)|permission (?:denied|refused))[^\n]{0,240}/i);
+    // Only a rejection by Codex itself, at the start of the tool output. Not matched (they made cards that only waited
+    // for a dismiss, 2026-12-14 to 12-21): Taskboard's own guard ("Command blocked by PreToolUse hook"), which the task
+    // corrects itself, "Permission denied" from an ordinary command, and words of the agent that a tool echoed.
+    const match = output.slice(0, 400).match(/(?:rejected by (?:auto.review|the sandbox|the user's? approval policy)|approval (?:was )?(?:denied|rejected)|Command blocked by the sandbox)[^\n]{0,240}/i);
     if (match) found = { id: p.call_id, ...calls.get(p.call_id)!, reason: match[0].slice(0, 240) };
   }
   return found;

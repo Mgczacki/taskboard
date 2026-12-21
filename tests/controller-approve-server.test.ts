@@ -216,12 +216,12 @@ test('the controller approves dashboard cards only on the user\'s request in its
     assert.match(forced.out, /FORCE PUSH: Yes/, 'tb approve prints the card text first');
     assert.equal(git(main, 'ls-remote', 'origin', 'refs/heads/task/t3').split(/\s/)[0], h3b);
 
-    // ---------- 6. a refused tool call stays user only ----------
+    // ---------- 6. a refused permit request answers the task and makes no card (task 537) ----------
     const refused = await post('/api/permits', { reason: 'push', steps: [{ command: 'git push origin master --force' }] }, as('t1'));
     assert.equal(refused.status, 400);
-    userSays(`approve ${refused.data.refusal}`);
-    r = await approve(refused.data.refusal, `approve ${refused.data.refusal}`);
-    assert.equal(r.status, 403); assert.match(r.data.error, /refused tool call/);
+    assert.equal(refused.data.refused, true);
+    assert.match(refused.data.error, /push request/);
+    assert.equal(refused.data.refusal, undefined);
 
     // ---------- 7. a scope request ----------
     const scope = await post('/api/scope/request', { kind: 'read', path: join(root, 'reference'), reason: 'Read the reference' }, as('plain'));

@@ -65,6 +65,7 @@ import * as push from './push.ts';
 import * as pullRequest from './pull-request.ts';
 import * as prMerge from './pr-merge.ts';
 import * as restart from './restart.ts';
+import * as refusalLog from './refusal-log.ts';
 import * as permits from './permits.ts';
 import * as taskProcs from './task-procs.ts';
 import { archivedResult, cardsToCloseOnArchive, clock, permitCardClose, quickLine, statusAfterCards } from './card-close.ts';
@@ -855,18 +856,19 @@ function refusePermitValidation(res: express.Response, task: store.Task, error: 
   // Invalid input can contain secrets. Store the error without the submitted command or settings.
   const message = permits.redactOutput(urgent.active(task.id) ? `Permit validation applies in urgent mode. ${error.message}` : error.message);
   const correction = error.diagnostic?.correction || 'Correct this request using the error above. Continue authorized local work and finish the report.';
-  const card = approvals.request({ actor: task.id, action: 'tool-refusal', summary: 'review a refused permit',
-    detail: message, payload: { canPermit: false, reason: message, permitValidation: true, diagnostic: error.diagnostic, correction } }, async () => correction);
-  store.update(task.id, { status: 'needs-you', ask: 'Refused: correct the permit request.', statusSource: message });
-  res.status(400).json({ error: message, diagnostic: error.diagnostic, refusal: card.id });
+  // The task can correct the request itself: the answer holds the error and the correction. A card here only waited for
+  // the user to dismiss it, and the status "needs you" stopped tasks while the user was away (2026-12, task 537).
+  refusalLog.record({ source: 'permit', agent: task.agent, task: task.id, rules: [error.diagnostic?.rule || 'permit validation'], reason: message, outcome: 'answer to the task' });
+  res.status(400).json({ error: message, diagnostic: error.diagnostic, correction, refused: true });
   return true;
 }
-function createPermit(task: store.Task, reason: string, steps: permits.StepInput[], refusalId?: string, statedRisk = '', externalAction?: { action: 'deploy' | 'catalog-release'; covers: Record<string, string>; target: string }) {
+function createPermit(task: store.Task, reason: string, steps: permits.StepInput[], refusalId?: string, statedRisk = '', externalAction?: { action: 'deploy' | 'catalog-release'; covers: Record<string, string>; target: string }, manual?: string) {
     const actor = task.id;
     const p = permits.request(task, reason, steps, refusalId, statedRisk, !!externalAction);
+    if (manual && !p.steps[0].unclassified) p.steps[0].unclassified = manual;
     const card = approvals.request({ actor, action: externalAction ? 'external' : 'permit', summary: externalAction ? `${externalAction.action} ${externalAction.target}` : `run ${p.steps.length} approved step${p.steps.length === 1 ? '' : 's'}`,
-      detail: `Task: #${task.num} ${task.title}\nReason: ${p.reason}\n${p.steps.map((s, i) => `${i + 1}. ${s.command}\n   ${s.cwd} · ${s.timeoutSeconds} s · Network: ${s.network ? 'Yes' : 'No'}\n${permits.settingsDetail(s)}`).join('\n')}\nSHA-256: ${p.stepHash}\n${p.expiresAt ? `Expires: ${p.expiresAt}` : ''}`,
-      payload: { permitId: p.id }, ...(p.expiresAt ? { validUntil: p.expiresAt } : {}), ...(externalAction ? { target: externalAction.target, covers: externalAction.covers } : {}) }, async decider => {
+      detail: `Task: #${task.num} ${task.title}\nReason: ${p.reason}\n${permits.manualReason(p) ? `Needs a person: ${permits.manualReason(p)}\n` : ''}${p.steps.map((s, i) => `${i + 1}. ${s.command}\n   ${s.cwd} · ${s.timeoutSeconds} s · Network: ${s.network ? 'Yes' : 'No'}\n${permits.settingsDetail(s)}`).join('\n')}\nSHA-256: ${p.stepHash}\n${p.expiresAt ? `Expires: ${p.expiresAt}` : ''}`,
+      payload: { permitId: p.id, ...(permits.manualReason(p) ? { manual: permits.manualReason(p) } : {}) }, ...(p.expiresAt ? { validUntil: p.expiresAt } : {}), ...(externalAction ? { target: externalAction.target, covers: externalAction.covers } : {}) }, async decider => {
         const result = await permits.run(p, task, decider.by, p.decisionComment || '');
         if (result.state !== 'succeeded') throw new Error(result.error || result.state);
         return `Permit ${p.id} succeeded.`;
@@ -915,9 +917,8 @@ app.post('/api/permits', (req, res) => {
       }
       const message = 'This push needs a push request: run tb git push-request. Force pushes, deletions, and tags cannot use this command.';
       const command = permits.redactOutput(steps[0].command);
-      const card = approvals.request({ actor, action: 'tool-refusal', summary: 'review a refused push command', detail: `${command}\n${message}`, payload: { command, canPermit: false } }, async () => message);
-      store.update(actor, { status: 'needs-you', ask: `Refused: ${command}`, statusSource: message });
-      return res.status(400).json({ error: message, refusal: card.id });
+      refusalLog.record({ source: 'permit', agent: task.agent, task: actor, rules: ['push command form'], command, reason: message, outcome: 'answer to the task' });
+      return res.status(400).json({ error: message, refused: true });
     }
     if (!steps[0].localScript && runsScript(argv, 'release')) {
       const i = argv.indexOf('--ref');
@@ -936,9 +937,8 @@ app.post('/api/permits', (req, res) => {
     if (/task Git commands|release or rollback|restart of Taskboard|GitHub write/.test(message)) {
       const command = permits.redactOutput(steps?.map(s => s.command).join('\n') || '');
       const help = /restart/.test(message) ? 'Only the user restarts Taskboard, from the dashboard or a terminal.' : /release|rollback/.test(message) ? 'Use tb release-request for a release. Rollback needs a user action.' : task.worktree || task.scopes?.some(x => x.kind === 'worktree') ? 'Use tb git commit, tb git rebase, tb git repair, tb git merge-request, or tb git push-request. For another repository, run tb scope request worktree.' : `Use the tb git commands in a worktree. ${scopeHintText}`;
-      const card = approvals.request({ actor, action: 'tool-refusal', summary: 'review a refused command', detail: `${command}\n${help}`, payload: { command, canPermit: false } }, async () => help);
-      store.update(actor, { status: 'needs-you', ask: `Refused: ${command}`, statusSource: help });
-      return res.status(400).json({ error: `${message} ${help}`, refusal: card.id });
+      refusalLog.record({ source: 'permit', agent: task.agent, task: actor, rules: ['protected operation'], command, reason: `${message} ${help}`, outcome: 'answer to the task' });
+      return res.status(400).json({ error: `${message} ${help}`, refused: true });
     }
     if (!refusePermitValidation(res, task, e)) fail(res, e);
   }
@@ -951,7 +951,7 @@ app.post('/api/permits/supervised', (req, res) => {
     const step = p.steps[0];
     const card = approvals.request({ actor: task.id, action: 'permit', summary: `start approved run ${p.supervised!.name}`,
       detail: `Task: #${task.num} ${task.title}\nOwner: ${task.id}\nReason: ${p.reason}\nRisk: ${p.statedRisk || p.riskFlags.join(', ')}\nCommand: ${step.command}\n${permits.settingsDetail(step)}\nScript SHA-256: ${step.scriptHash}\nFolder: ${step.cwd}\nNetwork: ${step.network ? 'Yes' : 'No'}\nExpires: ${p.expiresAt}`,
-      payload: { permitId: p.id }, validUntil: p.expiresAt }, async decider => {
+      payload: { permitId: p.id, ...(permits.manualReason(p) ? { manual: permits.manualReason(p) } : {}) }, validUntil: p.expiresAt }, async decider => {
         if (!['user', 'urgent', 'permissions', 'manager'].includes(decider.by)) throw new Error('This supervised run has no valid approval.');
         const result = await permits.runSupervised(p, task, undefined, agents.baseEnv(task));
         if (result.state !== 'running') throw new Error(result.error || result.state);
@@ -965,6 +965,14 @@ app.post('/api/permits/supervised', (req, res) => {
     if (!refusePermitValidation(res, task, e)) fail(res, e);
   }
 });
+// A shell command that the agent's own permission check refused becomes a permit card at once (events.ts). The agent
+// refused it, so a command that names credentials, keys or production needs a person: the Permissions setting skips it.
+const SENSITIVE_REFUSAL = /keychain|credential|secret|password|token|\.ssh\b|\.aws\/|\.config\/(?:gcloud|gh)\b|(?:^|[^a-z])prod(?:uction)?(?:[^a-z]|$)/i;
+events.setRefusalPermitter((t, refusal, source) => {
+  const manual = SENSITIVE_REFUSAL.test(`${refusal.command} ${refusal.cwd || ''}`) ? `${source} refused this command, and it names credentials or production. A person decides this permit.` : undefined;
+  const p = createPermit(t, `Run the command refused by ${source}: ${refusal.reason}`.slice(0, 1000), [{ command: refusal.command, cwd: refusal.cwd || t.cwd }], refusal.id, '', undefined, manual);
+  return p.id;
+});
 app.post('/api/refusals/:id/permit', (req, res) => {
   if (!req.get('origin') || req.get('x-tb-actor')) return res.status(403).json({ error: 'Use the dashboard.' });
   const card = approvals.get(req.params.id);
@@ -977,6 +985,14 @@ app.post('/api/refusals/:id/permit', (req, res) => {
     approvals.close(card.id, 'expired', `Use permit ${p.id} for this command.`);
     res.status(202).json({ permit: p });
   } catch (e) { if (!refusePermitValidation(res, t, e)) fail(res, e); }
+});
+// Refused tool calls and permit requests of the last days (server/refusal-log.ts): `tb refusals [--days N]`
+app.get('/api/refusals', (req, res) => {
+  if (!req.get('referer')?.startsWith(URL_BASE + '/') && !tokenOk(req)) return res.status(403).end();
+  const days = Math.min(90, Math.max(1, Number(req.query.days) || 7));
+  const actor = req.get('x-tb-actor');
+  const entries = refusalLog.read(Date.now() - days * 86400_000).filter(e => !actor || actor === 'controller' || e.task === actor);
+  res.json({ days, summary: refusalLog.summary(entries), entries: entries.slice(-500) });
 });
 app.get('/api/permits', (req, res) => {
   if (!req.get('referer')?.startsWith(URL_BASE + '/') && !tokenOk(req)) return res.status(403).end();
