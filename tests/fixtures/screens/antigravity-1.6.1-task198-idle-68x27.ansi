@@ -1,0 +1,27 @@
+
+  [1mOther Updates[0m
+
+  • [1mUnrigged GLB rule (observed):[0m Recorded permanently. Commit
+  [94m444167abb[39m already removed the non-T-pose rule for unrigged GLBs
+  while keeping framing and occlusion checks.
+  • [94mreg-852b8490[1m[39m [0m[94mEvalGate[1m[39m correction and [0m[94m#532[1m[39m (observed):[0m Updated
+  ~/AgentVault/tasks/manager-198/outbox/v11-6-mp-perf-softgl-stag
+  e-ab-2026-12-21.md to separate recorded [94mEVAL_BUDGET_EXCEEDED[39m
+  timeouts from the [94mFROZEN_LOOP[39m ([94mmajor[39m, [94moutcome="page"[39m) triggers
+  that kept [94mmp-3d-02[39m Rounds 3 and 4 actionable in [94mEvalGate[39m. [94m#532[39m
+  kept [94mFROZEN_LOOP[39m unchanged and implemented report-only per-call
+  timing ([94mTwoClientResult.call_timings[39m, [94m31/31[39m v11.6 tests pass)
+  behind [94mFLASH_SUPER_SEKAI_V11_6[39m, with its wider related test
+  suite running before a local commit.
+  • [1mRelease holds (observed):[0m Both [94m#532[39m and [94m#535[39m PRs stay on hold.
+  No Production deploy and no merge to [94mmain[39m.
+
+  [1mNext Action[0m
+
+  I am waiting for [94m#532[39m to finish its related test suite and
+  report its local commit for [94mTwoClientResult.call_timings[39m.
+
+[90m────────────────────────────────────────────────────────────────────
+[94m>[39m
+[90m────────────────────────────────────────────────────────────────────
+? for shortcuts[39m                            [33mauto[2m[39m · Gemini Neon · high
