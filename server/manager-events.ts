@@ -6,6 +6,7 @@ import { TB_DIR } from './config.ts';
 import * as store from './store.ts';
 import * as groups from './groups.ts';
 import * as messageQueue from './message-queue.ts';
+import * as mutedNotices from './muted-notices.ts';
 import * as managerGuide from './manager-guide.ts';
 import { PRESETS, presetOf } from './manager-role.ts';
 import * as machines from './machines.ts';
@@ -232,7 +233,9 @@ export function start() {
       if (warned.has(g.id)) continue;
       warned.add(g.id);
       const controller = store.get('controller');
-      if (controller) void messageQueue.send(controller, `Manager #${store.get(g.manager || '')?.num || g.manager} of ${g.name} has ${h.pending} events pending and has not updated for 30 minutes. Read tb board "${g.name}".`, { from: 'taskboard', kind: 'message' });
+      const text = `Manager #${store.get(g.manager || '')?.num || g.manager} of ${g.name} has ${h.pending} events pending and has not updated for 30 minutes. Read tb board "${g.name}".`;
+      if (mutedNotices.mute({ kind: 'manager heartbeat', task: g.manager, num: store.get(g.manager || '')?.num, text })) continue;
+      if (controller) void messageQueue.send(controller, text, { from: 'taskboard', kind: 'message' });
     }
   }, 60_000).unref();
 }

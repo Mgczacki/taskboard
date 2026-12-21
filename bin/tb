@@ -233,6 +233,7 @@ const HELP = `tb — Taskboard command line
   tb permit result ID [--wait] | tb permit list
   tb refusals [--days 7] [--json]    refused tool calls and permit requests: the guard, permit checks and the
                                      agents' own checks, counted by rule (a task sees its own; the controller all)
+  tb input "<the user's whole message>"   controller only: type the user's text (input <task> <text>) into the task
   tb permit withdraw ID [--reason "text"]   cancel your own pending permit; nothing runs and its card closes
   tb permit approve ID [--user-request "the user's chat message"]   controller only
   tb approvals list [--json]         controller only: the open approval cards (merge, push, release, restart, scope,
@@ -601,6 +602,22 @@ switch (cmd) {
         for (const r of rows) console.log(`    ${r.ref || `#${r.num}`} ${r.title} · ${r.ageMinutes} min · ${r.source}${r.state ? ` · ${r.state}` : ''}${r.waitingOn ? ` · ${r.waitingOn.on}: ${r.waitingOn.needs || r.waitingOn.reason}` : ''}`);
       }
     }
+    // Settings > Mute notices that need no action (task 537): the muted notices of the last 24 hours stay visible here
+    if (!json) {
+      const muted = await call('GET', '/api/muted-notices').catch(() => null);
+      if (muted && (muted.on || muted.day)) {
+        console.log(`Muted notices (last 24 h): ${muted.day}${Object.keys(muted.byKind).length ? ` (${Object.entries(muted.byKind).map(([k, n]) => `${k} ${n}`).join(', ')})` : ''}${muted.on ? '' : '. Muting is off now.'}`);
+        for (const n of muted.last) console.log(`  ${n.at.slice(0, 16).replace('T', ' ')} ${n.kind}${n.num !== undefined ? ` #${n.num}` : ''}: ${n.text.split('\n')[0].slice(0, 160)}`);
+      }
+    }
+    break;
+  }
+  case 'input': {
+    // The controller types the user's exact text into a task (task 537, Item B). The argument is the user's whole message.
+    const userRequest = args.slice(1).join(' ');
+    if (!userRequest || process.env.TASK_ID !== 'controller') { console.error('Only the controller runs this: tb input "<the user\'s whole message, for example: input 408 ! echo hello>"'); process.exit(1); }
+    const r = await call('POST', '/api/controller/input', { userRequest });
+    console.log(r.said);
     break;
   }
   case 'watch': {
