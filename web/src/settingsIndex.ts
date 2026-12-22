@@ -37,6 +37,8 @@ export const SECTIONS: SectionDef[] = [
     { id: 'permits', title: 'Permit requests', settings: [
       { id: 'permitRequestLimits', label: 'Limit permit requests per task', words: 'permit rate limit 10 minutes 24 hours off failed denied' },
       { id: 'controllerApprovesPermits', label: 'The controller may approve low risk suggestions', words: 'permit approval risk' },
+      { id: 'controllerTypesUserInput', label: 'The controller may type my input into a task', words: 'remote input shell command slash controller chat type confirm away phone' },
+      { id: 'muteNoActionNotices', label: 'Mute notices that need no action', words: 'mute quiet notice delivery wait heartbeat manager controller chat board log' },
       { id: 'holdPermissionHook', label: 'Answer Claude Code permission questions on the Waiting page', words: 'waiting inbox question hook permission dialog' },
       { id: 'confirmRisk', label: 'Ask again before Taskboard sends a risky answer on a waiting card', words: 'confirm wide access always allow rule installs software credit ends session exit' },
       { id: 'permitFolders', label: 'Extra folders for permit steps', words: 'permit path working folder shell' },

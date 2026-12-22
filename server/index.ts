@@ -12,7 +12,7 @@ import { basename, join } from 'node:path';
 import { WebSocketServer } from 'ws';
 import * as agents from './agents.ts';
 import { dashboardComputerUseGrant } from './computer-use.ts';
-import { HOME, HOST, machineId, PORT, ROOT, STABLE_DIR, TB_DIR, TOKEN, URL_BASE } from './config.ts';
+import { HOME, HOST, machineId, PORT, ROOT, STABLE_DIR, TB_DIR, TMUX_SOCKET, TOKEN, URL_BASE } from './config.ts';
 import * as docs from './docs.ts';
 import * as releasePermit from './release-permit.ts';
 import { runsScript } from './hooks/script-command.mjs';
@@ -76,6 +76,8 @@ import { mountPendingScreenRoutes } from './pending-screen-routes.ts';
 import * as dismiss from './dismiss.ts';
 import * as scopes from './scopes.ts';
 import * as controllerApprove from './controller-approve.ts';
+import * as controllerInput from './controller-input.ts';
+import * as mutedNotices from './muted-notices.ts';
 import { EVENT_LIMITS, TERMINAL_LIMITS, clientOrigin, sendChecked } from './slow-client.ts';
 import * as allowRules from './allow-rules.ts';
 import * as allTaskCommunication from './all-task-communication.ts';
@@ -849,6 +851,43 @@ app.post('/api/approvals/:id/controller-approve', async (req, res) => {
   // the same notices as a click reach the task (the card's action), and its log names the controller and the user's words
   if (task) try { store.appendLog(task.id, { did: `The controller approved the ${name} card ${a.id} on the user's request: "${words.slice(0, 300)}". Result: ${(x.result || x.state).slice(0, 300)}` }); } catch (e) { console.error('could not write the task log', e); }
   res.status(x.state === 'approved' ? 200 : 409).json({ approval: agentCard(x), said, ...(x.state === 'approved' ? {} : { error: said }) });
+});
+// Item A of task 537: notices that Settings muted (server/muted-notices.ts), for tb board and the dashboard
+app.get('/api/muted-notices', (req, res) => {
+  if (!req.get('origin') && !req.get('x-taskboard-token') && !req.get('x-tb-task-token') && !isController(req)) return res.status(403).end();
+  res.json(mutedNotices.summary());
+});
+// Item B of task 537: the controller types the user's exact text into a task (server/controller-input.ts, tb input).
+app.post('/api/controller/input', async (req, res) => {
+  if (!isController(req)) return res.status(403).json({ error: 'Only the controller types the user\'s input into a task, with tb input.' });
+  const words = String(req.body.userRequest || '').trim();
+  const t = controllerTranscript();
+  const row = (p: Partial<controllerInput.ParsedInput> & { protected?: string }, result: string, task?: store.Task) => controllerInput.audit({ at: new Date().toISOString(), task: task?.id,
+    num: p.num ?? -1, text: p.text ?? '', kind: p.kind ?? 'text', confirmed: !!p.confirmed, userRequest: words, controller: { agent: t.agent, sessionId: t.sessionId }, result, ...(p.protected ? { protected: p.protected } : {}) });
+  const target = (num: number) => store.all().find(x => x.num === num && x.role !== 'controller' && x.status !== 'archived');
+  let p: ReturnType<typeof controllerInput.check>;
+  try {
+    p = controllerInput.check({ on: machine.get().permissions.controllerTypesUserInput === true, words,
+      userWrote: w => permits.userWroteCount(t.path, t.agent, w), uses: w => controllerInput.uses(w),
+      guard: num => { const x = target(num); if (!x) return () => ''; const env = agents.baseEnv(x);
+        return controllerInput.guardCheck({ TASK_ID: env.TASK_ID, TASK_AGENT: env.TASK_AGENT, TASK_WORKTREE: env.TASK_WORKTREE, TASK_ATTACHED_WORKTREES: env.TASK_ATTACHED_WORKTREES,
+          TASKBOARD_DIR: TB_DIR, TASKBOARD_PORT: String(PORT), TASKBOARD_TMUX_SOCKET: TMUX_SOCKET }); } });
+  } catch (e) {
+    let parsed: Partial<controllerInput.ParsedInput> = {}; try { parsed = controllerInput.parse(words); } catch { /* no task in the words */ }
+    const error = e instanceof Error ? e.message : String(e);
+    if (words) row(parsed, `refused: ${error}`);
+    return res.status(e instanceof controllerInput.InputError ? e.status : 400).json({ error });
+  }
+  const task = target(p.num);
+  if (!task) { row(p, 'refused: no such task'); return res.status(404).json({ error: `No open task #${p.num}. Nothing was typed.` }); }
+  try {
+    // from 'you': the task gets the text without a [Message ...] line, as if the user typed it on the dashboard
+    const r = await messageQueue.send(task, p.text, { from: 'you', kind: 'message' });
+    const result = r.state === 'failed' ? `failed: ${r.reason || 'not delivered'}` : r.state === 'delivered' ? 'typed' : `queued: ${r.reason || ''}`;
+    row(p, result, task);
+    try { store.appendLog(task.id, { did: `The controller typed the user's input${p.protected ? ' (confirmed with CONFIRM)' : ''}: "${p.text.slice(0, 300)}". Result: ${result.slice(0, 200)}` }); } catch (e) { console.error('could not write the task log', e); }
+    res.status(r.state === 'failed' ? 409 : 200).json({ ...r, task: task.num, text: p.text, kind: p.kind, said: `${result === 'typed' ? 'Typed' : result} into #${task.num}: ${p.text}` });
+  } catch (e) { row(p, `failed: ${String(e)}`, task); fail(res, e); }
 });
 const scopeHintText = taskGit.scopeHint;
 function refusePermitValidation(res: express.Response, task: store.Task, error: unknown): boolean {
@@ -1763,12 +1802,14 @@ app.get('/api/server', async (_req, res) => { const h = life.health(); res.json(
 app.patch('/api/info', async (req, res) => {
   if (!fromDashboardOrManagementPeer(req)) return res.status(403).json({ error: 'Machine settings are changed on the dashboard.' });
   try {
-    const { permissionAutoApprove, name, routingRules, autostart, remoteControl, controllerComputerUse, dangerouslySkipPermissions, controllerSkipPermissions, controllerModels, controllerNeedsApproval, agentsNeedApproval, allTaskCommunication: allTaskCommunicationOn, trustWorkspaces, autoReview, agySkipPermissions, controllerCanApprovePermits, holdPermissionHook, managerRelease, permitFolders, permitRequestLimits, scopeLimit, pushTaskBranches, ownRepositories, protectedBranches, askAgent, askAccount, askModel, reviewAccount, reviewModel, confirmLowerControl, autoMoveOnLimit, defaultMaxParallel, newTaskDefaultAgent, applyMaxParallelToAll, browserClaude, browserCodex, chromePath, browserIdleStopMinutes, browserSharp, browserScale, browserAutoSwitch, claudeInChromeTasks, claudeInChromeController, confirmRisk, a2aSlackClientId, a2aSlackTeamId, controllerApprovals, agentErrors } = req.body;
+    const { permissionAutoApprove, name, routingRules, autostart, remoteControl, controllerComputerUse, dangerouslySkipPermissions, controllerSkipPermissions, controllerModels, controllerNeedsApproval, agentsNeedApproval, allTaskCommunication: allTaskCommunicationOn, trustWorkspaces, autoReview, agySkipPermissions, controllerCanApprovePermits, holdPermissionHook, managerRelease, controllerTypesUserInput, muteNoActionNotices, permitFolders, permitRequestLimits, scopeLimit, pushTaskBranches, ownRepositories, protectedBranches, askAgent, askAccount, askModel, reviewAccount, reviewModel, confirmLowerControl, autoMoveOnLimit, defaultMaxParallel, newTaskDefaultAgent, applyMaxParallelToAll, browserClaude, browserCodex, chromePath, browserIdleStopMinutes, browserSharp, browserScale, browserAutoSwitch, claudeInChromeTasks, claudeInChromeController, confirmRisk, a2aSlackClientId, a2aSlackTeamId, controllerApprovals, agentErrors } = req.body;
     // Letting the controller approve permits gives the user less control. The page asks first and then sends confirmLowerControl.
     if (confirmLowerControl !== true && controllerCanApprovePermits === true && !machine.get().permissions.controllerCanApprovePermits)
       return res.status(400).json({ error: 'Confirm on the Settings page before you give the controller more control.' });
     if (confirmLowerControl !== true && managerRelease === true && !machine.get().permissions.managerRelease)
       return res.status(400).json({ error: 'Confirm on the Settings page before you let group managers request a release.' });
+    if (confirmLowerControl !== true && controllerTypesUserInput === true && !machine.get().permissions.controllerTypesUserInput)
+      return res.status(400).json({ error: 'Confirm on the Settings page before you let the controller type your input into a task.' });
     if (askAgent && !['claude', 'codex'].includes(askAgent)) return res.status(400).json({ error: 'Antigravity does not have verified read-only BTW controls.' });
     const agent = askAgent || machine.get().ask.agent;
     if (askAccount && accounts.get(askAccount)?.agent !== agent) return res.status(400).json({ error: `Pick a ${agent} account for questions.` });
@@ -1777,7 +1818,7 @@ app.patch('/api/info', async (req, res) => {
     if (reviewAccount && accounts.get(reviewAccount)?.agent !== 'claude') return res.status(400).json({ error: 'Pick a Claude Code account for auto review.' });
     if (defaultMaxParallel !== undefined) machine.checkMaxParallel(defaultMaxParallel); // refuse before anything is saved
     if (typeof name === 'string' && name.trim()) machines.checkOwnName(name);
-    machine.update({ permissionAutoApprove, name, routingRules, autostart, remoteControl, controllerComputerUse, dangerouslySkipPermissions, controllerSkipPermissions, controllerModels, controllerNeedsApproval, agentsNeedApproval, allTaskCommunication: allTaskCommunicationOn, trustWorkspaces, autoReview, agySkipPermissions, controllerCanApprovePermits, holdPermissionHook, managerRelease, permitFolders, permitRequestLimits, scopeLimit, pushTaskBranches, ownRepositories, protectedBranches, askAgent, askAccount, askModel, reviewAccount, reviewModel, autoMoveOnLimit, defaultMaxParallel, newTaskDefaultAgent, browserClaude, browserCodex, chromePath, browserIdleStopMinutes, browserSharp, browserScale, browserAutoSwitch, claudeInChromeTasks, claudeInChromeController, confirmRisk, a2aSlackClientId, a2aSlackTeamId, controllerApprovals, agentErrors });
+    machine.update({ permissionAutoApprove, name, routingRules, autostart, remoteControl, controllerComputerUse, dangerouslySkipPermissions, controllerSkipPermissions, controllerModels, controllerNeedsApproval, agentsNeedApproval, allTaskCommunication: allTaskCommunicationOn, trustWorkspaces, autoReview, agySkipPermissions, controllerCanApprovePermits, holdPermissionHook, managerRelease, controllerTypesUserInput, muteNoActionNotices, permitFolders, permitRequestLimits, scopeLimit, pushTaskBranches, ownRepositories, protectedBranches, askAgent, askAccount, askModel, reviewAccount, reviewModel, autoMoveOnLimit, defaultMaxParallel, newTaskDefaultAgent, browserClaude, browserCodex, chromePath, browserIdleStopMinutes, browserSharp, browserScale, browserAutoSwitch, claudeInChromeTasks, claudeInChromeController, confirmRisk, a2aSlackClientId, a2aSlackTeamId, controllerApprovals, agentErrors });
     // the Settings page confirms first; running tasks keep running, only new starts check the new maximum
     if (applyMaxParallelToAll === true) accounts.setAllMaxParallel(machine.get().accounts.defaultMaxParallel);
     if (trustWorkspaces === false) trust.restore();

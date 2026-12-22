@@ -189,7 +189,8 @@ if (reasons.length || ownText.length) {
       'Test servers must use their own TASKBOARD_PORT, TASKBOARD_DIR, TASKBOARD_VAULT and TASKBOARD_TMUX_SOCKET (see CLAUDE.md in the Taskboard repository).'] : [])].join(' ') +
       ` ${urgent ? 'Urgent mode is on. The rules listed above still apply.' : 'Urgent mode is off.'} Refused call: ${JSON.stringify(cmd)}. Only this call was refused. Continue authorized local work. Finish the report.\nYou may continue:\n- File reads.\n- Source edits within your scope.\n- Local tests.\n- Reports.\nDo not bypass a protected operation. A task cannot approve a card.`;
   // One line for each denial, so that the user can review refused calls later (server/refusal-log.ts reads it).
-  try {
+  // TB_GUARD_NO_LOG: the server asks the guard about a text before it types it (server/controller-input.ts).
+  if (process.env.TB_GUARD_NO_LOG !== '1') try {
     appendFileSync(join(tbDir, 'refusals.jsonl'), JSON.stringify({ at: new Date().toISOString(), source: 'guard', agent: agy ? 'antigravity' : process.env.TASK_AGENT || 'unknown',
       task: process.env.TASK_ID || '', rules: [...ownText.map(r => r.split('.')[0]), ...(stops.length ? ['Taskboard server protection'] : [])], command: cmd.slice(0, 2000) }) + '\n');
   } catch { /* the denial still applies */ }

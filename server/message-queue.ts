@@ -36,6 +36,7 @@ import * as inboxDelivery from './inbox-delivery.ts';
 import { cleanLeftover, DeliveryUnconfirmed, draftQuiet, fitUnwatched, notReadyReason, NotTyped, oneLine, recoverText, textError, type Recovered } from './deliver-text.ts';
 import * as recovery from './text-recovery.ts';
 import * as groups from './groups.ts';
+import * as mutedNotices from './muted-notices.ts';
 import * as terminalInput from './terminal-input.ts';
 import { boxState, inputBox, plainText, squash, type BoxState, type PromptAgent } from './type-command.ts';
 
@@ -581,6 +582,8 @@ export function tellSupervisors(t: Task, reason: string, id: string) {
   const targets = new Set(['controller', ...groups.groupsOf(t.id).map(g => g.manager).filter((x): x is string => !!x)]);
   for (const target of targets) {
     if (target === t.id || !store.get(target)) continue;
+    // Taskboard keeps trying by itself, so the controller (the user's chat) can skip this notice (task 537, Item A)
+    if (target === 'controller' && mutedNotices.mute({ kind: 'delivery wait', task: t.id, num: t.num, text: reason })) continue;
     const name = `delivery-${t.id}-${id}.md`;
     try {
       docs.uploadSystem(target, name, `# Message delivery waits for #${t.num}\n\nObserved: ${reason}\n\nTaskboard sends no more files about this wait. Read tb show ${t.num}. A message is never an approval.\n`);
