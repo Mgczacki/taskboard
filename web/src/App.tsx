@@ -443,7 +443,7 @@ function AddMachine({ close }: { close: () => void }) {
         <header><h2>Add a machine</h2><button className="btn ghost icon" onClick={close}>✕</button></header>
         <div className="body">
           <div className="help" style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-            On the other machine: install Taskboard (<code>git clone … ~/taskboard && pnpm install && pnpm build && pnpm start</code>), then publish it on your Tailscale network only with <code>tailscale serve --bg 4317</code>. Its address is shown by <code>tailscale serve status</code> (for example <code>https://studio.your-tailnet.ts.net</code>) and its token is in <code>~/.taskboard/token</code> on that machine. The machine sets its own name on its Settings page.
+            On the other machine: install Taskboard (<code>git clone … ~/taskboard && pnpm install && pnpm build && pnpm start</code>), then open its Settings → Machines and click <b>Publish for paired machines</b>. Its address is shown there (for example <code>https://studio.your-tailnet.ts.net</code>) and its token is in <code>~/.taskboard/token</code> on that machine. The machine sets its own name on its Settings page.
           </div>
           <div className="field"><label>Address</label><input type="text" autoFocus value={url} onChange={e => setUrl(e.target.value)} placeholder="https://studio.your-tailnet.ts.net" /></div>
           <div className="field"><label>Token</label><input type="text" value={token} onChange={e => setToken(e.target.value)} placeholder="contents of ~/.taskboard/token on that machine" /></div>

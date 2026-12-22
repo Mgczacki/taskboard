@@ -158,7 +158,7 @@ test('the launch key changes with the skip setting of the running agent only', (
   assert.equal(JSON.parse(agents.controllerLaunchKey('codex')).codexHooks, 3);
   skip('codex', false);
   assert.equal(agents.controllerLaunchKey('codex'), before.codex);
-  assert.equal(JSON.parse(agents.controllerLaunchKey('claude')).guidance, 2);
+  assert.equal(JSON.parse(agents.controllerLaunchKey('claude')).guidance, 3);
 });
 
 test('AGENTS.md is generated, marked as generated, has the controller guidance, and fits the Codex limit', () => {
