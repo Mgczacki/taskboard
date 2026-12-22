@@ -11,7 +11,8 @@
 // tool call, so the browser starts then (or when the user starts it on the dashboard). stopIdle() stops a task browser
 // that got no command from an agent and had no dashboard viewer and no screencast for the time set on the Settings
 // page. It closes the agent connections first: chrome-devtools-mcp connects again at the agent's next tool call.
-import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { type ChildProcess, execFile, execFileSync, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHmac, randomBytes } from 'node:crypto';
 import { appendFileSync, closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -241,11 +242,14 @@ export function ensure(id: string): Promise<Meta & { ws: string }> {
 // the debugging port. Chrome sets navigator.webdriver to true when the debugging port is open, and sign-in pages
 // (Google among them) refuse such a browser. AutomationControlled off makes it false again in a window (observed with
 // Chrome 154 on 3 October 2026). Headless Chrome keeps navigator.webdriver true with that flag (observed with the same
-// Chrome) and names itself HeadlessChrome in its user agent. Taskboard does not change these values: a site sees a
-// headless task browser as what it is. For a sign-in that a site refuses there, the user signs in in the template's
-// normal Chrome window (openTemplateWindow, templateWindowArgs), and the cookies go to the task browsers.
-export function launchArgs(o: { profile: string; windowed: boolean; muteFlag?: boolean; scale?: number }): string[] {
-  return [...(o.windowed ? ['--disable-blink-features=AutomationControlled', '--window-size=1280,900'] : ['--headless=new', '--window-size=1280,800']), `--user-data-dir=${o.profile}`, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+// Chrome) and names itself HeadlessChrome in its user agent. Taskboard does not change these values in headless Chrome.
+// So some sites refuse a headless task browser. Hidden (background, the default on macOS): the same normal Chrome as Open
+// in a window, started hidden through LaunchServices. Its picture goes to the Browser tab. It keeps drawing while it is
+// hidden, it does not come to the front, and it has an icon in the Dock (observed with Chrome 159 on 20 December 2026).
+// For a sign-in that a site refuses there too, the user signs in in the template's normal Chrome window
+// (openTemplateWindow, templateWindowArgs), and the cookies go to the task browsers.
+export function launchArgs(o: { profile: string; windowed: boolean; hidden?: boolean; muteFlag?: boolean; scale?: number }): string[] {
+  return [...(o.windowed || o.hidden ? ['--disable-blink-features=AutomationControlled', '--window-size=1280,900', ...(o.hidden ? HIDDEN_FLAGS : [])] : ['--headless=new', '--window-size=1280,800']), `--user-data-dir=${o.profile}`, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
     '--no-first-run', '--no-default-browser-check', '--hide-crash-restore-bubble', '--disable-features=Translate,MediaRouter',
     // some Chrome versions allow Extensions.loadUnpacked (the sound extension, muteTabs) only with this flag
     '--enable-unsafe-extension-debugging',
@@ -253,6 +257,30 @@ export function launchArgs(o: { profile: string; windowed: boolean; muteFlag?: b
     // Settings → Task browsers → Picture: only this start flag makes screencast frames larger than the CSS size
     ...(o.scale && o.scale > 1 ? [`--force-device-scale-factor=${o.scale}`] : []),
     'about:blank']; // headless Chrome takes one start page; the saved pages open below
+}
+// A hidden Chrome keeps its timers and its drawing only with these flags.
+const HIDDEN_FLAGS = ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'];
+// The app bundle to start hidden, or null: not macOS, a Chrome path that is not in an app bundle, the setting is off, or
+// TASKBOARD_BROWSER_HEADLESS is set (tests). The template for a short time (withTemplate) stays headless.
+export function hiddenApp(id: string, bin: string): string | null {
+  if (process.platform !== 'darwin' || id === TEMPLATE || process.env.TASKBOARD_BROWSER_HEADLESS || machine.get().browser?.background === false) return null;
+  return /^(.+\.app)\/Contents\/MacOS\/[^/]+$/.exec(bin)?.[1] || null;
+}
+// open(1) starts the app and ends: -g not in front, -j hidden, -n a new process. The process that then holds the
+// profile is the browser. null: it did not start in HIDDEN_START_MS, and the caller starts headless Chrome.
+const HIDDEN_START_MS = 15_000;
+async function startHidden(id: string, app: string, args: string[], deadline: number): Promise<number | null> {
+  const log = join(folder(id), 'chrome.log');
+  try { await promisify(execFile)('/usr/bin/open', ['-g', '-j', '-n', '--stdout', log, '--stderr', log, '-a', app, '--args', ...args], { timeout: 10_000 }); }
+  catch (e) { console.error(`task browser ${id}: the hidden Chrome did not start: ${(e as Error).message}`); return null; }
+  const end = Math.min(deadline, Date.now() + HIDDEN_START_MS);
+  while (Date.now() < end) {
+    const pid = profileHolder(id);
+    if (pid) return pid;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  console.error(`task browser ${id}: the hidden Chrome did not take its profile in time`);
+  return null;
 }
 // The start flags of the template in a normal Chrome window: no headless mode, no debugging port, no automation flag.
 // muted: --mute-audio, because Taskboard cannot load the sound extension into a Chrome without a debugging port.
@@ -293,8 +321,22 @@ async function start(id: string, t0: number): Promise<Meta & { ws: string }> {
   }
   const launch = async (muteFlag: boolean) => {
     rmSync(portFile, { force: true });
-    const args = launchArgs({ profile: profileDir(id), windowed, muteFlag, scale: sharp ? scale : undefined });
-    const offset = logSize(id), began = Date.now();
+    const offset = logSize(id), began = Date.now(), flags = { profile: profileDir(id), windowed, muteFlag, scale: sharp ? scale : undefined };
+    const app = windowed ? null : hiddenApp(id, bin);
+    if (app) {
+      const pid = await startHidden(id, app, launchArgs({ ...flags, hidden: true }), t0 + startLimitMs());
+      if (pid) {
+        const pidStart = processStart(pid);
+        writeMeta(id, { ...readMeta(id), pid, pidStart, port: undefined });
+        progress.set(id, { since: t0, pid }); changed(id);
+        const r = await waitReady(id, pid, t0 + startLimitMs());
+        if (typeof r === 'object') return { pid, ...r, child: undefined };
+        if (r === 'timeout') await killChrome(id, pid, pidStart);
+        throw new StartError(r === 'timeout' ? `Chrome did not answer within ${startLimitMs() / 1000} s, so Taskboard ended it. The computer can be too busy. Try again.` : 'Chrome ended before it opened its debugging port.', usefulLines(logSince(id, offset)));
+      }
+      rmSync(portFile, { force: true });
+    }
+    const args = launchArgs(flags);
     const log = openSync(join(folder(id), 'chrome.log'), 'a');
     const child = spawn(bin, args, { detached: true, stdio: ['ignore', log, log] });
     recordTestChrome(child, profileDir(id));

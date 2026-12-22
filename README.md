@@ -396,7 +396,9 @@ keeps its own choice (`tb-group-filter` in localStorage). It does not stop a tas
   opens the owning task. `tb ps --group <name>` prints the same list. Memory is the resident memory (RSS) of the item's
   process group from one `ps` call. RSS counts shared pages in each process, so a Chrome shows about twice the number
   that `footprint` gives. The server reads memory only while a view that shows it is open (every 4 s).
-- **Task browsers:** each task gets its own headless Google Chrome with the profile
+- **Task browsers:** each task gets its own Google Chrome. On macOS it is a normal Chrome that starts hidden, because
+  some sites refuse headless Chrome. Each running one has a Dock icon. Settings → Task browsers → Use a normal Chrome in
+  the Browser tab turns this off. Headless Chrome is used then, and on other systems. The profile is
   `~/.taskboard/browsers/<task>/profile`. The first start copies the template profile, so sign in once in the template
   browser (Settings → Task browsers). Agents use it through the MCP server `task-browser` (`chrome-devtools-mcp`,
   connected through `ws://127.0.0.1:4317/ws/cdp/<task>?key=…`), which starts the browser when it is first used.
