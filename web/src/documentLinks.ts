@@ -29,6 +29,7 @@ export function openTerminalLink(link: TerminalLink) {
 
 // The path of a local file from its Taskboard file address (Docs.tsx fileUrl), or '' for another address.
 export function pathOfFileUrl(src: string): string {
+  // /api/machine-files/… is a file of another machine
   try {
     if (src.startsWith('/api/files/')) return '/' + src.slice('/api/files/'.length).split(/[?#]/)[0].split('/').map(decodeURIComponent).join('/');
     if (src.startsWith('/api/file?')) { const q = new URLSearchParams(src.slice('/api/file?'.length).split('#')[0]); return q.get('machine') ? '' : q.get('path') || ''; }

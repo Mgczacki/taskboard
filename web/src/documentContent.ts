@@ -1,6 +1,7 @@
 import { openDocumentLink, type DocumentLink } from './documentLinks';
 import { markdownCommand } from './bangCommand';
 import { beginHold } from './holdRun';
+import { openWebLink } from './machinePages';
 
 type Link =
   | { kind: 'document'; document: DocumentLink }
@@ -21,7 +22,10 @@ function showError(root: HTMLElement, message: string) {
   setTimeout(() => notice.remove(), 8000);
 }
 
-export function decorateDocument(root: HTMLElement, source: string): () => void {
+// machine: the paired machine that holds the document, or '' for this one
+export function decorateDocument(root: HTMLElement, source: string, machine = ''): () => void {
+  const task = /\/tasks\/([^/]+)\//.exec(source)?.[1] || '';
+  const web = (url: string) => openWebLink(url, machine && task ? `${machine}~${task}` : '');
   const links = new WeakMap<HTMLAnchorElement, Promise<Link>>();
   for (const image of root.querySelectorAll<HTMLImageElement>('img[src]')) {
     const path = image.getAttribute('src') || '';
@@ -44,7 +48,7 @@ export function decorateDocument(root: HTMLElement, source: string): () => void 
     if (!modifier(event)) return;
     event.stopPropagation();
     const href = anchor.getAttribute('href') || '';
-    if (/^https?:\/\//i.test(href)) { window.open(href, '_blank', 'noopener'); return; }
+    if (/^https?:\/\//i.test(href)) { web(href); return; }
     if (/\.svg(?:$|[?#])/i.test(href)) {
       window.open(`/api/document-image?source=${encodeURIComponent(source)}&path=${encodeURIComponent(href.split(/[?#]/)[0])}`, '_blank', 'noopener');
       return;
@@ -53,7 +57,7 @@ export function decorateDocument(root: HTMLElement, source: string): () => void 
     if (!link) return;
     if (link.kind === 'document') openDocumentLink(link.document);
     else if (link.kind === 'vault-document') dispatchEvent(new CustomEvent('taskboard:vault-document', { detail: link }));
-    else if (link.kind === 'web') window.open(link.url, '_blank', 'noopener');
+    else if (link.kind === 'web') web(link.url);
     else if (link.kind === 'local') {
       try {
         const response = await fetch('/api/open-local-file', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: link.path }) });

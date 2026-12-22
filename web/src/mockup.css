@@ -423,3 +423,6 @@ body.solo .railbtn { display: none; }
 .acct.auto b { color: var(--text); }
 
 .rmark { color: var(--st-needs); font-weight: 700; margin-left: 2px; }
+
+/* a message about a page of another machine (machinePages.ts) */
+.page-notice { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 10000; max-width: min(640px, 90vw); }

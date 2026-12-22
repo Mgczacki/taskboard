@@ -427,9 +427,24 @@ does not stop a task, and agents and `tb` do not read it.
 - **Accounts:** each account is a settings folder (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`), so accounts run side by side.
   Automatic choice = the least busy signed-in account that is not at its limit. A Claude Code task stopped by a limit
   can move to another account (its transcript is copied and resumed there).
-- **Machines:** run Taskboard on another machine, publish it on your Tailscale network with `tailscale serve --bg 4317`,
+- **Machines:** run Taskboard on another machine, publish it on your Tailscale network with the button in Settings →
+  Machines there (it runs `tailscale serve --bg --https=8843 http://127.0.0.1:4317`),
   and add it (address + its `~/.taskboard/token`) with ＋ next to Machines. Its tasks appear here with a machine label;
-  actions and terminals are forwarded to it.
+  actions and terminals are forwarded to it. Pair both machines with each other: files, pages and controller messages
+  need it. Settings → Machines shows if each machine reaches the other.
+- **Files across machines:** the Inbox / outbox tab of a task on another machine opens and saves its files. `tb doc send
+  12:<file> studio#7` and the "Send to task…" menu copy a file (up to 100 MB) into the inbox of a task on another machine.
+  The other machine checks the SHA-256. A task needs a card on its own machine, unless all-task communication is on.
+  Allow always rules do not cover other machines.
+- **Local pages across machines:** click a `http://127.0.0.1:<port>` link in the terminal or a Markdown document of a task on
+  another machine, or its button on the Inbox / outbox tab. Taskboard listens on 127.0.0.1 here, on the same port when it is
+  free, and passes the page through, WebSockets included. The port must belong to a running `tb run` process of that task. Each port opens
+  separately. A link inside an HTML document works only while its page is open here. A page closes after 30 minutes
+  without use, or in Settings → Machines.
+- **Controllers of two machines:** `tb send studio#0 "<text>"` sends a note to the other controller. It needs a card, unless
+  Settings → Approvals lets notes go without one (30 an hour). `tb relay studio --user-request "<your exact message>"`
+  passes on your own words. The server checks that you wrote them in the controller chat and that they name the machine.
+  The other controller can act on them, but they approve no card there.
 - **Task addresses:** each machine counts its own task numbers. `#12` is task 12 of this machine. `studio#12` is task 12 of
   the paired machine `studio`. The dashboard and `tb` write both forms. A number alone never selects a task of another
   machine. `tb info` prints the address and the identity of each machine. Each machine sets its own name on its
@@ -440,9 +455,10 @@ does not stop a task, and agents and `tb` do not read it.
 - **Groups across machines:** one machine owns each group and keeps its file, order, manager and rules. Every paired machine shows the
   group with the name of its owner, for example `Release · Studio`. Two machines can each own a group named `Release`. A
   group can hold tasks of any machine that its owner is paired with. The dashboard sends a change to the owner, so the owner must be online.
-  In `tb`, a group name alone is a group of this machine, and `studio~release` is the group of `studio`. Both machines must
+  In `tb`, a group name alone is a group of this machine, or of the only paired machine that has that name. `studio~release` is always the group of `studio`. Both machines must
   be paired with each other. This needs no service other than a network path between them, for example Tailscale.
-- **Security:** the server listens on 127.0.0.1 only. Browser requests must come from Taskboard's own page. Anything
+- **Security:** the server listens on 127.0.0.1 only. A request that comes through `tailscale serve` gets data only with the token of this
+  server (paired machines) or from a paired phone. Requests through Tailscale Funnel are refused. Browser requests must come from Taskboard's own page. Anything
   else that changes state or opens a terminal must send the token in `~/.taskboard/token`. Agent-written HTML is
   served with a sandbox policy so it cannot call the API. Limit resets and approvals can only be done from the dashboard.
   These are guards against mistakes, not against an agent deliberately working around them (agents run as you).
@@ -456,7 +472,6 @@ does not stop a task, and agents and `tb` do not read it.
 - The manager of a group runs on the machine that owns the group. It gets status events for the tasks of other machines,
   but no check-ins, cards or reported waits. Its messages to those tasks follow the rules for other machines (a card, or the all-task
   communication setting).
-- Documents cannot yet be sent between tasks on different machines (only within one machine).
 - The `task-browser` MCP server needs Node 20.19 or 22.12 or newer. Taskboard uses the first such Node it finds (for
   example `/opt/homebrew/opt/node@22/bin/node`). Without one, tasks get no task browser tools.
 - Antigravity keeps its own browser. Task browsers are not available for tasks on other machines.
