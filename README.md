@@ -184,11 +184,16 @@ Drag a window header (the ⠿ handle) between two windows to move it there. A bl
 A group view keeps that order in the group's task list. The other views keep it in `~/.taskboard/canvas-order.json`.
 A move between windows never changes a task's groups. A new task goes after the windows that you moved.
 
-**Choose the groups you see:** with a paired machine, the Groups section of the sidebar has a button for each machine. Click one
-machine to show only its groups. Click more machines to add them. Click **All** to show every group again. **Hide** on a group
-(sidebar, or the menu of its Canvas tab) takes it out of view. **Hidden groups** at the end of the list brings it back.
-The choice applies to the sidebar, the Canvas tabs, the Board columns by group and the Graph lanes by group. Each browser or app
-keeps its own choice (`tb-group-filter` in localStorage). It does not stop a task. Tasks of a hidden group that need you still show in Waiting.
+**Choose the machines you see:** with a paired machine, each row of the Machines section in the sidebar has the buttons **Only**
+and **Hide**. **Only** shows the tasks and groups of that machine. **Hide** takes them out of view. The last visible machine cannot be hidden.
+While a filter is on, the top bar shows it. Click it to show all machines. The filter applies to the List, Board, Graph and Canvas pages, and
+to the groups and the Done list in the sidebar. The Waiting page, Needs you in the sidebar and notifications always include every machine.
+A group follows the machine that owns it, and a task follows the machine it runs on. A task that only groups of hidden machines
+list shows in Ungrouped. In `tb`, use `tb list --machine <name>` and `--not-machine <name>`, also with `tb group list`. `local` is this machine.
+
+**Hide a group:** **Hide** on a group (sidebar, or the menu of its Canvas tab) takes it out of view. **Hidden groups** at the end of
+the list brings it back. Each browser or app keeps its own choice of machines and groups (`tb-group-filter` in localStorage). It
+does not stop a task, and agents and `tb` do not read it.
 
 ## How it works
 

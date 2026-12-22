@@ -5,8 +5,9 @@ import { hasFiles, uploadAll } from '../drop';
 import type { Group, Task } from '../api';
 import { ATTN, ORDER, STATUS_LABEL, api, fmtWait, shortPath } from '../api';
 import { ManagerBadge, TaskStateWarning, useBoards } from './ManagerBoard';
-import { AgentChip, ByController, Dot, Kbd, MachineChip, ThreeLines, WhereChip, BrowserAskChip, ErrorChip } from './ui';
+import { AgentChip, ByController, Dot, GroupName, Kbd, MachineChip, ThreeLines, WhereChip, BrowserAskChip, ErrorChip } from './ui';
 import { planGroupDrop, planUngroup, type DropPlan } from '../groupMove';
+import { awayText, machineOf, onMachines } from '../groupFilter';
 import { runGroupChange, type Toast } from '../groupActions';
 import { LinkMarker, LinkState } from './Links';
 import { isReplaced, linkedSets, linkOrder, setLead, treeDepth } from '../links';
@@ -18,12 +19,12 @@ const GroupDots = ({ t, groups }: { t: Task; groups: Group[] }) => { const gs = 
 const pref = <T extends string>(k: string, d: T, ok: T[]): T => { try { const v = localStorage.getItem(k) as T; return ok.includes(v) ? v : d; } catch { return d; } };
 const save = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage off */ } };
 
-export function ListView({ tasks, groups, open, showArchived, selected, toggleSel }: { tasks: Task[]; groups: Group[]; open: (id: string) => void; showArchived: boolean; selected: Set<string>; toggleSel: (id: string) => void }) {
+export function ListView({ tasks, visible, groups, open, showArchived, selected, toggleSel }: { tasks: Task[]; visible: Task[]; groups: Group[]; open: (id: string) => void; showArchived: boolean; selected: Set<string>; toggleSel: (id: string) => void }) {
   const [by, setBy] = useState(() => pref<'status' | 'sets'>('tb-list-by', 'status', ['status', 'sets']));
   const [indent, setIndent] = useState(() => pref<'deps' | 'parent'>('tb-list-indent', 'deps', ['deps', 'parent']));
   const [hideReplaced, setHideReplaced] = useState(() => pref<'1' | '0'>('tb-list-hide-replaced', '1', ['1', '0']) === '1');
-  const shown = tasks.filter(t => (showArchived || t.status !== 'archived') && !(hideReplaced && isReplaced(t)));
-  const replacedCount = tasks.filter(t => (showArchived || t.status !== 'archived') && isReplaced(t)).length;
+  const shown = visible.filter(t => (showArchived || t.status !== 'archived') && !(hideReplaced && isReplaced(t)));
+  const replacedCount = visible.filter(t => (showArchived || t.status !== 'archived') && isReplaced(t)).length;
   const groupsByStatus = ORDER.filter(s => showArchived || s !== 'archived').map(s => [s, shown.filter(t => t.status === s).sort(sortTasks(s))] as const).filter(([, l]) => l.length);
   if (!tasks.length) return <Empty />;
   const anyLinks = tasks.some(t => t.link || (t.parent && t.parent !== 'controller'));
@@ -41,6 +42,7 @@ export function ListView({ tasks, groups, open, showArchived, selected, toggleSe
   const table = (rows: React.ReactNode) => <div className="tb"><table><colgroup><col style={{ width: 34 }} /><col style={{ width: '26%' }} /><col style={{ width: 112 }} /><col style={{ width: '18%' }} /><col /><col style={{ width: 92 }} /></colgroup><tbody>{rows}</tbody></table></div>;
   return (
     <div className="lst">
+      {!visible.length && <div className="emptyview"><h2>No tasks on the visible machines</h2><p>The machine filter in the sidebar hides the tasks of the other machines.</p></div>}
       {anyLinks && <div className="lst-bar">
         <span>Sections</span><div className="seg"><button className={by === 'status' ? 'on' : ''} onClick={() => { setBy('status'); save('tb-list-by', 'status'); }}>Status</button><button className={by === 'sets' ? 'on' : ''} onClick={() => { setBy('sets'); save('tb-list-by', 'sets'); }} title="One section for each set of linked tasks">Linked sets</button></div>
         {by === 'sets' && <><span>Indent by</span><div className="seg"><button className={indent === 'deps' ? 'on' : ''} onClick={() => { setIndent('deps'); save('tb-list-indent', 'deps'); }} title="A task under the task it waits for">Depends on</button><button className={indent === 'parent' ? 'on' : ''} onClick={() => { setIndent('parent'); save('tb-list-indent', 'parent'); }} title="A task under the task that started it">Started by</button></div></>}
@@ -76,13 +78,14 @@ function ScrollCards({ name, children }: { name: string; children: ReactNode }) 
   return <div className="cards" ref={ref}>{children}</div>;
 }
 
-export function BoardView({ tasks, groups, shown, machineFilter, open, openDocs, selected, toggleSel, newGroup, toast }: { tasks: Task[]; groups: Group[]; shown: Group[]; machineFilter: ReactNode; open: (id: string) => void; openDocs: (id: string) => void; selected: Set<string>; toggleSel: (id: string) => void; newGroup: () => void; toast: Toast }) {
+export function BoardView({ tasks, visible, groups, shown, off, open, openDocs, selected, toggleSel, newGroup, toast }: { tasks: Task[]; visible: Task[]; groups: Group[]; shown: Group[]; off: Set<string>; open: (id: string) => void; openDocs: (id: string) => void; selected: Set<string>; toggleSel: (id: string) => void; newGroup: () => void; toast: Toast }) {
   useBoards();
   const [by, setBy] = useState<'status' | 'groups'>(() => (localStorage.getItem('tb-board-by') as 'status' | 'groups') || 'status');
   const [over, setOver] = useState<{ key: string; refused?: string } | null>(null); // the column under a dragged card
   const [dragging, setDragging] = useState<{ id: string; from: string } | null>(null); // dragover events cannot read the dragged data
   const setMode = (m: 'status' | 'groups') => { setBy(m); localStorage.setItem('tb-board-by', m); };
-  const live = tasks.filter(t => t.status !== 'archived');
+  const live = visible.filter(t => t.status !== 'archived');
+  const groupsOn = onMachines(groups, off); // without the groups of hidden machines
   if (!tasks.length) return <Empty />;
 
   const card = (t: Task, from: string) => (
@@ -97,6 +100,7 @@ export function BoardView({ tasks, groups, shown, machineFilter, open, openDocs,
       {['stopped', 'review'].includes(t.status) && <div className={`st-label ${t.status}`} style={{ marginTop: 6 }}>{STATUS_LABEL[t.status]}</div>}
       <ThreeLines t={t} />
       <TaskStateWarning id={t.id} />
+      {from === 'none' && groups.some(g => g.tasks.includes(t.id)) && <div className="gaway">In {groups.filter(g => g.tasks.includes(t.id)).map(groupLabel).join(', ')}</div>}
       <div className="foot"><span className="sp" /><span className="io" onClick={e => { e.stopPropagation(); openDocs(t.id); }} title="Inbox and outbox">in {t.docs?.inbox || 0} · out {t.docs?.outbox || 0}</span></div>
       {from.startsWith('g:') && <button className="rm" onClick={() => { const p = planUngroup(t.id, numOf(t), groups, from.slice(2)); if ('change' in p) runGroupChange(p.change, toast); }} title={`Remove from ${groups.find(g => 'g:' + g.id === from)?.name}. The agent keeps running.`}>remove</button>}
     </div>
@@ -134,18 +138,19 @@ export function BoardView({ tasks, groups, shown, machineFilter, open, openDocs,
 
   return (
     <div className="boardwrap">
-      <div className="boardbar"><span className="lbl">Columns</span><div className="seg"><button className={by === 'status' ? 'on' : ''} onClick={() => setMode('status')}>Status</button><button className={by === 'groups' ? 'on' : ''} onClick={() => setMode('groups')}>Groups</button></div>{by === 'groups' && machineFilter}
+      <div className="boardbar"><span className="lbl">Columns</span><div className="seg"><button className={by === 'status' ? 'on' : ''} onClick={() => setMode('status')}>Status</button><button className={by === 'groups' ? 'on' : ''} onClick={() => setMode('groups')}>Groups</button></div>
         <span className="lbl">{by === 'groups' ? 'Drag a card onto a group to add it; hold ⌥ to move it. Drag it onto Ungrouped to take it out of its group. ⌘-click to select several.' : 'Agents move cards between Needs you, Working and Done. You can drag into Idle and Parked.'}</span></div>
       <div className="cols">
         {by === 'status' ? COLS.map(([k, label, sts]) => {
-          const list = tasks.filter(t => sts.includes(t.status)).sort(sortTasks(k));
+          const list = visible.filter(t => sts.includes(t.status)).sort(sortTasks(k));
           return <div key={k} {...colProps(k)}><h3><Dot s={k as Task['status']} />{label}<span className="c">{list.length}</span></h3><ScrollCards name={`status:${k}`}>{list.map(t => card(t, k))}</ScrollCards></div>;
         }) : <>
           {shown.map(g => {
             const list = g.tasks.map(id => live.find(t => t.id === id)).filter(Boolean) as Task[];
-            return <div key={g.id} {...colProps('g:' + g.id)}><h3 style={{ borderBottom: `2px solid ${g.color}` }}><span className="dot" style={{ background: g.color, borderRadius: 3 }} />{groupLabel(g)}<span className="c">{list.length}</span></h3><ScrollCards name={`group:${g.id}`}>{list.sort(sortTasks('')).map(t => card(t, 'g:' + g.id))}</ScrollCards></div>;
+            const away = g.tasks.filter(id => tasks.some(t => t.id === id && t.status !== 'archived' && off.has(machineOf(t)))).length;
+            return <div key={g.id} {...colProps('g:' + g.id)}><h3 style={{ borderBottom: `2px solid ${g.color}` }}><span className="dot" style={{ background: g.color, borderRadius: 3 }} /><GroupName g={g} /><span className="c">{list.length}</span></h3>{away > 0 && <div className="gaway">{awayText(away)}</div>}<ScrollCards name={`group:${g.id}`}>{list.sort(sortTasks('')).map(t => card(t, 'g:' + g.id))}</ScrollCards></div>;
           })}
-          {(() => { const none = live.filter(t => !groups.some(g => g.tasks.includes(t.id))); return <div {...colProps('none')}><h3><span className="dot idle" />Ungrouped<span className="c">{none.length}</span></h3><ScrollCards name="group:ungrouped">{none.map(t => card(t, 'none'))}</ScrollCards></div>; })()}
+          {(() => { const none = live.filter(t => !groupsOn.some(g => g.tasks.includes(t.id))); return <div {...colProps('none')}><h3><span className="dot idle" />Ungrouped<span className="c">{none.length}</span></h3><ScrollCards name="group:ungrouped">{none.map(t => card(t, 'none'))}</ScrollCards></div>; })()}
           <div className="col newcol" onClick={newGroup}>＋ New group</div>
         </>}
       </div>

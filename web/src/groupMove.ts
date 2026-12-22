@@ -4,7 +4,7 @@
 //
 // Ungrouped is not a group file: it is every task that no group lists. So a task reaches Ungrouped only when it leaves
 // its last group. A task can be in any number of groups (server/groups.ts).
-import { refOf } from './address';
+import { groupLabel, refOf } from './address';
 import type { Group } from './api';
 
 // the PATCH /api/groups/:id call (api.updateGroup)
@@ -21,7 +21,7 @@ export interface GroupChange {
 export type DropPlan = { change: GroupChange } | { refused: string };
 
 const names = (l: string[]) => l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`;
-const removal = (g: Group, taskId: string) => ({ id: g.id, name: g.name, index: g.tasks.indexOf(taskId) });
+const removal = (g: Group, taskId: string) => ({ id: g.id, name: groupLabel(g), index: g.tasks.indexOf(taskId) });
 
 // Takes the task out of `fromGroup` (the group of the tab or column it was dragged from). Without `fromGroup`
 // (dragged from Live, Needs you + unread or a hand-picked window) it takes the task out of every group.
@@ -30,22 +30,22 @@ export function planUngroup(taskId: string, num: number | string, groups: Group[
   const from = fromGroup ? inGroups.filter(g => g.id === fromGroup) : inGroups;
   if (!from.length) {
     const g = fromGroup && groups.find(x => x.id === fromGroup);
-    return { refused: g ? `${refOf(num)} is not in ${g.name}` : `${refOf(num)} is not in a group` };
+    return { refused: g ? `${refOf(num)} is not in ${groupLabel(g)}` : `${refOf(num)} is not in a group` };
   }
-  return { change: { taskId, num, added: [], removed: from.map(g => removal(g, taskId)), stillIn: inGroups.filter(g => !from.includes(g)).map(g => g.name) } };
+  return { change: { taskId, num, added: [], removed: from.map(g => removal(g, taskId)), stillIn: inGroups.filter(g => !from.includes(g)).map(groupLabel) } };
 }
 
 // Adds the task to `target`. With `move` (⌥ held) it also takes the task out of `fromGroup`.
 export function planGroupDrop(taskId: string, num: number | string, groups: Group[], target: string, fromGroup: string | undefined, move: boolean): DropPlan {
   const t = groups.find(g => g.id === target);
   if (!t) return { refused: 'That group no longer exists' };
-  if (target === fromGroup) return { refused: `${refOf(num)} is already in ${t.name}` };
+  if (target === fromGroup) return { refused: `${refOf(num)} is already in ${groupLabel(t)}` };
   const src = move && fromGroup ? groups.find(g => g.id === fromGroup && g.tasks.includes(taskId)) : undefined;
   const inTarget = t.tasks.includes(taskId);
-  if (inTarget && !src) return { refused: `${refOf(num)} is already in ${t.name}${fromGroup && !move ? '. Hold ⌥ to move it here' : ''}` };
+  if (inTarget && !src) return { refused: `${refOf(num)} is already in ${groupLabel(t)}${fromGroup && !move ? '. Hold ⌥ to move it here' : ''}` };
   const removed = src ? [removal(src, taskId)] : [];
   const after = groups.filter(g => g.id === target || (g.tasks.includes(taskId) && g.id !== src?.id));
-  return { change: { taskId, num, added: inTarget ? [] : [{ id: t.id, name: t.name }], removed, stillIn: after.map(g => g.name) } };
+  return { change: { taskId, num, added: inTarget ? [] : [{ id: t.id, name: groupLabel(t) }], removed, stillIn: after.map(groupLabel) } };
 }
 
 export function planCanvasTabDrop(taskId: string, num: number | string, groups: Group[], target: string | null, fromGroup?: string): DropPlan | null {

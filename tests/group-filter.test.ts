@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hideKey, mergeOrder, parseFilter, pickMachine, setHidden, splitGroups, tasksOfShown } from '../web/src/groupFilter.ts';
+import { allMachines, hideKey, hideMachine, machinesOff, mergeOrder, offInView, onMachines, onlyMachine, parseFilter, setHidden, splitGroups, tasksOfShown } from '../web/src/groupFilter.ts';
 
 const on = (id: string) => ({ id, name: id });
 const group = (id: string, tasks: string[], machine?: string) => ({ id, name: id, color: '#fff', created: '2026-12-20', tasks, ...(machine ? { machine: on(machine) } : {}) });
@@ -9,24 +9,49 @@ const known = ['local', 'a', 'b'];
 const all = parseFilter(null);
 const ids = (f: typeof all, k = known) => splitGroups(groups, f, k).shown.map(g => g.id);
 
-test('no choice shows all groups; a click shows one machine; more clicks add machines', () => {
+test('Only shows one machine, and the same click again shows all', () => {
   assert.deepEqual(ids(all), ['one', 'two', 'a~x', 'b~y']);
-  const a = pickMachine(all, 'a', known);
+  const a = onlyMachine(all, 'a', known);
   assert.deepEqual(ids(a), ['a~x']);
-  const ab = pickMachine(a, 'b', known);
-  assert.deepEqual(ids(ab), ['a~x', 'b~y']);
-  assert.equal(splitGroups(groups, ab, known).other, 2);
-  assert.deepEqual(ids(pickMachine(ab, 'a', known)), ['b~y']);
+  assert.equal(splitGroups(groups, a, known).other, 3);
+  assert.deepEqual(ids(onlyMachine(a, 'b', known)), ['b~y']);
+  assert.deepEqual(onlyMachine(a, 'a', known), all);
+  assert.deepEqual(allMachines(a), all);
 });
 
-test('taking out the last machine, or choosing every machine, shows all', () => {
-  const a = pickMachine(all, 'a', known);
-  assert.deepEqual(pickMachine(a, 'a', known).machines, []);
-  assert.deepEqual(pickMachine(pickMachine(a, 'b', known), 'local', known).machines, []);
+test('Hide takes out machines, but never the last one', () => {
+  const a = hideMachine(all, 'a', true, known), ab = hideMachine(a, 'b', true, known);
+  assert.deepEqual(ids(a), ['one', 'two', 'b~y']);
+  assert.deepEqual(ids(ab), ['one', 'two']);
+  assert.equal(hideMachine(ab, 'local', true, known), ab);
+  assert.deepEqual(ids(hideMachine(ab, 'a', false, known)), ['one', 'two', 'a~x']);
+  // Show on a machine that Only left out adds it
+  assert.deepEqual(ids(hideMachine(onlyMachine(all, 'a', known), 'b', false, known)), ['a~x', 'b~y']);
+});
+
+test('a machine paired later shows after Hide and not after Only', () => {
+  const later = [...known, 'c'];
+  assert.deepEqual([...machinesOff(hideMachine(all, 'a', true, known), later)], ['a']);
+  assert.ok(machinesOff(onlyMachine(all, 'a', known), later).has('c'));
+});
+
+test('a choice saved before machines could be hidden stays valid', () => {
+  assert.deepEqual(ids(parseFilter('{"machines":["a","b"],"hidden":[]}')), ['a~x', 'b~y']);
+});
+
+test('tasks follow the machine they run on', () => {
+  const tasks = [{ id: '1' }, { id: 'a~3', machine: { id: 'a' } }], off = new Set(['a']);
+  assert.deepEqual(onMachines(tasks, off).map(t => t.id), ['1']);
+  assert.equal(onMachines(tasks, new Set()), tasks);
+  assert.deepEqual([...offInView('live', groups, off)], ['a']);
+  assert.deepEqual([...offInView('g:one', groups, off)], ['a']);
+  // a hand-picked view and a group of a hidden machine show all their tasks
+  assert.equal(offInView('t:a~3', groups, off).size, 0);
+  assert.equal(offInView('g:a~x', groups, off).size, 0);
 });
 
 test('a chosen machine that was removed does not leave an empty list', () => {
-  assert.deepEqual(ids({ machines: ['gone'], hidden: [] }), ['one', 'two', 'a~x', 'b~y']);
+  assert.deepEqual(ids({ machines: ['gone'], off: ['gone'], hidden: [] }), ['one', 'two', 'a~x', 'b~y']);
 });
 
 test('a hidden group leaves the list and comes back; a new group with its id is not hidden', () => {
