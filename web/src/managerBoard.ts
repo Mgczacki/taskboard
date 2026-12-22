@@ -4,6 +4,7 @@
 // - the caps of each manager and their use (GET /api/managers), for the badge tooltip
 // - the short wait text of a task ("Waits on #302", "Approve push") for its canvas window header
 // - which button a "Need you" row of the group drop-down gets
+import { groupLabel } from './address';
 
 export type BoardKey = 'needsYou' | 'waitingOther' | 'running' | 'free' | 'blocked';
 export const BOARD_COLUMNS: [BoardKey, string][] = [['needsYou', 'Needs you'], ['waitingOther', 'Waiting on other'], ['running', 'Running'], ['free', 'Free'], ['blocked', 'Blocked']];
@@ -213,15 +214,15 @@ export function managerMenu(t: TaskLike, groups: GroupOfTask[], tasks: TaskLike[
     : t.status === 'parked' ? 'Bring this task back first. A task that is set aside cannot become a manager.' : undefined;
   const choices: ManagerChoice[] = [];
   for (const g of mine) {
-    const group = { id: g.id, name: g.name };
+    const group = { id: g.id, name: groupLabel({ name: g.name }) };
     const manager = groupManager(g);
     if (manager === t.id) {
-      choices.push({ kind: 'stop', group, label: `Stop managing ${g.name}` });
-      if (presetCount > 1 && !cannot) choices.push({ kind: 'preset', group, label: `Change preset of ${g.name}` });
+      choices.push({ kind: 'stop', group, label: `Stop managing ${group.name}` });
+      if (presetCount > 1 && !cannot) choices.push({ kind: 'preset', group, label: `Change preset of ${group.name}` });
     } else if (manager) {
       const m = tasks.find(x => x.id === manager);
-      choices.push({ kind: 'replace', group, current: { id: manager, num: m?.num, title: m?.title }, label: `Replace ${m ? `#${m.num}` : manager} as manager of ${g.name}`, disabled: cannot });
-    } else choices.push({ kind: 'make', group, label: `Make manager of ${g.name}`, disabled: cannot });
+      choices.push({ kind: 'replace', group, current: { id: manager, num: m?.num, title: m?.title }, label: `Replace ${m ? `#${m.num}` : manager} as manager of ${group.name}`, disabled: cannot });
+    } else choices.push({ kind: 'make', group, label: `Make manager of ${group.name}`, disabled: cannot });
   }
   const label = choices.length === 1 ? choices[0].label : choices.some(c => c.kind === 'stop') ? 'Manager role' : 'Make manager of…';
   return { label, choices };

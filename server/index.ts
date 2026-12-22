@@ -1823,6 +1823,8 @@ const fail = (res: express.Response, e: unknown) => res.status(400).json({ error
 app.get('/api/perf', async (_req, res) => res.json(await perf.snapshot()));
 // The task that a reference names: 12, #12, studio#12, an id (addresses.ts). tb uses it for a reference with a machine.
 app.get('/api/resolve', (req, res) => {
+  // name=<machine>: the id of the machine that tb list --machine names
+  if (typeof req.query.name === 'string') { try { res.json({ id: addresses.machineOf(req.query.name, machines.fleet()) }); } catch (e) { res.status(404).json({ error: e instanceof Error ? e.message : String(e) }); } return; }
   try { const t = addresses.findTask(String(req.query.ref || ''), [...store.all(), ...machines.remoteTasks()], machines.fleet()); res.json({ id: t.id, num: t.num, machine: t.machine || null }); }
   catch (e) { res.status(404).json({ error: e instanceof Error ? e.message : String(e) }); }
 });
