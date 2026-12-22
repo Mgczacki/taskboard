@@ -264,19 +264,38 @@ export class CleanupPending extends NotTyped {
 // resize a pane while a person reads: copy mode with the view above the newest output or with a selection, and a
 // client attached. Copy mode at the newest output with no selection hides nothing that a person reads, so Taskboard
 // ends it right before its first key. Without a client nobody reads, and copy mode ends as before.
-export const PANE_VIEW = '#{pane_mode}|#{scroll_position}|#{selection_present}|#{session_attached}';
-export interface PaneView { copy: boolean; reading: boolean }
-export function paneView(text: string): PaneView {
-  const [mode, scroll, selection, attached] = text.trim().split('|');
+// Task 547: a selection alone counted as reading with no time limit. The copy-mode bindings (scripts/tmux-settings.mjs)
+// keep the selection and copy mode after the mouse is released (copy-pipe-no-clear, already copied to the clipboard),
+// so a click that moved a few pixels leaves a selection until the next click. Observed on 2026-12-22 in #198: copy mode,
+// scroll_position 0, a selection of 2 cells, 1 client, and 3 messages waited 7 minutes with the reason "scrolled
+// back". Now a selection at the newest output counts as reading only for SELECTION_IDLE_MS after the last key or mouse
+// event of a client (#{session_activity}: tmux sets it on client input and on attach, not on pane output or send-keys).
+// A view above the newest output still counts as reading with no time limit.
+export const PANE_VIEW = '#{pane_mode}|#{scroll_position}|#{selection_present}|#{session_attached}|#{session_activity}';
+export const SELECTION_IDLE_MS = 60_000;
+// reading: a person reads; selection: the reason is a recent selection at the newest output (not a scrolled-back view)
+export interface PaneView { copy: boolean; reading: boolean; selection: boolean }
+export function paneView(text: string, now = Date.now()): PaneView {
+  const [mode, scroll, selection, attached, activity] = text.trim().split('|');
   const copy = mode === 'copy-mode';
-  return { copy, reading: copy && Number(attached) > 0 && (Number(scroll) > 0 || selection === '1') };
+  const client = copy && Number(attached) > 0;
+  const scrolled = client && Number(scroll) > 0;
+  // an unknown time (an older tmux, or no field) counts as recent input: the message waits, as before
+  const inputAt = Number(activity) * 1000;
+  const recent = !(inputAt > 0) || now - inputAt < SELECTION_IDLE_MS;
+  const selecting = client && !scrolled && selection === '1' && recent;
+  return { copy, reading: scrolled || selecting, selection: selecting };
 }
-const readView = async (io: Pick<DeliverIO, 'tmux'>, session: string) => paneView(await io.tmux('display-message', '-p', '-t', '=' + session + ':', PANE_VIEW));
-export const readingReason = (num: number) => `A person reads older output in the terminal of #${num} (scrolled back). Taskboard sends no key until the view is back at the newest output ("Back to live").`;
+const readView = async (io: Pick<DeliverIO, 'tmux' | 'now'>, session: string) => paneView(await io.tmux('display-message', '-p', '-t', '=' + session + ':', PANE_VIEW), io.now());
+export const readingReason = (num: number, view?: PaneView) => view?.selection
+  ? `A person selected text in the terminal of #${num}. Taskboard sends no key until the selection ends ("Back to live" or a click), or until ${SELECTION_IDLE_MS / 1000} s pass with no key or click in the terminal.`
+  : `A person reads older output in the terminal of #${num} (scrolled back). Taskboard sends no key until the view is back at the newest output ("Back to live").`;
+// the view that made the last leaveCopyMode of each session return false, for the reason text
+const lastReading = new Map<string, PaneView>();
 // Ends copy mode before Taskboard's keys. False, with no key sent, when a person reads older output in the pane.
-async function leaveCopyMode(io: Pick<DeliverIO, 'tmux'>, session: string): Promise<boolean> {
+async function leaveCopyMode(io: Pick<DeliverIO, 'tmux' | 'now'>, session: string): Promise<boolean> {
   const view = await readView(io, session);
-  if (view.reading) return false;
+  if (view.reading) { lastReading.set(session, view); return false; }
   if (view.copy) await io.tmux('send-keys', '-X', '-t', '=' + session + ':', 'cancel');
   return true;
 }
@@ -430,7 +449,7 @@ async function typeMessage(io: DeliverIO, t: Target, text: string, agent: Prompt
       if (t.id) recovery.write(t.id, undefined);
       throw refused || new NotTyped('A person typed before delivery started.', 'busy');
     }
-    if (!await leaveCopyMode(io, t.session)) { if (t.id) recovery.write(t.id, undefined); throw new NotTyped(readingReason(t.num), 'busy'); }
+    if (!await leaveCopyMode(io, t.session)) { if (t.id) recovery.write(t.id, undefined); throw new NotTyped(readingReason(t.num, lastReading.get(t.session)), 'busy'); }
     wrote = true;
     mark();
     if (pasted) await io.paste(t.session, text);
@@ -554,7 +573,8 @@ export async function recoverText(t: Target, io: DeliverIO = realIO): Promise<Re
     if (!left && io.marks) io.marks.write(t.id!, io.marks.read(t.id!).filter(m => m.hash !== hashOf(entry.text)));
   };
   const pane = (await io.tmux('display-message', '-p', '-t', '=' + t.session + ':', '#{pane_id}:#{pane_pid}')).trim();
-  if ((await readView(io, t.session)).reading) { save(`Cleanup waits: ${readingReason(t.num)}`); return; }
+  const view = await readView(io, t.session);
+  if (view.reading) { save(`Cleanup waits: ${readingReason(t.num, view)}`); return; }
   const screen = await io.capture(t.session);
   // The box shows only text that Taskboard typed: the whole message (or its paste placeholder), or the start of it.
   const ours = (s: string) => {
@@ -638,7 +658,7 @@ export async function recoverText(t: Target, io: DeliverIO = realIO): Promise<Re
   if (!same(last) || boxState(last, agent, true) !== 'draft') return;
   recovery.write(t.id, { ...entry, confirmed: false, attempts: entry.attempts + 1, attemptedAt: io.now(),
     reason: `Watcher Enter retry ${entry.attempts + 1} of 2. Submission is not confirmed.` });
-  if (!await leaveCopyMode(io, t.session)) { save(`Cleanup waits: ${readingReason(t.num)}`); return; }
+  if (!await leaveCopyMode(io, t.session)) { save(`Cleanup waits: ${readingReason(t.num, lastReading.get(t.session))}`); return; }
   await io.tmux('send-keys', '-t', '=' + t.session + ':', 'Enter');
 }
 
@@ -815,7 +835,7 @@ async function aroundDraftByAgent(io: DeliverIO, t: Target, text: string, agent:
   if (!before || draftStashed(screen, agent)) return null; // a second stash would replace the person's first one
   const now = await io.capture(t.session);
   if (boxOf(now) !== before || boxState(now, agent) !== 'draft') throw new NotTyped(`The input box of ${name} in #${t.num} changed while Taskboard read the draft.`, 'draft');
-  if (!await leaveCopyMode(io, t.session)) throw new NotTyped(readingReason(t.num), 'busy');
+  if (!await leaveCopyMode(io, t.session)) throw new NotTyped(readingReason(t.num, lastReading.get(t.session)), 'busy');
   // Exactly one key. A second ctrl+c in an empty Codex box would stop the turn or end Codex.
   await io.tmux('send-keys', '-t', target, agent === 'claude' ? 'C-s' : 'C-c');
   if (!await boxBecomes(io, t, agent, isEmpty)) {
@@ -876,7 +896,8 @@ export async function deliverText(t: Target, raw: string, io: DeliverIO = realIO
     throw new NotTyped(`A person typed in #${t.num} within the last 3 s.`, 'busy');
   // A pane in copy mode would take the keys as copy-mode commands. A person who reads older output keeps the view:
   // no key, no resize, and the message waits. Otherwise copy mode ends right before the first key (leaveCopyMode).
-  if ((await readView(io, t.session)).reading) throw new NotTyped(readingReason(t.num), 'busy');
+  const view = await readView(io, t.session);
+  if (view.reading) throw new NotTyped(readingReason(t.num, view), 'busy');
   const restoreSize = await usableSize(io, t.session, agent);
   const release = io.hold(t.session);
   if (t.id) recovery.active.add(t.id);
