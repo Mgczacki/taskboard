@@ -36,6 +36,7 @@ import * as inboxDelivery from './inbox-delivery.ts';
 import { cleanLeftover, DeliveryUnconfirmed, draftQuiet, fitUnwatched, notReadyReason, NotTyped, oneLine, recoverText, textError, type Recovered } from './deliver-text.ts';
 import * as recovery from './text-recovery.ts';
 import * as groups from './groups.ts';
+import * as mutedNotices from './muted-notices.ts';
 import * as terminalInput from './terminal-input.ts';
 import { boxState, inputBox, plainText, squash, type BoxState, type PromptAgent } from './type-command.ts';
 
@@ -50,6 +51,10 @@ export const MAX_OPEN = 50; // messages queued for automatic delivery to one tas
 export const MAX_BYTES = 500_000; // characters of text that wait for one task
 const KEEP_DELIVERED = 20; // delivered and expired messages kept in the file, with the time and the path
 export const EXPIRE_MS = 60 * 60_000; // a failed message closes after this, once the agent took a turn after the failure
+// A message that automatic delivery stopped (blockedAt) stays open for a person to retry. After this time, and a turn
+// of the agent after the failure, it closes too. resumeStuck no longer revives it after REVIVE_MS. Task 539: task 198
+// showed "Message 7f3a7d33 was not delivered" on 2026-12-21 for 14 messages that failed on 2026-12-12.
+export const BLOCKED_EXPIRE_MS = 24 * 60 * 60_000;
 export const MAX_FAILED = 20; // failed messages kept open for one task
 export const HOOK_ROOM = 9000; // characters for messages in one hook answer (Claude Code keeps 10,000 of hook context)
 export const RESUME_MAX_MS = 30 * 60_000; // a task that stops at start is resumed after 1, 2, 4 ... minutes, at most this
@@ -577,6 +582,8 @@ export function tellSupervisors(t: Task, reason: string, id: string) {
   const targets = new Set(['controller', ...groups.groupsOf(t.id).map(g => g.manager).filter((x): x is string => !!x)]);
   for (const target of targets) {
     if (target === t.id || !store.get(target)) continue;
+    // Taskboard keeps trying by itself, so the controller (the user's chat) can skip this notice (task 537, Item A)
+    if (target === 'controller' && mutedNotices.mute({ kind: 'delivery wait', task: t.id, num: t.num, text: reason })) continue;
     const name = `delivery-${t.id}-${id}.md`;
     try {
       docs.uploadSystem(target, name, `# Message delivery waits for #${t.num}\n\nObserved: ${reason}\n\nTaskboard sends no more files about this wait. Read tb show ${t.num}. A message is never an approval.\n`);
@@ -609,7 +616,8 @@ function readLimit(taskId: string): { reason: string; since: string; id: string;
   try { return JSON.parse(readFileSync(join(store.taskDir(taskId), 'delivery-limit.json'), 'utf8')); } catch { return undefined; }
 }
 
-// Closes failed messages: the ones older than EXPIRE_MS after the agent took a turn, and the oldest ones over MAX_FAILED.
+// Closes failed messages: the ones older than EXPIRE_MS after the agent took a turn (BLOCKED_EXPIRE_MS when automatic
+// delivery stopped them), and the oldest ones over MAX_FAILED.
 // A turn after the failure: a later message was delivered after it failed, or the status of the task changed after it.
 export function expireFailed(taskId: string, now = Date.now()) {
   const t = store.get(taskId); if (!t) return;
@@ -618,7 +626,8 @@ export function expireFailed(taskId: string, now = Date.now()) {
   if (!failed.length) return;
   const failedAt = (q: Queued) => Date.parse(q.triedAt || q.queued);
   const turnAfter = (q: Queued) => items.some(x => x.state === 'delivered' && x.deliveredAt && Date.parse(x.deliveredAt) > failedAt(q)) || Date.parse(t.statusAt) > failedAt(q);
-  const close = failed.filter((q, i) => i < failed.length - MAX_FAILED || (!q.blockedAt && !recovery.read(taskId) && now - failedAt(q) >= EXPIRE_MS && turnAfter(q)));
+  const close = failed.filter((q, i) => i < failed.length - MAX_FAILED ||
+    (!recovery.read(taskId) && now - failedAt(q) >= (q.blockedAt ? BLOCKED_EXPIRE_MS : EXPIRE_MS) && turnAfter(q)));
   if (!close.length) return;
   const folder = join(store.taskDir(taskId), 'failed-messages');
   mkdirSync(folder, { recursive: true });

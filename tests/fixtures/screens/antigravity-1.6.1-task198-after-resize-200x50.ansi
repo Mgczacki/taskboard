@@ -1,0 +1,50 @@
+      • Builder prompt delivery ([94mQUALITY TRANSFORMATIONS[39m) was
+      observed verbatim in Langfuse on [94m2/4[39m builds ([94mcqf-02[39m, [94mcqf-[39m
+      [94m03[39m) and redacted ([94munknown[39m in Langfuse input, inferred from
+      [94m100%[39m Preview presence) on [94m2/4[39m ([94mcqf-01[39m, [94mcqf-04[39m).
+  • [1mScores, time, and cost ([0m[94m444167abb[1m[39m vs Stage v11.2 [0m[94m33b248af3d6a[1m[39m,[0m
+  [94mAuto-Eval[1m[39m off, observed):[0m
+      • Both arms passed [94m4/4[39m with identical builder scores ([94m9, 9,[39m
+      [94m10, 10[39m) and [94m1[39m retry each.
+      • Mean build time dropped from [94m672 s[39m on Stage v11.2 to [94m561[39m
+      [94ms[39m on [94m444167abb[39m ([94m-16.5%[39m).
+      • Full Stage report cost totaled [94m$0.4739[39m on [94m444167abb[39m vs
+      [94m$0.3786[39m on Stage v11.2. Langfuse LLM totals were [94m$0.3237[39m vs
+      [94m$0.3195[39m ([94m+1.3%[39m), with [94m$0.1238[39m of the Stage gap coming from
+      non-LLM asset generation on [94mcqf-02[39m.
+  • [1mOpening [0m[94m390x844[1m[39m screenshots (observed, [0m[94m0[1m[39m page or console[0m
+  [1merrors across all [0m[94m8[1m[39m builds; multi-step play unknown):[0m Visuals
+  were mixed at boot. [94m444167abb[39m produced richer illustrated
+  ingredients and stations on [94mcqf-04-alchemist-workbench[39m at lower
+  cost ([94m$0.1044[39m vs [94m$0.1518[39m) and faster time ([94m544 s[39m vs [94m726 s[39m),
+  while Stage v11.2 opened with a cleaner grid layout on [94mcqf-01[39m
+  (where [94m444167abb[39m clipped the locomotive on the left border) and
+  a richer reef backdrop on [94mcqf-02[39m. Both kept behind-shuttle
+  docking views on [94mcqf-03[39m.
+[90m? for shortcuts[39m                                                                                                                                                                [33mauto[2m[39m · Gemini Neon · high
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

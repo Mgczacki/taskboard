@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { localScriptEnvironment, localScriptExecution } from '../server/local-script.ts';
+import { localScriptEnvironment, localScriptExecution, localScriptSource } from '../server/local-script.ts';
 
 test('the local runtime writes report prose and denies protected effects', { skip: process.platform !== 'darwin' }, () => {
   const root = mkdtempSync(join(tmpdir(), 'tb-local-script-'));
@@ -41,6 +41,14 @@ test('the local runtime writes report prose and denies protected effects', { ski
     writeFileSync(join(task, 'ask.json'), 'private fixture');
     symlinkSync(join(task, 'ask.json'), join(outbox, 'read-escape'));
     assert.notEqual(run(`import fs from 'node:fs'; console.log(fs.readFileSync(${JSON.stringify(join(outbox, 'read-escape'))}, 'utf8'));`).status, 0);
+    // a report reads the subfolders of its own task folder (permit 39d93d0f of task 408 could not read its inbox)
+    mkdirSync(join(task, 'inbox'));
+    writeFileSync(join(task, 'inbox', 'rows.json'), '{"rows":2}');
+    const inbox = run(`import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(join(outbox, 'rows.md'))}, String(JSON.parse(fs.readFileSync(${JSON.stringify(join(task, 'inbox', 'rows.json'))})).rows));`);
+    assert.equal(inbox.status, 0, inbox.stderr);
+    assert.equal(readFileSync(join(outbox, 'rows.md'), 'utf8'), '2');
+    assert.notEqual(run(`import fs from 'node:fs'; fs.readFileSync(${JSON.stringify(join(task, 'ask.json'))});`).status, 0);
+    assert.notEqual(run(`import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(join(task, 'inbox', 'rows.json'))}, 'changed');`).status, 0);
     const network = run(`import net from 'node:net'; net.connect(4317, '127.0.0.1').on('error', () => process.exit(7));`);
     assert.notEqual(network.status, 0);
     const signal = run(`process.kill(process.ppid, 0);`);
@@ -50,4 +58,10 @@ test('the local runtime writes report prose and denies protected effects', { ski
     const replaceNode = run(`process.execve(process.execPath, [process.execPath, '-e', 'process.exit(0)'], {});`);
     assert.notEqual(replaceNode.status, 0);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a local script that starts programs is refused when the task asks, not after approval', () => {
+  assert.throws(() => localScriptSource(`import { execSync } from 'node:child_process'; execSync('aws s3 ls');`), /cannot start other programs/);
+  assert.throws(() => localScriptSource(`const cp = require("child_process");`), /cannot start other programs/);
+  assert.doesNotThrow(() => localScriptSource(`import fs from 'node:fs'; fs.writeFileSync('outbox/a.md', 'child_process is a word in this text');`));
 });

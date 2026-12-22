@@ -111,35 +111,52 @@ test('scripts cannot wrap operations that need their own user decision', () => {
   }
 });
 
-test('only an urgent task can run a script with unknown commands, and each run checks the current mode', async () => {
+test('a script with an unknown command needs a person, except in urgent mode, and each run checks the decider', async () => {
   const task = freshTask('urgent-script'), other = freshTask('ordinary-script');
   const file = join(task.cwd, 'run_judge.sh');
   const step = { command: 'bash run_judge.sh' };
+  // A command name in a variable with literal values and $(( )) arithmetic are classified (task 537).
+  for (const source of ['K=(printf "%s")\n"${K[@]}" array', 'K=(kubectl --context prod)\n"${K[@]}" get pods', 'K=printf\n$K variable',
+    'age=$(( $(date +%s) - $(date +%s) ))\nprintf "%s" "$age"']) {
+    writeFileSync(file, source);
+    assert.equal(permits.validate(other, [step]).steps[0].unclassified, undefined, source);
+  }
   urgent.turnOn(task, 'user', 'Test script permits');
   try {
-    for (const source of [
-      'K=(printf "%s")\n"${K[@]}" array',
-      'K=(kubectl --context prod)\n"${K[@]}" get pods',
-      'K=printf\n$K variable',
-      'age=$(( $(date +%s) - $(date +%s) ))\nprintf "%s" "$age"',
-      '`printf printf` command',
-    ]) {
+    for (const source of ['`printf printf` command', 'K=$(which printf)\n$K variable']) {
       writeFileSync(file, source);
-      assert.throws(() => permits.validate(other, [step]), /cannot classify/);
+      // not refused: the permit waits for a person (cardNeedsManual reads payload.manual)
+      assert.match(permits.validate(other, [step]).steps[0].unclassified!, /could not classify/);
+      assert.equal(permits.validate(task, [step]).steps[0].unclassified, undefined);
       assert.match(permits.validate(task, [step]).steps[0].scriptHash!, /^[a-f0-9]{64}$/);
     }
     const changed = permits.request(task, 'Check the script hash', [step]);
-    writeFileSync(file, 'K=printf\n$K changed');
-    const disabled = permits.request(task, 'Check the current mode', [step]);
-    let ran = false;
-    const execute = async () => { ran = true; return { code: 0, signal: null, output: '' }; };
+    writeFileSync(file, '`printf printf` changed');
+    const automatic = permits.request(task, 'Check the current mode', [step]);
+    const byUser = permits.request(other, 'A person decides', [step]);
+    let ran = 0;
+    const execute = async () => { ran++; return { code: 0, signal: null, output: '' }; };
     await permits.run(changed, task, 'urgent', '', '', execute);
     assert.match(changed.error!, /approved steps changed/);
     urgent.turnOff(task, 'user');
-    await permits.run(disabled, task, 'user', '', '', execute);
-    assert.match(disabled.error!, /cannot classify/);
-    assert.equal(ran, false);
+    await permits.run(automatic, task, 'permissions', '', '', execute);
+    assert.match(automatic.error!, /automatic approval cannot run it/);
+    assert.equal(ran, 0);
+    await permits.run(byUser, other, 'user', '', '', execute);
+    assert.equal(byUser.state, 'succeeded', byUser.error);
+    assert.equal(ran, 1);
   } finally { urgent.turnOff(task, 'user'); }
+});
+
+test('an interpreter option before the script still names the script file', () => {
+  assert.equal(permits.scriptArgument(['/usr/bin/python3', '-B', 'evidence/query.py']), 'evidence/query.py');
+  assert.equal(permits.scriptArgument(['python3', '-X', 'utf8', '-u', 'a.py']), 'a.py');
+  assert.equal(permits.scriptArgument(['bash', '-eu', 'run.sh']), 'run.sh');
+  assert.equal(permits.scriptArgument(['python3', '-m', 'pytest']), undefined);
+  assert.equal(permits.scriptArgument(['node', '--inspect', 'a.js']), undefined);
+  const task = freshTask('python-option');
+  writeFileSync(join(task.cwd, 'query.py'), 'print(1)\n');
+  assert.match(permits.validate(task, [{ command: '/usr/bin/python3 -B query.py' }]).steps[0].scriptHash!, /^[a-f0-9]{64}$/);
 });
 
 test('urgent permits still inspect protected calls and output paths next to unknown commands', () => {
@@ -182,11 +199,13 @@ test('urgent scripts can construct process commands without hiding known actions
     ] as const) {
       const step = { command: `${bin} ${file}` };
       writeFileSync(join(task.cwd, file), source);
-      assert.throws(() => permits.validate(other, [step]), /cannot classify|local-script/);
+      assert.ok(permits.validate(other, [step]).steps[0].unclassified);
       assert.ok(permits.validate(task, [step]).steps[0].scriptHash);
       for (const operation of blocked) {
         writeFileSync(join(task.cwd, file), source + '\n' + operation);
         assert.throws(() => permits.validate(task, [step]), /user decision|separate review/, operation);
+        // the protected rules apply also to a script that waits for a person
+        assert.throws(() => permits.validate(other, [step]), /user decision|separate review/, operation);
       }
     }
   } finally { urgent.turnOff(task, 'user'); }

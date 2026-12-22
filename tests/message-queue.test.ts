@@ -402,6 +402,27 @@ test('a failed message closes after an hour once the agent took a turn, and at m
   assert.equal(queue.viaHook(t.id, 'f0'), null);
 });
 
+// Task 539: task 198 showed 14 messages that automatic delivery stopped on 2026-12-12 as a delivery wait on 2026-12-21.
+test('a message that automatic delivery stopped closes after a day once the agent took a turn', () => {
+  const n = ++num;
+  const now = Date.parse('2026-12-21T17:30:00.000Z'), ago = (min: number) => new Date(now - min * 60_000).toISOString();
+  const t = store.create({ id: `blocked-${n}`, num: n, title: 'Blocked fixture', agent: 'antigravity', status: 'working', cwd: root, folder: root, session: `task-${n}`, sessionId: `fixture-${n}`, desc: '' });
+  store.update(t.id, { statusAt: ago(10) });
+  const blocked = (id: string, min: number) => ({ id, text: `notice ${id}`, kind: 'message', from: 'taskboard', queued: ago(min + 5), triedAt: ago(min), blockedAt: ago(min), state: 'failed', reason: 'Message waited for 5 minutes. Automatic delivery stopped.', tries: 150 });
+  mkdirSync(store.taskDir(t.id), { recursive: true });
+  writeFileSync(join(store.taskDir(t.id), 'message-queue.json'), JSON.stringify([blocked('old', 9 * 24 * 60), blocked('today', 120)]));
+  queue.start(); queue.stop();
+  assert.equal(queue.deliveryWait(t.id)?.id, 'old', 'before: the old message shows as a delivery wait');
+  queue.expireFailed(t.id, now);
+  // a blocked message from 2 hours ago stays open for a person to retry; the one from 9 days ago closes
+  assert.deepEqual(queue.forView(t.id).map(q => q.id), ['today']);
+  assert.equal(queue.list(t.id).find(q => q.id === 'old')!.state, 'expired');
+  // no turn after the failure: an old blocked message stays open
+  store.update(t.id, { statusAt: ago(10 * 24 * 60) });
+  queue.expireFailed(t.id, now + 2 * 24 * 60 * 60_000);
+  assert.deepEqual(queue.forView(t.id).map(q => q.id), ['today']);
+});
+
 test('the controller: queued while it does not run, typed when it runs and its box is empty', { timeout: 60000 }, async () => {
   const t = store.create({ id: 'controller', num: 0, title: 'Controller', agent: 'claude', status: 'working', cwd: root, folder: root, session: 'tb-controller', sessionId: 'fixture-ctl', desc: '', role: 'controller' });
   mkdirSync(store.taskDir(t.id), { recursive: true });

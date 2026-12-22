@@ -14,7 +14,7 @@ import * as approvals from './approvals.ts';
 import * as urgent from './urgent.ts';
 import { gitOperation, gitReadOnly, pathArguments, productionWrite, runsScript } from './hooks/script-command.mjs';
 import { inspectJavaScript, inspectPython, inspectShell } from './script-inspection.ts';
-import { localScriptEnvironment, localScriptExecution } from './local-script.ts';
+import { localScriptEnvironment, localScriptExecution, localScriptSource } from './local-script.ts';
 
 export type StepState = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 export type PermitState = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'denied' | 'expired' | 'unknown';
@@ -22,6 +22,9 @@ export interface PermitStep {
   command: string; argv: string[]; cwd: string; timeoutSeconds: number; network: boolean;
   env?: Record<string, string>; envPaths?: Record<string, string>; unsetEnv?: string[]; reviewRule?: string;
   scriptHash?: string;
+  // the script has a process call that Taskboard could not classify: only the user, or the controller on the user's
+  // request, decides the permit (manualReason)
+  unclassified?: string;
   localScript?: boolean;
   state: StepState; startedAt?: string; finishedAt?: string; exitCode?: number | null; signal?: string | null;
   outputTail?: string; error?: string;
@@ -264,24 +267,56 @@ function risk(argv: string[], cwd: string, task: Task, network: boolean): string
   if (!/^(pwd|rg|ls|cat|head|tail|wc|echo|true|false|test|stat)$/.test(bin)) flags.push('Writes in task paths');
   return flags;
 }
-function scriptHash(argv: string[], cwd: string, roots: string[], otherWorktrees: ReturnType<typeof taskWorktrees>, taskId: string, localScript = false): string | undefined {
+// Interpreter options before the script file: options without a value, and options that take the next word.
+const INTERPRETER_OPTIONS: Record<string, { flags: string[]; values: string[] }> = {
+  python: { flags: ['-B', '-u', '-O', '-OO', '-I', '-E', '-s', '-S', '-q', '-b', '-bb', '-d', '-v', '-R', '-P'], values: ['-X', '-W'] },
+  sh: { flags: ['-e', '-x', '-u', '-v', '-ex', '-eu', '-eux', '-xe'], values: ['-o'] },
+};
+// The script file that an interpreter command runs (python3 -B x.py gives x.py), or undefined
+export function scriptArgument(argv: string[]): string | undefined {
   const bin = argv[0].split('/').pop() || '';
-  const name = /^(bash|sh|zsh|python|python3|node)$/.test(bin) ? argv[1] : /\.(sh|py|js|mjs)$/.test(argv[0]) ? argv[0] : undefined;
+  if (/\.(sh|py|js|mjs)$/.test(argv[0]) && !/^(bash|sh|zsh|python[0-9.]*|node)$/.test(bin)) return argv[0];
+  if (!/^(bash|sh|zsh|python[0-9.]*|node)$/.test(bin)) return;
+  const options = bin.startsWith('python') ? INTERPRETER_OPTIONS.python : bin === 'node' ? { flags: [], values: [] } : INTERPRETER_OPTIONS.sh;
+  let i = 1;
+  while (i < argv.length && argv[i].startsWith('-')) {
+    if (options.flags.includes(argv[i])) i++;
+    else if (options.values.includes(argv[i])) i += 2;
+    else return;
+  }
+  return argv[i];
+}
+// The reason why Taskboard could not classify a process call in a script: such a permit needs a decision by the user
+// (or by the controller on the user's request). It never refused the request, and the Permissions setting skips it.
+const UNCLASSIFIED = /cannot classify a command|could not be checked|constructs a process command|needs a separate review/;
+function scriptHash(argv: string[], cwd: string, roots: string[], otherWorktrees: ReturnType<typeof taskWorktrees>, taskId: string, localScript = false): { hash: string; unclassified?: string } | undefined {
+  const bin = argv[0].split('/').pop() || '';
+  const name = scriptArgument(argv);
   if (!name || name.startsWith('-')) return;
   const target = isAbsolute(name) ? name : join(cwd, name);
   const missing = 'The script file must exist when you request the permit.';
   let real: string, content: Buffer;
   try { real = realpathSync(target); } catch { throw new Error(missing); }
-  if (!roots.some(root => inside(root, real))) throw new Error('The script file is outside this task.');
+  if (!roots.some(root => inside(root, real))) throw new Error(`The script file is outside this task. Copy it into one of these folders and request again: ${[...new Set(roots)].join(', ')}.`);
   try { content = readFileSync(real); } catch { throw new Error(missing); }
+  let unclassified: string | undefined;
   if (!localScript) {
     const inspect = bin === 'node' || /\.(mjs|cjs|js)$/.test(real) ? inspectJavaScript
       : /^python[0-9.]*$/.test(bin) || /\.py$/.test(real) ? inspectPython : inspectShell;
     // Check the current task mode both at request time and before execution.
-    const paths = inspect(content.toString('utf8'), cwd, urgent.active(taskId));
+    const source = content.toString('utf8'), allow = urgent.active(taskId);
+    let paths: string[];
+    try { paths = inspect(source, cwd, allow); }
+    catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (allow || !UNCLASSIFIED.test(message)) throw error;
+      // The protected operation rules still apply to every call that can be classified.
+      paths = inspect(source, cwd, true);
+      unclassified = `Taskboard could not classify a process call in ${name}. The user decides this permit.`;
+    }
     checkWorktreeAccess(paths, dirname(real), otherWorktrees);
   }
-  return createHash('sha256').update(content).digest('hex');
+  return { hash: createHash('sha256').update(content).digest('hex'), ...(unclassified ? { unclassified } : {}) };
 }
 // Resolve an existing parent as well, so a new output file below a symlink gets the same check.
 function realTarget(path: string): string {
@@ -369,12 +404,17 @@ function validateSteps(task: Task, inputs: StepInput[], externalRequest = false)
     if (input.localScript) {
       if (input.network || settings.env || settings.unsetEnv) throw new Error('Local scripts cannot use network access or environment settings.');
       localScriptExecution(argv, cwd, ownTaskFolder);
+      try { localScriptSource(readFileSync(resolve(cwd, argv[1]), 'utf8')); }
+      catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
     }
-    return { ...settings, ...(settings.env ? { envPaths } : {}), ...(input.localScript ? { localScript: true } : {}), cwd, timeoutSeconds, network: input.network === true, scriptHash: scriptHash(argv, cwd, [...roots, cwd], otherWorktrees, task.id, input.localScript), state: 'pending' as const };
+    const script = scriptHash(argv, cwd, [...roots, cwd], otherWorktrees, task.id, input.localScript);
+    return { ...settings, ...(settings.env ? { envPaths } : {}), ...(input.localScript ? { localScript: true } : {}), cwd, timeoutSeconds, network: input.network === true, scriptHash: script?.hash, ...(script?.unclassified ? { unclassified: script.unclassified } : {}), state: 'pending' as const };
   });
   if (steps.reduce((sum, s) => sum + s.timeoutSeconds, 0) > 300) throw new Error('The sequence exceeds five minutes.');
-  return { steps, riskFlags: [...new Set(steps.flatMap(s => risk(s.argv, s.cwd, task, s.network)))] };
+  return { steps, riskFlags: [...new Set([...steps.flatMap(s => risk(s.argv, s.cwd, task, s.network)), ...(steps.some(s => s.unclassified) ? ['Unclassified process call'] : [])])] };
 }
+// Why this permit needs a person's decision and not the Permissions setting, or undefined
+export const manualReason = (p: Pick<Permit, 'steps'>) => p.steps.find(s => s.unclassified)?.unclassified;
 export function canPermitRefusal(task: Task, refusal: { command: string; cwd?: string; toolName?: string }): boolean {
   if (refusal.toolName && refusal.toolName !== 'Bash') return false;
   try { validate(task, [{ command: refusal.command, cwd: refusal.cwd || task.cwd }]); return true; }
@@ -437,6 +477,7 @@ export async function runSupervised(p: Permit, task: Task, starter: typeof procs
     const hash = stepHash(task.id, [checked]);
     if (hash !== p.stepHash || checked.scriptHash !== step.scriptHash) throw new Error('The approved command, folder, or script changed.');
     if (JSON.stringify(checked.argv) !== JSON.stringify(step.argv)) throw new Error('The approved arguments changed.');
+    checkPersonDecided([checked], card.decidedBy.by);
     await guard(task, step);
     p.state = 'running'; p.approvedBy = card.decidedBy.by; p.approvalRule = approvalRule(card.decidedBy.by); p.decidedAt = now(); p.startedAt = now();
     step.state = 'running'; step.startedAt = p.startedAt; save(p);
@@ -589,6 +630,12 @@ async function guard(task: Task, step: PermitStep, approvedExternal = false) {
     if (!(step.argv[0] === 'git' && (allowedTaskGit(step.argv) || allowedSharedGit(step.argv, task)) && reason.includes('run `tb git'))) throw new Error(reason);
   }
 }
+// A script with an unclassified process call runs only after a person's decision: the user on the dashboard, or the
+// controller with the user's own words. Urgent mode allows it, as before (the inspection then reports no such call).
+function checkPersonDecided(steps: PermitStep[], by: approvals.Decider['by']) {
+  const reason = steps.find(s => s.unclassified)?.unclassified;
+  if (reason && by !== 'user' && by !== 'controller') throw new Error(`${reason} An automatic approval cannot run it.`);
+}
 const approvalRule = (by: approvals.Decider['by'], riskClass?: string) => by === 'manager' ? 'group delegation' : by === 'permissions' ? 'Permissions setting' : by === 'urgent' ? 'urgent mode' : by === 'user' ? 'dashboard Run' : riskClass === 'low' ? 'low-risk command' : 'explicit user request';
 export async function run(p: Permit, task: Task, by: approvals.Decider['by'], comment = '', controllerRequestText = '', executor: typeof execute = execute) {
   if (expire(p) || p.state !== 'pending') return p;
@@ -603,6 +650,7 @@ export async function run(p: Permit, task: Task, by: approvals.Decider['by'], co
     const hash = stepHash(task.id, steps);
     if (hash !== p.stepHash) throw new Error('The approved steps changed.');
     if (steps.some((s, i) => JSON.stringify(s.argv) !== JSON.stringify(p.steps[i].argv))) throw new Error('The approved arguments changed.');
+    checkPersonDecided(steps, by);
   } catch (e) {
     p.state = 'failed'; p.error = e instanceof Error ? e.message : String(e);
     p.steps.forEach(s => s.state = 'cancelled'); p.finishedAt = now(); save(p); return p;
