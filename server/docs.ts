@@ -11,7 +11,7 @@ import * as groups from './groups.ts';
 import * as recovery from './text-recovery.ts';
 import * as terminalInput from './terminal-input.ts';
 
-export interface DocInfo { name: string; path: string; kind: 'md' | 'html' | 'other'; size: number; mtime: string; from?: { task: string; num: number; title: string; at: string }; sentTo?: { task: string; num: number; at: string }[]; pending?: boolean }
+export interface DocInfo { name: string; path: string; kind: 'md' | 'html' | 'other'; size: number; mtime: string; from?: { task: string; num: number; title: string; at: string; ref?: string }; sentTo?: { task: string; num: number; at: string; ref?: string }[]; pending?: boolean }
 
 export const outboxDir = (id: string) => join(store.taskDir(id), 'outbox');
 export const inboxDir = (id: string) => join(store.taskDir(id), 'inbox');
@@ -54,6 +54,16 @@ export function readNamedOutboxFile(task: string, name: string): string {
   return text;
 }
 const sentFile = (id: string) => join(inboxDir(id), '.sent.json');
+// A file from a task on another machine also keeps the address and the title of the task (ref: studio#12).
+interface SentEntry { task: string; at: string; orig?: string; ref?: string; num?: number; title?: string }
+const remoteSentFile = (id: string) => join(outboxDir(id), '.sent-remote.json');
+// The files of an outbox that went to tasks on other machines. Their inbox records are on those machines.
+export function recordRemoteSend(id: string, name: string, to: string, ref: string) {
+  const all = readJson<{ name: string; to: string; ref: string; at: string }[]>(remoteSentFile(id), []);
+  mkdirSync(outboxDir(id), { recursive: true });
+  writeFileSync(remoteSentFile(id), JSON.stringify([...all, { name: basename(name), to, ref, at: new Date().toISOString() }], null, 2));
+  store.touch(id);
+}
 const kindOf = (n: string): DocInfo['kind'] => /\.(md|markdown|txt)$/i.test(n) ? 'md' : /\.html?$/i.test(n) ? 'html' : 'other';
 
 function readJson<T>(f: string, d: T): T { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return d; } }
@@ -65,14 +75,15 @@ function list(dir: string): { name: string; path: string; size: number; mtime: s
 }
 
 export function docsFor(id: string) {
-  const sent = readJson<Record<string, { task: string; at: string }>>(sentFile(id), {});
+  const sent = readJson<Record<string, SentEntry>>(sentFile(id), {});
   const pending = new Set(readJson<string[]>(pendingFile(id), []));
   const inbox: DocInfo[] = list(inboxDir(id)).map(f => {
     const s = sent[f.name]; const src = s && store.get(s.task);
-    return { ...f, kind: kindOf(f.name), ...(pending.has(f.name) ? { pending: true } : {}), from: s ? { task: s.task, num: src?.num ?? 0, title: s.task === '__review' ? 'User Inbox (your comments)' : s.task === '__account_inbox' ? 'Taskboard messages' : src?.title ?? s.task, at: s.at } : undefined };
+    return { ...f, kind: kindOf(f.name), ...(pending.has(f.name) ? { pending: true } : {}), from: s ? { task: s.task, ...(s.ref ? { ref: s.ref } : {}), num: src?.num ?? s.num ?? 0, title: s.task === '__review' ? 'User Inbox (your comments)' : s.task === '__account_inbox' ? 'Taskboard messages' : src?.title ?? s.title ?? s.task, at: s.at } : undefined };
   });
   // who received each outbox file: scan other tasks' inbox records
-  const receivers: Record<string, { task: string; num: number; at: string }[]> = {};
+  const receivers: Record<string, { task: string; num: number; at: string; ref?: string }[]> = {};
+  for (const r of readJson<{ name: string; to: string; ref: string; at: string }[]>(remoteSentFile(id), [])) (receivers[r.name] ||= []).push({ task: r.to, num: Number(r.ref.split('#')[1]) || 0, ref: r.ref, at: r.at });
   for (const t of store.all()) {
     const r = readJson<Record<string, { task: string; at: string; orig?: string }>>(sentFile(t.id), {});
     for (const [name, s] of Object.entries(r)) if (s.task === id) (receivers[s.orig || name] ||= []).push({ task: t.id, num: t.num, at: s.at });
@@ -114,14 +125,15 @@ export function send(fromTask: string, name: string, toTask: string, expectedHas
 }
 
 // A file you drop on a task: saved in its inbox, and the agent is told like for a file sent from another task.
-export function upload(toTask: string, name: string, data: Buffer): string {
+// from: the sending task on another machine (peer-mail.ts), or nothing for a file of the user.
+export function upload(toTask: string, name: string, data: Buffer, from?: { task: string; ref: string; num: number; title: string }): string {
   mkdirSync(inboxDir(toTask), { recursive: true });
   const clean = basename(name).replace(/[^\w.\- ()]+/g, '_').replace(/^\.+/, '') || 'file';
   let target = clean, n = 2;
   while (existsSync(join(inboxDir(toTask), target))) target = basename(clean, extname(clean)) + `-${n++}` + extname(clean);
   writeFileSync(join(inboxDir(toTask), target), data);
   const sent = readJson<Record<string, unknown>>(sentFile(toTask), {});
-  sent[target] = { task: 'you', at: new Date().toISOString(), orig: basename(name) };
+  sent[target] = { ...(from || { task: 'you' }), at: new Date().toISOString(), orig: basename(name) };
   writeFileSync(sentFile(toTask), JSON.stringify(sent, null, 2));
   const pending = readJson<string[]>(pendingFile(toTask), []); pending.push(target);
   writeFileSync(pendingFile(toTask), JSON.stringify(pending));
@@ -148,16 +160,16 @@ export function removeFromInbox(taskId: string, name: string) {
 
 // Inbox files the agent has not been told about, with who sent each; clears the list.
 // Used by the prompt hook, by /inbox/tell and by `tb inbox wait`, so each file is reported once.
-export interface InboxArrival { name: string; path: string; from: { task: string; num?: number; title?: string } | null }
+export interface InboxArrival { name: string; path: string; from: { task: string; num?: number; title?: string; ref?: string } | null }
 export function takePending(taskId: string): InboxArrival[] {
   const pending = readJson<string[]>(pendingFile(taskId), []);
   if (!pending.length) return [];
   writeFileSync(pendingFile(taskId), '[]');
   told(taskId, pending);
-  const sent = readJson<Record<string, { task: string }>>(sentFile(taskId), {});
+  const sent = readJson<Record<string, SentEntry>>(sentFile(taskId), {});
   return pending.map(n => {
     const s = sent[n]; const t = s && store.get(s.task);
-    return { name: n, path: join(inboxDir(taskId), n), from: s ? { task: s.task, num: t?.num, title: t?.title } : null };
+    return { name: n, path: join(inboxDir(taskId), n), from: s ? { task: s.task, num: t?.num ?? s.num, title: t?.title ?? s.title, ref: s.ref } : null };
   });
 }
 
@@ -167,7 +179,7 @@ export function takeInboxNotice(taskId: string): string | null {
   if (terminalInput.held(store.get(taskId)?.session || '') || recovery.active.has(taskId) || (entry && !entry.confirmed && entry.entered !== false)) return null;
   const pending = takePending(taskId);
   if (!pending.length) return null;
-  const lines = pending.map(f => `- ${f.path}${f.from?.num ? ` (from task #${f.from.num} "${f.from.title}")` : ''}`);
+  const lines = pending.map(f => `- ${f.path}${f.from?.num ? ` (from task ${f.from.ref || `#${f.from.num}`} "${f.from.title}")` : ''}`);
   return `New file${pending.length > 1 ? 's' : ''} in your Taskboard inbox. Read ${pending.length > 1 ? 'them' : 'it'} before continuing if relevant:\n${lines.join('\n')}`;
 }
 
@@ -177,10 +189,10 @@ export const pendingNames = (taskId: string) => readJson<string[]>(pendingFile(t
 export function pendingInboxNotice(taskId: string): { notice: string; names: string[] } | null {
   const names = readJson<string[]>(pendingFile(taskId), []);
   if (!names.length) return null;
-  const sent = readJson<Record<string, { task: string }>>(sentFile(taskId), {});
+  const sent = readJson<Record<string, SentEntry>>(sentFile(taskId), {});
   const lines = names.map(name => {
-    const sender = store.get(sent[name]?.task);
-    return `- ${join(inboxDir(taskId), name)}${sender ? ` (from task #${sender.num} "${sender.title}")` : ''}`;
+    const s = sent[name], own = s && store.get(s.task), sender = own ? { ref: `#${own.num}`, title: own.title } : s?.ref ? { ref: s.ref, title: s.title } : null;
+    return `- ${join(inboxDir(taskId), name)}${sender ? ` (from task ${sender.ref} "${sender.title}")` : ''}`;
   });
   return { notice: `New file${names.length > 1 ? 's' : ''} in your Taskboard inbox. Read ${names.length > 1 ? 'them' : 'it'} before continuing if relevant:\n${lines.join('\n')}`, names };
 }
@@ -202,6 +214,7 @@ export function edges() {
   for (const t of store.all()) {
     const r = readJson<Record<string, { task: string; at: string; orig?: string }>>(sentFile(t.id), {});
     for (const [name, s] of Object.entries(r)) out.push({ from: s.task, to: t.id, name: s.orig || name, at: s.at });
+    for (const s of readJson<{ name: string; to: string; at: string }[]>(remoteSentFile(t.id), [])) out.push({ from: t.id, to: s.to, name: s.name, at: s.at });
   }
   return out;
 }
