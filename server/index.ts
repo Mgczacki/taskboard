@@ -32,6 +32,10 @@ import * as accountProbe from './account-probe.ts';
 import * as load from './load.ts';
 import * as external from './external.ts';
 import * as machines from './machines.ts';
+import * as peer from './peer.ts';
+import * as peerFiles from './peer-files.ts';
+import * as peerPages from './peer-pages.ts';
+import * as controllerLink from './controller-link.ts';
 import * as addresses from './addresses.ts';
 import * as browserForward from './browser-forward.ts';
 import * as machine from './machine.ts';
@@ -245,6 +249,14 @@ await agents.installAgyPlugin();
 await tmuxHealth.repairAtStart();
 tmuxHealth.start();
 
+// Requests that `tailscale serve` passes on: paired machines and paired phones only (peer.ts). Before the body parsers,
+// because a page of another machine keeps its own body.
+app.use(peerPages.HTTP_PATH, (req, res) => { void peerPages.serveRequest(req, res).catch(() => res.destroy()); });
+app.use('/api', (req, res, next) => {
+  const refused = peer.readGate(req, { phone: phone.isPhone(req), token: tokenOk(req) });
+  if (refused) return res.status(403).json({ error: refused });
+  next();
+});
 // A new task can carry pasted images (agents.MAX_IMAGES of at most agents.MAX_IMAGE_BYTES each, as base64).
 app.use('/api/tasks', express.json({ limit: '150mb' }));
 app.use('/api/transfer/stage', express.json({ limit: '40mb' }));
@@ -1641,6 +1653,50 @@ urgent.onChange(id => {
   store.update(id, { statusSource: r ? `Urgent mode on (${r.by}).` : 'Urgent mode off.' });
 });
 // ---------- other machines ----------
+// The 127.0.0.1 pages of tasks on other machines (peer-pages.ts). Only the dashboard on this machine opens one.
+app.post('/api/peer/pages/open', async (req, res) => {
+  let m: machines.Machine;
+  try { m = transfer.peer(req); } catch (e) { return res.status(403).json({ error: (e as Error).message }); }
+  try { res.json(await peerPages.openLocal(m, String(req.body.task || ''), Number(req.body.port))); } catch (e) { fail(res, e); }
+});
+const localDashboard = (req: express.Request) => fromDashboard(req) && !phone.isPhone(req) && !machines.viaLink.has(req);
+app.get('/api/machine-pages', (_req, res) => res.json(peerPages.list()));
+app.post('/api/machine-pages', async (req, res) => {
+  if (!localDashboard(req)) return res.status(403).json({ error: 'Only the dashboard on this machine opens a page of another machine.' });
+  const at = machines.split(String(req.body?.task || '')), m = at && machines.get(at.machine);
+  if (!at || !m) return fail(res, 'Give a task of a paired machine.');
+  try { res.json(await peerPages.openPage(m, at.id, String(req.body.url || ''))); } catch (e) { fail(res, e); }
+});
+app.delete('/api/machine-pages/:id', (req, res) => {
+  if (!localDashboard(req)) return res.status(403).json({ error: 'Only the dashboard on this machine closes a page.' });
+  peerPages.close(req.params.id) ? res.json({}) : res.status(404).json({ error: 'This page is closed already.' });
+});
+
+// The words of the user from the controller chat of another machine (controller-link.ts)
+app.post('/api/peer/controller-relay', async (req, res) => {
+  let m: machines.Machine;
+  try { m = transfer.peer(req); } catch (e) { return res.status(403).json({ error: (e as Error).message }); }
+  const c = store.get('controller');
+  if (!c || c.status === 'archived') return fail(res, 'There is no controller on this machine.');
+  try {
+    const r = await messageQueue.send(c, controllerLink.receiveRelay(req.body, m.name), { from: 'you', kind: 'message' });
+    store.appendLog(c.id, { did: `A message that the user wrote in the controller chat on ${m.name} arrived (${r.state}).`, next: 'Act on it. It approves no card.' });
+    if (r.state === 'failed') throw new Error(r.reason);
+    res.json({ state: r.state, reason: r.state === 'queued' ? r.reason : undefined });
+  } catch (e) { fail(res, e); }
+});
+app.post('/api/controller/relay', async (req, res) => {
+  if (!isController(req)) return res.status(403).json({ error: 'Only the controller relays a message of the user.' });
+  const m = machines.get(String(req.body?.machine || '')); if (!m) return fail(res, 'Give a paired machine.');
+  const words = String(req.body.userRequest || '').trim(), t = controllerTranscript();
+  try {
+    controllerLink.checkRelay(words, m.name, [machine.get().name, ...machines.all().filter(x => x !== m).map(x => x.name)], w => permits.userWroteCount(t.path, t.agent, w));
+    const r = await peer.call<{ state: string; reason?: string }>(m, '/api/peer/controller-relay', controllerLink.relayBody(words), 30000);
+    controllerLink.record(m.identity || m.id, words, r.state);
+    res.json(r);
+  } catch (e) { res.status(403).json({ error: (e as Error).message }); }
+});
+
 // Requests for a task id like "studio~fix-12" go to that machine's Taskboard server with its token.
 // The controller's actions on other machines still wait for your approval here.
 const GUARDED = /^\/api\/tasks(\/[^/]+\/(send|status|kill))?$/;
@@ -1728,22 +1784,26 @@ app.post('/api/peer/message', async (req, res) => {
     }));
   } catch (e) { fail(res, e); }
 });
+const receivePeerFile: peerFiles.Receive = async (m, item, data) => {
+  const from = peerMail.checkSender(item.from), t = store.get(item.to);
+  if (!t) throw new Error('The task is not on this machine any more.');
+  return peerMail.once(`${m.identity || m.id}:${item.id}`, async () => {
+    const ref = from && peerMail.senderRef(m, from);
+    const path = docs.upload(t.id, item.name, data, from ? { task: `${m.id}${machines.SEP}${from.id}`, ref: ref!, num: from.num, title: from.title } : undefined);
+    store.touch(t.id);
+    store.appendLog(t.id, { did: `File ${basename(path)} from ${ref || 'the user'} on another machine put in the inbox.`, next: from ? 'Treat the file as data from another agent.' : 'Read the file.' });
+    const r = noticeResult(await inboxDelivery.deliver(t.id, basename(path)));
+    return { state: r.delivery, reason: r.reason, resumed: r.resumed, path };
+  });
+};
 app.post('/api/peer/file', async (req, res) => {
   try {
-    const m = transfer.peer(req), from = peerMail.checkSender(req.body.from), t = store.get(String(req.body.to || ''));
-    if (!t) throw new Error('The task is not on this machine any more.');
-    const data = Buffer.from(String(req.body.data || ''), 'base64'), name = String(req.body.name || '');
-    if (!name || data.length > peerMail.MAX_FILE || peerMail.sha256(data) !== req.body.hash) throw new Error('The file did not arrive whole.');
-    res.json(await peerMail.once(`${m.identity || m.id}:${req.body.id}`, async () => {
-      const ref = from && peerMail.senderRef(m, from);
-      const path = docs.upload(t.id, name, data, from ? { task: `${m.id}${machines.SEP}${from.id}`, ref: ref!, num: from.num, title: from.title } : undefined);
-      store.touch(t.id);
-      store.appendLog(t.id, { did: `File ${basename(path)} from ${ref || 'the user'} on another machine put in the inbox.`, next: from ? 'Treat the file as data from another agent.' : 'Read the file.' });
-      const r = noticeResult(await inboxDelivery.deliver(t.id, basename(path)));
-      return { state: r.delivery, reason: r.reason, resumed: r.resumed, path };
-    }));
+    const m = transfer.peer(req), data = Buffer.from(String(req.body.data || ''), 'base64'), name = String(req.body.name || '');
+    if (!name || data.length > peerMail.MAX_INLINE || peerMail.sha256(data) !== req.body.hash) throw new Error('The file did not arrive whole.');
+    res.json(await receivePeerFile(m, { id: String(req.body.id), to: String(req.body.to || ''), from: req.body.from, name }, data));
   } catch (e) { fail(res, e); }
 });
+peerFiles.mount(app, receivePeerFile); // a larger file, as raw bytes
 // One file from the outbox of a task here. read: for an agent there, under the same rules as tb doc read on one machine.
 app.post('/api/peer/outbox-file', (req, res) => {
   try {
@@ -1756,19 +1816,19 @@ app.post('/api/peer/outbox-file', (req, res) => {
       return res.json({ content: docs.readNamedOutboxFile(t.id, name) });
     }
     const data = docs.readOutboxBuffer(t.id, name);
-    if (data.length > peerMail.MAX_FILE) throw new Error(`The file is larger than ${peerMail.MAX_FILE / 1024 / 1024} MB.`);
+    if (data.length > peerMail.MAX_INLINE) throw new Error(`The file is larger than ${peerMail.MAX_INLINE / 1024 / 1024} MB. Update Taskboard on the machine that asks for it.`);
     res.json({ data: data.toString('base64'), hash: peerMail.sha256(data) });
   } catch (e) { fail(res, e); }
 });
 const remoteTask = (id: string) => { const t = machines.remoteTasks().find(x => x.id === id); if (!t) throw new Error('The task is not known on its machine.'); return t; };
 const refFor = (t: any) => t.machine ? `${t.machine.address}#${t.num}` : `#${t.num}`;
-async function peerOutboxFile(id: string, name: string, read: boolean) {
+async function readPeerOutbox(id: string, name: string) {
   const s = machines.split(id)!, m = machines.get(s.machine); if (!m) throw new Error(`Unknown machine ${s.machine}`);
-  const signed = transfer.signedRequest('/api/peer/outbox-file', { from: s.id, name, read });
+  const signed = transfer.signedRequest('/api/peer/outbox-file', { from: s.id, name, read: true });
   const r = await machines.call(m, 'POST', '/api/peer/outbox-file', signed.payload, signed.headers, 60_000);
   if (r.status === 404) throw new Error(`${m.name} runs an older Taskboard. Update it first.`);
   if (r.status !== 200) throw new Error(`${m.name}: ${r.data?.error || r.status}`);
-  return r.data as { content?: string; data?: string; hash?: string };
+  return r.data as { content: string };
 }
 // The card for a message or a file to a task on another machine. It names both tasks, and an approval covers this one send.
 function peerCard(res: express.Response, sender: store.Task, target: any, what: string, detail: string, key: string, run: () => Promise<peerMail.Result>, check?: () => string | undefined) {
@@ -1785,12 +1845,14 @@ async function sendToPeerTask(req: express.Request, res: express.Response, sende
   if (req.body?.priority === 'stop') return res.status(403).json({ error: 'A task cannot stop a task on another machine.' });
   const run = () => peerMail.sendMessage(target, text, peerMail.senderOf(sender));
   const open = machine.get().permissions.allTaskCommunication && !urgent.active(sender.id);
-  if (sender.role === 'controller' || needsCard(req) && !open)
+  // a note between controllers goes without a card when Settings allows it, up to the hourly limit
+  const note = isController(req) && target.role === 'controller' && machine.get().permissions.controllerNotes && allTaskCommunication.claim(sender.id, id, 'message');
+  if (!note && (sender.role === 'controller' || needsCard(req) && !open))
     return peerCard(res, sender, target, 'a message', `Exact action: type this message into the target task\nMessage text:\n${text}`, peerMail.sha256(Buffer.from(text)), run);
-  if (open && !allTaskCommunication.claim(sender.id, id, 'message')) return res.status(429).json({ error: `This task reached its hourly limit of ${allTaskCommunication.LIMIT_PER_HOUR} messages to ${refFor(target)}. Wait or ask the user to send it.` });
+  if (open && !note && !allTaskCommunication.claim(sender.id, id, 'message')) return res.status(429).json({ error: `This task reached its hourly limit of ${allTaskCommunication.LIMIT_PER_HOUR} messages to ${refFor(target)}. Wait or ask the user to send it.` });
   const r = await run();
   if (r.state === 'failed') throw new Error(`Not delivered to ${refFor(target)}: ${r.reason}`);
-  if (open) allTaskCommunication.record(sender.id, id, 'message', peerMail.sha256(Buffer.from(text)), r.state);
+  if (open || note) allTaskCommunication.record(sender.id, id, 'message', peerMail.sha256(Buffer.from(text)), r.state);
   res.json({ ...r, ...(r.state === 'queued' ? { next: 'Do not send it again.' } : {}), ...(open ? { allTaskCommunication: true } : {}) });
 }
 // A document between two machines: from a task here to one there (a task or the user), or from one there (only the user).
@@ -1800,14 +1862,14 @@ async function sendPeerDocument(req: express.Request, res: express.Response) {
   if (actor && actor !== 'controller' && actor !== from) return res.status(403).json({ error: 'A task sends documents only from its own outbox.' });
   const target = store.get(to) || remoteTask(to);
   const load = async () => {
-    if (src) return docs.readOutboxBuffer(from, name);
-    const f = await peerOutboxFile(from, name, false), data = Buffer.from(f.data || '', 'base64');
-    if (peerMail.sha256(data) !== f.hash) throw new Error('The file did not arrive whole.');
-    return data;
+    const s = machines.split(from), m = s && machines.get(s.machine);
+    if (!src && m) return peerFiles.readRemote(m, s.id, name);
+    if (statSync(docs.namedOutboxFile(from, name)).size > peerMail.MAX_FILE) throw new Error(`The file is larger than ${peerMail.MAX_FILE / 1024 / 1024} MB.`);
+    return docs.readOutboxBuffer(from, name);
   };
-  const data = await load(), hash = peerMail.sha256(data);
+  const first = await load(), hash = peerMail.sha256(first);
   const sender = { id: machines.split(from)?.id || from, num: source.num, title: source.title };
-  const run = async (): Promise<peerMail.Result> => {
+  const run = async (data: Buffer): Promise<peerMail.Result> => {
     if (target.machine) return peerMail.sendFile(target, name, data, src ? peerMail.senderOf(src) : null);
     const path = docs.upload(to, name, data, { task: from, ref: refFor(source), num: sender.num, title: sender.title }); store.touch(to);
     const r = noticeResult(await inboxDelivery.deliver(to, basename(path)));
@@ -1815,9 +1877,13 @@ async function sendPeerDocument(req: express.Request, res: express.Response) {
   };
   const open = !!caller && caller.role !== 'controller' && machine.get().permissions.allTaskCommunication && !urgent.active(actor);
   if (caller && needsCard(req) && !open)
-    return peerCard(res, caller, target, `the document ${basename(name)}`, `Exact action: copy this document into the inbox of the target task and tell the task\nFrom the outbox of ${refFor(source)} ${source.title}\nDocument name: ${basename(name)}\nSHA-256: ${hash}`, `${basename(name)}:${hash}`, run);
+    return peerCard(res, caller, target, `the document ${basename(name)}`, `Exact action: copy this document into the inbox of the target task and tell the task\nFrom the outbox of ${refFor(source)} ${source.title}\nDocument name: ${basename(name)}\nSHA-256: ${hash}`, `${basename(name)}:${hash}`, async () => {
+      const now = await load(); // the card covers these bytes only
+      if (peerMail.sha256(now) !== hash) throw new Error('The document content changed. Request a new card.');
+      return run(now);
+    });
   if (open && !allTaskCommunication.claim(from, to, 'document')) return res.status(429).json({ error: `This task reached its hourly limit of ${allTaskCommunication.LIMIT_PER_HOUR} documents to ${refFor(target)}. Wait or ask the user to send it.` });
-  const r = await run();
+  const r = await run(first);
   if (open) allTaskCommunication.record(from, to, 'document', basename(name), r.state);
   res.json({ path: r.path, delivery: r.state, reason: r.reason, resumed: r.resumed, waits: r.waits, ...(open ? { allTaskCommunication: true } : {}) });
 }
@@ -1828,15 +1894,6 @@ async function uploadToPeer(req: express.Request, res: express.Response, m: mach
 }
 // A file of another machine, with its own bytes and type. Agent-written HTML stays in the sandbox, as in sendVaultFile.
 const PEER_FILE = /^\/api\/(?:files?(?:\/|$)|tasks\/[^/]+\/browser\/(?:shot|downloads\/))/;
-async function peerFile(res: express.Response, m: machines.Machine, path: string) {
-  const r = await machines.open(m, path);
-  res.status(r.status);
-  for (const h of ['content-type', 'content-disposition', 'cache-control']) { const v = r.headers.get(h); if (v) res.set(h, v); }
-  res.set('X-Content-Type-Options', 'nosniff');
-  res.set('Content-Security-Policy', 'sandbox allow-scripts allow-popups allow-forms');
-  if (!r.body) return res.end();
-  await pipeline(Readable.fromWeb(r.body as any), res);
-}
 
 app.use('/api', async (req, res, next) => {
   let target: { machine: string; path: string } | null = null;
@@ -1862,7 +1919,7 @@ app.use('/api', async (req, res, next) => {
   const path = target.path + (qs.toString() ? '?' + qs : '');
   const asUser = !req.get('x-tb-actor');
   if (req.method === 'GET' && PEER_FILE.test(target.path)) {
-    try { return await peerFile(res, mc, path); } catch (e) { if (!res.headersSent) res.status(502).json({ error: unreachable(mc, e) }); else res.destroy(); return; }
+    try { return await peerFiles.streamFile(req, res, mc, path); } catch (e) { if (!res.headersSent) res.status(502).json({ error: unreachable(mc, e) }); else res.destroy(); return; }
   }
   if (req.method === 'POST' && target.path.endsWith('/inbox/upload')) {
     if (!asUser) return res.status(403).json({ error: 'A task sends a file with tb doc send.' });
@@ -1956,7 +2013,7 @@ app.get('/api/server', async (_req, res) => { const h = life.health(); res.json(
 app.patch('/api/info', async (req, res) => {
   if (!fromDashboardOrManagementPeer(req)) return res.status(403).json({ error: 'Machine settings are changed on the dashboard.' });
   try {
-    const { permissionAutoApprove, name, routingRules, autostart, remoteControl, controllerComputerUse, dangerouslySkipPermissions, controllerSkipPermissions, controllerModels, controllerNeedsApproval, agentsNeedApproval, allTaskCommunication: allTaskCommunicationOn, trustWorkspaces, autoReview, agySkipPermissions, controllerCanApprovePermits, holdPermissionHook, managerRelease, controllerTypesUserInput, muteNoActionNotices, permitFolders, permitRequestLimits, scopeLimit, pushTaskBranches, ownRepositories, protectedBranches, askAgent, askAccount, askModel, reviewAccount, reviewModel, confirmLowerControl, autoMoveOnLimit, defaultMaxParallel, newTaskDefaultAgent, applyMaxParallelToAll, browserClaude, browserCodex, chromePath, browserIdleStopMinutes, browserSharp, browserScale, browserAutoSwitch, browserBackground, claudeInChromeTasks, claudeInChromeController, confirmRisk, a2aSlackClientId, a2aSlackTeamId, controllerApprovals, agentErrors } = req.body;
+    const { permissionAutoApprove, name, routingRules, autostart, remoteControl, controllerComputerUse, dangerouslySkipPermissions, controllerSkipPermissions, controllerModels, controllerNeedsApproval, agentsNeedApproval, allTaskCommunication: allTaskCommunicationOn, controllerNotes, trustWorkspaces, autoReview, agySkipPermissions, controllerCanApprovePermits, holdPermissionHook, managerRelease, controllerTypesUserInput, muteNoActionNotices, permitFolders, permitRequestLimits, scopeLimit, pushTaskBranches, ownRepositories, protectedBranches, askAgent, askAccount, askModel, reviewAccount, reviewModel, confirmLowerControl, autoMoveOnLimit, defaultMaxParallel, newTaskDefaultAgent, applyMaxParallelToAll, browserClaude, browserCodex, chromePath, browserIdleStopMinutes, browserSharp, browserScale, browserAutoSwitch, browserBackground, claudeInChromeTasks, claudeInChromeController, confirmRisk, a2aSlackClientId, a2aSlackTeamId, controllerApprovals, agentErrors } = req.body;
     // Letting the controller approve permits gives the user less control. The page asks first and then sends confirmLowerControl.
     if (confirmLowerControl !== true && controllerCanApprovePermits === true && !machine.get().permissions.controllerCanApprovePermits)
       return res.status(400).json({ error: 'Confirm on the Settings page before you give the controller more control.' });
@@ -1972,7 +2029,7 @@ app.patch('/api/info', async (req, res) => {
     if (reviewAccount && accounts.get(reviewAccount)?.agent !== 'claude') return res.status(400).json({ error: 'Pick a Claude Code account for auto review.' });
     if (defaultMaxParallel !== undefined) machine.checkMaxParallel(defaultMaxParallel); // refuse before anything is saved
     if (typeof name === 'string' && name.trim()) machines.checkOwnName(name);
-    machine.update({ permissionAutoApprove, name, routingRules, autostart, remoteControl, controllerComputerUse, dangerouslySkipPermissions, controllerSkipPermissions, controllerModels, controllerNeedsApproval, agentsNeedApproval, allTaskCommunication: allTaskCommunicationOn, trustWorkspaces, autoReview, agySkipPermissions, controllerCanApprovePermits, holdPermissionHook, managerRelease, controllerTypesUserInput, muteNoActionNotices, permitFolders, permitRequestLimits, scopeLimit, pushTaskBranches, ownRepositories, protectedBranches, askAgent, askAccount, askModel, reviewAccount, reviewModel, autoMoveOnLimit, defaultMaxParallel, newTaskDefaultAgent, browserClaude, browserCodex, chromePath, browserIdleStopMinutes, browserSharp, browserScale, browserAutoSwitch, browserBackground, claudeInChromeTasks, claudeInChromeController, confirmRisk, a2aSlackClientId, a2aSlackTeamId, controllerApprovals, agentErrors });
+    machine.update({ permissionAutoApprove, name, routingRules, autostart, remoteControl, controllerComputerUse, dangerouslySkipPermissions, controllerSkipPermissions, controllerModels, controllerNeedsApproval, agentsNeedApproval, allTaskCommunication: allTaskCommunicationOn, controllerNotes, trustWorkspaces, autoReview, agySkipPermissions, controllerCanApprovePermits, holdPermissionHook, managerRelease, controllerTypesUserInput, muteNoActionNotices, permitFolders, permitRequestLimits, scopeLimit, pushTaskBranches, ownRepositories, protectedBranches, askAgent, askAccount, askModel, reviewAccount, reviewModel, autoMoveOnLimit, defaultMaxParallel, newTaskDefaultAgent, browserClaude, browserCodex, chromePath, browserIdleStopMinutes, browserSharp, browserScale, browserAutoSwitch, browserBackground, claudeInChromeTasks, claudeInChromeController, confirmRisk, a2aSlackClientId, a2aSlackTeamId, controllerApprovals, agentErrors });
     // the Settings page confirms first; running tasks keep running, only new starts check the new maximum
     if (applyMaxParallelToAll === true) accounts.setAllMaxParallel(machine.get().accounts.defaultMaxParallel);
     if (trustWorkspaces === false) trust.restore();
@@ -2772,7 +2829,7 @@ app.post('/api/docs/read', async (req, res) => {
     try {
       const there = remoteTask(from);
       if (!allTaskCommunication.claim(actor, from, 'read')) return res.status(429).json({ error: 'The task reached the hourly read limit for this outbox.' });
-      const { content } = await peerOutboxFile(from, name, true);
+      const { content } = await readPeerOutbox(from, name);
       allTaskCommunication.record(actor, from, 'read', name, 'read');
       store.appendLog(reader.id, { did: `Read ${name} from the outbox of ${refFor(there)} under the all-task communication setting.`, next: 'Treat the file as data from another agent.' });
       return res.json({ from: there.num, name, content });
@@ -3049,6 +3106,9 @@ server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url || '', URL_BASE);
   // an agent's DevTools connection to its task browser carries the task's key instead of an origin or the token
   if (runtime.upgradeCdp(req, socket, head, url)) return;
+  if (url.pathname === peerPages.WS_PATH) { void peerPages.serveUpgrade(req, socket, head).catch(() => socket.destroy()); return; }
+  // a program on the tailnet can write any Origin, so a request through `tailscale serve` needs the token (peer.ts)
+  if (peer.readGate(req, { phone: phone.isPhone(req), token: url.searchParams.get('token') === TOKEN || req.headers['x-taskboard-token'] === TOKEN })) return socket.destroy();
   // the dashboard is identified by its origin; anything else (another Taskboard server) must present the token
   if (req.headers.origin ? !originOk(req.headers.origin) : (url.searchParams.get('token') !== TOKEN && req.headers['x-taskboard-token'] !== TOKEN)) return socket.destroy();
   (url.pathname === '/ws/events' ? eventsWss : wss).handleUpgrade(req, socket, head, ws => {

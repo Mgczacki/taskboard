@@ -19,6 +19,9 @@ export const SECTIONS: SectionDef[] = [
       { id: 'agentsManageTasks', label: 'Other agents may start, type into, set aside and archive tasks without asking', words: 'tb approval' },
       { id: 'allTaskCommunication', label: 'Tasks may send messages and outbox files to any other task without a card', words: 'cross group manager tb send tb doc send tb doc read named outbox file' },
     ] },
+    { id: 'controllerLinks', title: 'Controllers of other machines', settings: [
+      { id: 'controllerNotes', label: 'Controllers of paired machines may send notes to each other without a card', words: 'tb send controller note relay machine message' },
+    ] },
     { id: 'controllerApprovals', title: 'Controller approvals', settings: [
       { id: 'controllerApprovalKinds', label: 'Let the controller approve this kind when I ask in the chat', words: 'tb approve merge push force push release restart scope permit message draft chat' },
     ] },
@@ -83,6 +86,7 @@ export const SECTIONS: SectionDef[] = [
       { id: 'linkOn', label: 'Link machines over Tailscale', words: 'tailscale tailnet machine computer mac linux pair peer port 4318 network remote' },
       { id: 'linkPair', label: 'Pair a machine', words: 'pair code machine add link' },
       { id: 'linkMachines', label: 'Linked machines', words: 'remove unlink machine online offline' },
+      { id: 'machinePages', label: 'Pages of other machines that are open here', words: 'localhost 127.0.0.1 port web page tunnel proxy close' },
     ] },
   ] },
   { id: 'accounts', title: 'Accounts and routing', help: 'The task limit for new accounts, and the rules that the controller uses to choose an agent and an account.', groups: [
