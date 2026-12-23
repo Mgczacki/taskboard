@@ -184,11 +184,16 @@ Drag a window header (the ⠿ handle) between two windows to move it there. A bl
 A group view keeps that order in the group's task list. The other views keep it in `~/.taskboard/canvas-order.json`.
 A move between windows never changes a task's groups. A new task goes after the windows that you moved.
 
-**Choose the groups you see:** with a paired machine, the Groups section of the sidebar has a button for each machine. Click one
-machine to show only its groups. Click more machines to add them. Click **All** to show every group again. **Hide** on a group
-(sidebar, or the menu of its Canvas tab) takes it out of view. **Hidden groups** at the end of the list brings it back.
-The choice applies to the sidebar, the Canvas tabs, the Board columns by group and the Graph lanes by group. Each browser or app
-keeps its own choice (`tb-group-filter` in localStorage). It does not stop a task. Tasks of a hidden group that need you still show in Waiting.
+**Choose the machines you see:** with a paired machine, each row of the Machines section in the sidebar has the buttons **Only**
+and **Hide**. **Only** shows the tasks and groups of that machine. **Hide** takes them out of view. The last visible machine cannot be hidden.
+While a filter is on, the top bar shows it. Click it to show all machines. The filter applies to the List, Board, Graph and Canvas pages, and
+to the groups and the Done list in the sidebar. The Waiting page, Needs you in the sidebar and notifications always include every machine.
+A group follows the machine that owns it, and a task follows the machine it runs on. A task that only groups of hidden machines
+list shows in Ungrouped. In `tb`, use `tb list --machine <name>` and `--not-machine <name>`, also with `tb group list`. `local` is this machine.
+
+**Hide a group:** **Hide** on a group (sidebar, or the menu of its Canvas tab) takes it out of view. **Hidden groups** at the end of
+the list brings it back. Each browser or app keeps its own choice of machines and groups (`tb-group-filter` in localStorage). It
+does not stop a task, and agents and `tb` do not read it.
 
 ## How it works
 
@@ -396,7 +401,9 @@ keeps its own choice (`tb-group-filter` in localStorage). It does not stop a tas
   opens the owning task. `tb ps --group <name>` prints the same list. Memory is the resident memory (RSS) of the item's
   process group from one `ps` call. RSS counts shared pages in each process, so a Chrome shows about twice the number
   that `footprint` gives. The server reads memory only while a view that shows it is open (every 4 s).
-- **Task browsers:** each task gets its own headless Google Chrome with the profile
+- **Task browsers:** each task gets its own Google Chrome. On macOS it is a normal Chrome that starts hidden, because
+  some sites refuse headless Chrome. Each running one has a Dock icon. Settings → Task browsers → Use a normal Chrome in
+  the Browser tab turns this off. Headless Chrome is used then, and on other systems. The profile is
   `~/.taskboard/browsers/<task>/profile`. The first start copies the template profile, so sign in once in the template
   browser (Settings → Task browsers). Agents use it through the MCP server `task-browser` (`chrome-devtools-mcp`,
   connected through `ws://127.0.0.1:4317/ws/cdp/<task>?key=…`), which starts the browser when it is first used.
@@ -432,6 +439,12 @@ keeps its own choice (`tb-group-filter` in localStorage). It does not stop a tas
   service makes names unique in the whole network. When two machines still have one name, the address gets the start of
   the identity, for example `studio-d93b#12`. The identity (`~/.taskboard/machine-id`) is unique and does not change with
   the name. Group files keep the identity, not the name.
+- **Messages and files between machines:** `tb send studio#12 "<text>"` and `tb doc send 5:plan.md studio#12` reach a task of another machine.
+  On the dashboard, drop a file on that task or use **Send to task…** in an outbox. The receiving task sees the address of the sender
+  (`macbook-pro#5`), so it can answer. The text says that it comes from another agent. A task needs your card for each send, or the all-task
+  communication setting. If the other machine is off, a message or file from a task waits in `~/.taskboard/peer-outbox/` for at most a day. It goes out when the
+  machine is online, and the sending task gets the result in its inbox. Both machines need this version. A message that you type yourself does not wait:
+  you see an error.
 - **Groups across machines:** one machine owns each group and keeps its file, order, manager and rules. Every paired machine shows the
   group with the name of its owner, for example `Release · Studio`. Two machines can each own a group named `Release`. A
   group can hold tasks of any machine that its owner is paired with. The dashboard sends a change to the owner, so the owner must be online.
@@ -451,10 +464,12 @@ keeps its own choice (`tb-group-filter` in localStorage). It does not stop a tas
 - The manager of a group runs on the machine that owns the group. It gets status events for the tasks of other machines,
   but no check-ins, cards or reported waits. Its messages to those tasks follow the rules for other machines (a card, or the all-task
   communication setting).
-- Documents cannot yet be sent between tasks on different machines (only within one machine).
+- A file between two machines can have at most 25 MB. A file that you drop on a task can have at most 200 MB. Comments and questions on a
+  document work only on the machine that has the document.
 - The `task-browser` MCP server needs Node 20.19 or 22.12 or newer. Taskboard uses the first such Node it finds (for
   example `/opt/homebrew/opt/node@22/bin/node`). Without one, tasks get no task browser tools.
-- Antigravity keeps its own browser. Task browsers are not available for tasks on other machines.
+- Antigravity keeps its own browser. The browser of a task on another machine opens here in the task panel and on the
+  Canvas, but not in its own window. A task cannot control the browser of another machine.
 - A task browser has no sign-ins of your normal Chrome profile, only those of the template profile. Some sites refuse
   sign-in in a browser that a program controls.
 - macOS does not show the environment of some system programs (for example `/bin/sleep`) to `ps`. A child of such a

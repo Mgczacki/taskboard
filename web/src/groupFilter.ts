@@ -1,34 +1,55 @@
-// Which groups the dashboard shows: the groups of the chosen machines, without the groups that the user hid.
+// What the dashboard shows: the tasks and groups of the visible machines, without the groups that the user hid.
+// A group follows the machine that owns it. A task follows the machine that it runs on.
 // A view choice of this browser or app, saved in localStorage 'tb-group-filter'; other windows follow. It changes no
 // group, no task and no count of waiting tasks. Kept apart from api.ts, so tests/group-filter.test.ts can run it.
 import { useSyncExternalStore } from 'react';
 import type { Group } from './api';
 
-// machines: keys of the chosen machines, empty for all. hidden: hideKey() of each hidden group.
-export interface GroupFilter { machines: string[]; hidden: string[] }
+// machines: show only these machines, empty for no such choice. off: the hidden machines, read when machines is empty.
+// So a machine that is paired later shows, unless "Only" is on. hidden: hideKey() of each hidden group.
+export interface GroupFilter { machines: string[]; off: string[]; hidden: string[] }
 type G = Pick<Group, 'id' | 'created' | 'machine'>;
-const ALL: GroupFilter = { machines: [], hidden: [] };
+const ALL: GroupFilter = { machines: [], off: [], hidden: [] };
 const STORE = 'tb-group-filter';
 
 export const LOCAL = 'local'; // the id of this machine in GET /api/machines
-export const machineOf = (g: Pick<Group, 'machine'>) => g.machine?.id ?? LOCAL;
+export const machineOf = (g: { machine?: { id: string } }) => g.machine?.id ?? LOCAL;
 // with the creation time: a new group that gets the id of a deleted group is not hidden
 export const hideKey = (g: G) => `${g.id}|${g.created}`;
 
 export function parseFilter(s: string | null): GroupFilter {
   const texts = (x: unknown) => Array.isArray(x) ? x.filter((v): v is string => typeof v === 'string') : [];
-  try { const d = JSON.parse(s || '{}'); return { machines: texts(d?.machines), hidden: texts(d?.hidden) }; } catch { return ALL; }
+  try { const d = JSON.parse(s || '{}'); return { machines: texts(d?.machines), off: texts(d?.off), hidden: texts(d?.hidden) }; } catch { return ALL; }
 }
 
-// The chosen machines that still exist. None left (for example, the machine was removed) means all machines.
-export const chosenMachines = (f: GroupFilter, known: string[]) => f.machines.filter(m => known.includes(m));
+// The machines out of view. A saved machine that no longer exists does not count, and a choice that would leave no
+// machine means all machines.
+export function machinesOff(f: GroupFilter, known: string[]): Set<string> {
+  const only = f.machines.filter(m => known.includes(m));
+  const off = only.length ? known.filter(m => !only.includes(m)) : known.filter(m => f.off.includes(m));
+  return new Set(off.length < known.length ? off : []);
+}
+// Only: shows one machine. The same click again shows all machines.
+export function onlyMachine(f: GroupFilter, id: string, known: string[]): GroupFilter {
+  const off = machinesOff(f, known), alone = off.size > 0 && known.every(k => off.has(k) !== (k === id));
+  return { ...f, machines: alone ? [] : [id], off: [] };
+}
+// Hide or show one machine. The last visible machine stays.
+export function hideMachine(f: GroupFilter, id: string, hide: boolean, known: string[]): GroupFilter {
+  const off = machinesOff(f, known);
+  if (hide) off.add(id); else off.delete(id);
+  return known.every(k => off.has(k)) ? f : { ...f, machines: [], off: [...off] };
+}
+export const allMachines = (f: GroupFilter): GroupFilter => ({ ...f, machines: [], off: [] });
+export const onMachines = <T extends { machine?: { id: string } }>(list: T[], off: Set<string>): T[] => off.size ? list.filter(x => !off.has(machineOf(x))) : list;
 
-// A click on a machine: the first click shows only that machine, the next ones add or take out a machine.
-// No machine left, or every machine chosen, means all machines.
-export function pickMachine(f: GroupFilter, id: string, known: string[]): GroupFilter {
-  const now = chosenMachines(f, known);
-  const next = now.includes(id) ? now.filter(m => m !== id) : [...now, id];
-  return { ...f, machines: known.every(k => next.includes(k)) ? [] : next };
+export const awayText = (n: number) => `${n} ${n === 1 ? 'task' : 'tasks'} on hidden machines`;
+
+// The machines whose tasks a Canvas view leaves out. A view of hand-picked tasks shows them all. So does a group of a
+// hidden machine, which opens only from a link.
+export function offInView(view: string, groups: Group[], off: Set<string>): Set<string> {
+  const g = view.startsWith('g:') ? groups.find(x => x.id === view.slice(2)) : undefined;
+  return view.startsWith('t:') || (g && off.has(machineOf(g))) ? new Set() : off;
 }
 
 export const setHidden = (f: GroupFilter, g: G, hide: boolean): GroupFilter => {
@@ -36,11 +57,11 @@ export const setHidden = (f: GroupFilter, g: G, hide: boolean): GroupFilter => {
   return { ...f, hidden: hide ? [...rest, hideKey(g)] : rest };
 };
 
-// shown: the groups to list. hidden: the groups that the user hid, on the chosen machines. other: how many groups the
+// shown: the groups to list. hidden: the groups that the user hid, on the visible machines. other: how many groups the
 // machine choice leaves out.
 export function splitGroups<T extends G>(groups: T[], f: GroupFilter, known: string[]): { shown: T[]; hidden: T[]; other: number } {
-  const chosen = chosenMachines(f, known), off = new Set(f.hidden);
-  const on = chosen.length ? groups.filter(g => chosen.includes(machineOf(g))) : groups;
+  const off = new Set(f.hidden);
+  const on = onMachines(groups, machinesOff(f, known));
   return { shown: on.filter(g => !off.has(hideKey(g))), hidden: on.filter(g => off.has(hideKey(g))), other: groups.length - on.length };
 }
 

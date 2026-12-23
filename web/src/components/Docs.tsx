@@ -15,13 +15,13 @@ import { inBrowser } from '../keys';
 import { clampFloat, keepOnScreen, startFloatDrag } from '../floatWindow';
 import { DocumentTools } from './DocumentTools';
 
-export interface DocInfo { name: string; path: string; kind: 'md' | 'html' | 'other'; size: number; mtime: string; from?: { task: string; num: number; title: string; at: string }; sentTo?: { task: string; num: number; at: string }[]; pending?: boolean }
-// files of tasks on another machine are fetched through this server (?machine=)
+export interface DocInfo { name: string; path: string; kind: 'md' | 'html' | 'other'; size: number; mtime: string; from?: { task: string; num: number; title: string; at: string; ref?: string }; sentTo?: { task: string; num: number; at: string; ref?: string }[]; pending?: boolean }
+// files of tasks on another machine are fetched through this server (/api/files/~<machine>/…)
 let currentMachine = '';
 // A local file's path goes in the URL path (/api/files/…), so relative links in an HTML page find the files next to it.
-export const fileUrl = (path: string, machine = currentMachine) => machine || !path.startsWith('/')
+export const fileUrl = (path: string, machine = currentMachine) => !path.startsWith('/')
   ? `/api/file?path=${encodeURIComponent(path)}${machine ? '&machine=' + encodeURIComponent(machine) : ''}`
-  : '/api/files' + path.split('/').map(encodeURIComponent).join('/');
+  : '/api/files' + (machine ? '/~' + encodeURIComponent(machine) : '') + path.split('/').map(encodeURIComponent).join('/');
 const ago = (iso: string) => fmtWait(Math.round((Date.now() - Date.parse(iso)) / 60000)) + ' ago';
 const kb = (n: number) => n < 1024 ? `${n} B` : `${Math.round(n / 1024)} KB`;
 
@@ -56,13 +56,13 @@ export function DocsTab({ t, tasks, documentLink }: { t: Task; tasks: Task[]; do
       <div className={`ic ${x.kind}`}>{x.kind === 'html' ? 'HTML' : x.kind === 'md' ? 'MD' : 'FILE'}</div>
       <div className="b">
         <div className="t" onClick={() => openDoc(x)}>{x.name}</div>
-        <div className="s">{box === 'inbox' && x.from ? (x.from.num ? `from #${x.from.num} ${x.from.title} · ` : `from ${x.from.title} · `) : ''}{kb(x.size)} · {ago(x.mtime)}</div>
-        {box === 'outbox' && x.sentTo && x.sentTo.length > 0 && <div className="s">sent to {x.sentTo.map(s => '#' + s.num).join(', ')}</div>}
+        <div className="s">{box === 'inbox' && x.from ? (x.from.num ? `from ${x.from.ref || `#${x.from.num}`} ${x.from.title} · ` : `from ${x.from.title} · `) : ''}{kb(x.size)} · {ago(x.mtime)}</div>
+        {box === 'outbox' && x.sentTo && x.sentTo.length > 0 && <div className="s">sent to {x.sentTo.map(s => s.ref || '#' + s.num).join(', ')}</div>}
         {box === 'inbox' && x.pending && <div className="s">Not delivered yet: the agent was not told about this file.</div>}
       </div>
       <button className="btn" onClick={() => openDoc(x)} title={x.kind === 'html' ? 'Preview in a floating window (Space)' : 'Read (Space)'}>{x.kind === 'html' ? 'Preview' : 'Read'}</button>
       <button className="btn" onClick={() => openInBrowser(x.path, x.name)} title="Open at full size in its own browser tab (Enter)">Open in new tab ↗</button>
-      {box === 'outbox' && <select value="" onChange={async e => { const to = e.target.value; if (!to) return; try { const result = await api.sendDoc(t.id, x.name, to); const tt = tasks.find(y => y.id === to)!; setMsg(result.delivery === 'delivered' ? `Sent to ${taskRef(tt)}.${result.resumed ? ' The task resumed.' : ' The agent received the notice.'}` : result.delivery === 'queued' ? `Copied to ${taskRef(tt)}. The agent was not told yet: ${result.reason} Taskboard tells it when its input box is empty.` : `Copied to ${taskRef(tt)}, but the agent was not told: ${result.reason}`); load(); } catch (error) { setMsg((error as Error).message); load(); } }}>
+      {box === 'outbox' && <select value="" onChange={async e => { const to = e.target.value; if (!to) return; try { const result = await api.sendDoc(t.id, x.name, to); const tt = tasks.find(y => y.id === to)!; setMsg(result.waits ? `Not sent yet to ${taskRef(tt)}: ${result.reason}` : result.delivery === 'delivered' ? `Sent to ${taskRef(tt)}.${result.resumed ? ' The task resumed.' : ' The agent received the notice.'}` : result.delivery === 'queued' ? `Copied to ${taskRef(tt)}. The agent was not told yet: ${result.reason} Taskboard tells it when its input box is empty.` : `Copied to ${taskRef(tt)}, but the agent was not told: ${result.reason}`); load(); } catch (error) { setMsg((error as Error).message); load(); } }}>
         <option value="">Send to task…</option>{others.map(o => <option key={o.id} value={o.id}>{taskRef(o)} {o.title}</option>)}
       </select>}
       {box === 'inbox' && <button className="btn ghost" onClick={async () => { await api.removeInbox(t.id, x.name); load(); }}>Remove</button>}
@@ -71,7 +71,7 @@ export function DocsTab({ t, tasks, documentLink }: { t: Task; tasks: Task[]; do
   return (
     <div>
       {msg && <div className="banner">{msg} <button className="btn ghost" onClick={() => setMsg('')}>OK</button></div>}
-      <div className="lk-sec"><h3>Inbox · {d.inbox.length}{!t.machine && <label className="btn addfiles">＋ Add files…<input type="file" multiple hidden onChange={async e => { if (e.target.files?.length) { await uploadAll(t.id, e.target.files, setMsg); e.target.value = ''; load(); } }} /></label>}</h3>
+      <div className="lk-sec"><h3>Inbox · {d.inbox.length}<label className="btn addfiles">＋ Add files…<input type="file" multiple hidden onChange={async e => { if (e.target.files?.length) { await uploadAll(t.id, e.target.files, setMsg); e.target.value = ''; load(); } }} /></label></h3>
         {d.inbox.length ? d.inbox.map(x => row(x, 'inbox')) : <div className="empty">Nothing here yet. Drop files anywhere on this panel (or use Add files…), or send a document from another task's outbox.</div>}
         {d.inbox.length > 0 && <div className="empty" style={{ marginTop: 6 }}>Tell the agent about pending files. <button className="btn" onClick={async () => { try { const r = await api.tellInbox(t.id); setMsg(r.told ? `Sent.${r.resumed ? ' The task resumed.' : ''}` : r.delivery === 'queued' ? `Not told yet: ${r.reason} Taskboard tells it when its input box is empty.` : r.delivery === 'failed' ? `Not told: ${r.reason}` : 'The agent was already told about every file.'); } catch (error) { setMsg((error as Error).message); } }}>Tell the agent now</button></div>}
       </div>

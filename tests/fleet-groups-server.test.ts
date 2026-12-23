@@ -79,21 +79,34 @@ test('tasks have machine addresses and groups belong to one machine', { timeout:
     const board = await ok('beta', 'GET', '/api/board?group=release');
     assert.deepEqual(board.columns.free.map((r: any) => r.ref), ['#1', 'alpha#1']);
     const list = await tb('alpha', 'group', 'list');
-    assert.match(list.out, /Release \(1\)\n/); assert.match(list.out, /Release \(2\)  on Beta-Host, id beta~release/);
+    assert.match(list.out, /Release \(1\)  on alpha \(this machine\)\n/); assert.match(list.out, /Release \(2\)  on Beta-Host, id beta~release/);
     const filtered = (await tb('alpha', 'list', '--group', 'beta~release')).out;
     assert.match(filtered, /Fix on alpha/); assert.match(filtered, /beta-host#1 .*Fix on beta/);
+
+    // --machine and --not-machine: a task follows its machine, a group follows its owner
+    const lines = async (...a: string[]) => (await tb('alpha', ...a)).out.trim().split('\n');
+    for (const only of [['--machine', 'beta-host'], ['--machine', 'beta'], ['--machine', 'bbbbbbbb'], ['--not-machine', 'local']]) {
+      const l = await lines('list', ...only); assert.equal(l.length, 1); assert.match(l[0], /Fix on beta/);
+      const g = await lines('group', 'list', ...only); assert.equal(g.length, 1); assert.match(g[0], /beta~release/);
+    }
+    assert.match((await lines('list', '--machine', 'local')).join(), /^#1 .*Fix on alpha$/);
+    assert.equal((await lines('list', '--machine', 'local,beta')).length, 2);
+    assert.deepEqual(await lines('list', '--group', 'beta~release', '--machine', 'local'), await lines('list', '--machine', 'alpha'));
+    const unknown = await tb('alpha', 'list', '--machine', 'nope');
+    assert.equal(unknown.code, 1); assert.match(unknown.out, /No machine nope\. Machines: alpha .*beta-host/);
+    assert.equal((await tb('alpha', 'group', 'list', '--machine')).code, 1);
 
     // only a dashboard changes a group of another machine, and an unpaired machine is refused
     assert.equal((await call('alpha', 'PATCH', '/api/groups/beta~release', { name: 'X' }, false)).status, 403);
     assert.equal((await call('alpha', 'PATCH', '/api/groups/release', { add: 'cccccccc-3333-4333-8333-333333333333~x' })).status, 400);
 
-    // an agent of alpha that writes to beta#1 waits for a card, and the text names the sender
+    // an agent of alpha that writes to beta#1 waits for a card that names both tasks
     const key = readFileSync(join(root, 'alpha', 'state', 'task-tokens', 'fix-1'), 'utf8').trim();
     const sent = await fetch(`${url.alpha}/api/tasks/beta~fix-1/send`, { method: 'POST', body: JSON.stringify({ text: 'hello' }),
       headers: { 'content-type': 'application/json', 'x-taskboard-token': tokens.alpha, 'x-tb-actor': 'fix-1', 'x-tb-task-token': key } });
     assert.equal(sent.status, 202);
     const card = (await sent.json()).approval;
-    assert.equal(card.actor, 'fix-1'); assert.match(card.detail, /Message from task alpha#1/);
+    assert.equal(card.actor, 'fix-1'); assert.match(card.detail, /Source: #1 Fix on alpha\nTarget: beta-host#1 Fix on beta/);
 
     // a move between groups of two machines, and back
     await ok('alpha', 'PATCH', '/api/groups/beta~release', { remove: 'fix-1' });

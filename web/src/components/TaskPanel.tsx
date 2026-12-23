@@ -11,7 +11,7 @@ import { PopMenu } from './PopMenu';
 import { moreItems as panelMoreItems } from '../panelMore';
 import { countText, infoOpen, isHookNote, lasting, middleEllipsis, noticeHistory, setInfoOpen, taskNotices } from '../taskNotices';
 import { ManagerBadge, ManagerRoleButton } from './ManagerBoard';
-import { AgentChip, ByController, Dot, ErrorChip, useAutoMessage, MachineChip, ThreeLines, WhereChip, BrowserAskChip } from './ui';
+import { AgentChip, ByController, Dot, ErrorChip, GroupName, useAutoMessage, MachineChip, ThreeLines, WhereChip, BrowserAskChip } from './ui';
 import { Terminal } from './Terminal';
 import { AnswerHistory } from './AnswerHistory';
 import { PendingMarker } from './PendingCard';
@@ -177,9 +177,9 @@ export function TaskPanel({ t, tasks, groups, onClose, onCanvas, onOpenTask, ini
 
   return (
     <aside className={`drawer open ${dropping ? 'dropping' : ''} ${resizing ? 'resizing' : ''} ${isCtl ? 'ctl-view' : ''} ${see ? `glass txt-${readable.level} tint-${see.tint}` : ''} ${see && through ? 'through' : ''}`} style={{ width: width ? `clamp(${MIN_W}px, ${width}px, calc(100vw - ${EDGE}px))` : 'min(880px, 55vw)', ...(see ? { '--glass-a': `${glassAlpha(see) * 100}%`, '--glass-bar-a': `${Math.max(BAR_ALPHA, glassAlpha(see)) * 100}%`, '--glass-s': see.see / 100, backdropFilter: `blur(${see.blur}px)`, WebkitBackdropFilter: `blur(${see.blur}px)` } as React.CSSProperties : {}) }}
-      onDragOver={e => { if (!hasFiles(e) || t.machine) return; e.preventDefault(); setDropping(true); }}
+      onDragOver={e => { if (!hasFiles(e)) return; e.preventDefault(); setDropping(true); }}
       onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false); }}
-      onDrop={e => { if (!hasFiles(e) || t.machine) return; e.preventDefault(); setDropping(false); uploadAll(t.id, e.dataTransfer.files, setDropMsg); }}>
+      onDrop={e => { if (!hasFiles(e)) return; e.preventDefault(); setDropping(false); uploadAll(t.id, e.dataTransfer.files, setDropMsg); }}>
       <div className={`drawer-resize ${resizing ? 'on' : ''}`} onPointerDown={startResize} onDoubleClick={resetWidth} title="Drag to resize. Double-click to reset." />
       {dropping && <div className="dropnote">Drop to put in {taskRef(t)}'s inbox</div>}
       <div className={`dr-head thin ${isCtl ? 'ctl' : ''} ${collapsed ? 'collapsed' : ''}`}>
@@ -264,7 +264,7 @@ export function TaskPanel({ t, tasks, groups, onClose, onCanvas, onOpenTask, ini
           <button className="btn ghost" onClick={() => setConfirmNew(false)}>Cancel</button>
         </div>}
         <div className="dr-meta"><ByController t={t} />{isCtl && <AgentChip a={t.agent} />}<MachineChip t={t} /><WhereChip t={t} /><BrowserAskChip t={t} />{isCtl && acct && <span className="chip" title={acct.dir}>{acct.name}</span>}<span className="chip mono" title={t.cwd}>{middleEllipsis(shortPath(t.cwd), 56)}</span>{t.branch && <span className="chip mono">{t.worktree ? 'worktree · ' : ''}{t.branch}</span>}{t.agent === 'antigravity' && <span className="chip mono" title="Estimate from visible transcript text. Repeated model context is not included.">{tokenEstimate === null ? 'Estimate unavailable' : `~${formatTokens(tokenEstimate)} tokens`}</span>}
-          {groups.filter(g => g.tasks.includes(t.id)).map(g => <span key={g.id} className="chip gchip" style={{ borderColor: g.color + '66', color: g.color }}><span className="sw" style={{ background: g.color }} />{groupLabel(g)}<button className="gx" title={`Remove ${taskRef(t)} from ${g.name}. The agent keeps running.`} aria-label={`Remove from ${g.name}`} onClick={() => { const p = planUngroup(t.id, numOf(t), groups, g.id); if ('change' in p) runGroupChange(p.change, toast); }}>×</button></span>)}
+          {groups.filter(g => g.tasks.includes(t.id)).map(g => <span key={g.id} className="chip gchip" style={{ borderColor: g.color + '66', color: g.color }}><span className="sw" style={{ background: g.color }} /><GroupName g={g} /><button className="gx" title={`Remove ${taskRef(t)} from ${groupLabel(g)}. The agent keeps running.`} aria-label={`Remove from ${groupLabel(g)}`} onClick={() => { const p = planUngroup(t.id, numOf(t), groups, g.id); if ('change' in p) runGroupChange(p.change, toast); }}>×</button></span>)}
           <select className="gsel" value="" aria-label="Add to group" onChange={async e => { const v = e.target.value; if (v === '__new') { const n = prompt('Name for the new group'); if (n) await api.createGroup(n, [t.id]); } else if (v) await api.updateGroup(v, { add: t.id }); }}>
             <option value="">＋ Add to group…</option>{groups.filter(g => !g.tasks.includes(t.id)).map(g => <option key={g.id} value={g.id}>{groupLabel(g)}</option>)}<option value="__new">New group…</option>
           </select>

@@ -11,9 +11,9 @@
 // - People (the "People" checkbox): Slack members that a task, the controller or the user sent a message to, or whose
 //   message was routed to a task. They are in their own "People" lane at the bottom in every lane layout, with the
 //   Controller, You and Unknown sender nodes for messages that no task proposed. Data: GET /api/a2anotes/graph.
-import { tasksOfShown } from '../groupFilter';
+import { onMachines, tasksOfShown } from '../groupFilter';
 import { groupLabel, taskRef } from '../address';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Group, Status, Task } from '../api';
 import { AGENT_NAME, ATTN, ORDER, STATUS_LABEL, fmtWait } from '../api';
 import '../graph.css';
@@ -25,7 +25,7 @@ import type { LinkKind } from '../api';
 import { current, depOpen, linkedSets, setLead } from '../links';
 
 type Tab = 'terminal' | 'log' | 'docs';
-interface Props { tasks: Task[]; groups: Group[]; shownGroups: Group[]; machineFilter: ReactNode; open: (id: string, tab?: Tab) => void }
+interface Props { tasks: Task[]; visible: Task[]; groups: Group[]; shownGroups: Group[]; off: Set<string>; open: (id: string, tab?: Tab) => void }
 interface Edge { from: string; to: string; name: string; at: string }
 interface OutDoc { name: string; path: string; kind: 'md' | 'html' | 'other'; mtime: string }
 type LaneMode = 'group' | 'folder' | 'status' | 'links';
@@ -53,7 +53,8 @@ export function folderOf(t: Task): string {
   return p.split('/').pop() || '—';
 }
 
-function build(tasksAll: Task[], groups: Group[], docsByTask: Record<string, OutDoc[]>, edgesAll: Edge[], mode: LaneMode, showDocs: boolean, showArch: boolean, mail: MailGraph, showPeople: boolean, expandedDocs: Set<string>, showLinks = true, startGroup = '') {
+// every: all tasks, also those out of view, to know which task a dependency waits for
+function build(every: Task[], tasksAll: Task[], groups: Group[], docsByTask: Record<string, OutDoc[]>, edgesAll: Edge[], mode: LaneMode, showDocs: boolean, showArch: boolean, mail: MailGraph, showPeople: boolean, expandedDocs: Set<string>, showLinks = true, startGroup = '') {
   let tasks = tasksAll.filter(t => showArch || t.status !== 'archived');
   // Lanes by links show only the tasks and their links: documents, handoffs and people would cross the link lines.
   if (mode === 'links') { showDocs = false; showPeople = false; edgesAll = []; }
@@ -79,8 +80,8 @@ function build(tasksAll: Task[], groups: Group[], docsByTask: Record<string, Out
   const edges: GEdge[] = [];
   if (showLinks || mode === 'links') {
     for (const t of tasks) for (const l of t.links || []) {
-      const open = l.kind === 'dependsOn' && depOpen(l, tasksAll);
-      const other = l.kind === 'dependsOn' && open ? current(l.to, tasksAll) : l.to;
+      const open = l.kind === 'dependsOn' && depOpen(l, every);
+      const other = l.kind === 'dependsOn' && open ? current(l.to, every) : l.to;
       if (!tset.has(other)) continue;
       const base = { kind: 'link' as const, lk: l.kind, open, folded: l.folded, note: l.note, owner: t.id };
       if (l.kind === 'dependsOn' || l.kind === 'followUpOf') edges.push({ ...base, a: 't:' + other, b: 't:' + t.id });
@@ -277,11 +278,12 @@ function clampView(t: View, el: HTMLElement | null, w: number, h: number): View 
   return { k: t.k, x: clampAxis(t.x, el.clientWidth, w * t.k), y: clampAxis(t.y, el.clientHeight, h * t.k) };
 }
 
-export function GraphView({ tasks: allTasks, groups, shownGroups, machineFilter, open }: Props) {
+export function GraphView({ tasks: allTasks, visible, groups: allGroups, shownGroups, off, open }: Props) {
   const [mode, setMode] = useState<LaneMode>(() => (localStorage.getItem('tb-graph-lanes') as LaneMode) || 'group');
+  const groups = useMemo(() => onMachines(allGroups, off), [allGroups, off]);
   // lanes by group: only the shown groups (groupFilter.ts) and the tasks in no group
   const laneGroups = mode === 'group' ? shownGroups : groups;
-  const tasks = useMemo(() => tasksOfShown(allTasks, groups, laneGroups), [allTasks, groups, laneGroups]);
+  const tasks = useMemo(() => tasksOfShown(visible, groups, laneGroups), [visible, groups, laneGroups]);
   const [showDocs, setShowDocs] = useState(() => localStorage.getItem('tb-graph-docs') !== '0');
   const [expandedDocs, setExpandedDocs] = useState<Set<string>>(() => new Set());
   const [showArch, setShowArch] = useState(false);
@@ -323,7 +325,7 @@ export function GraphView({ tasks: allTasks, groups, shownGroups, machineFilter,
     return () => { dead = true; clearTimeout(h); clearInterval(iv); };
   }, [taskKey, showPeople]);
 
-  const L = useMemo(() => build(tasks, laneGroups, docsByTask, edgesAll, mode, showDocs, showArch, mail, showPeople, expandedDocs, showLinks, startGroup), [tasks, laneGroups, docsByTask, edgesAll, mode, showDocs, showArch, mail, showPeople, expandedDocs, showLinks, startGroup]);
+  const L = useMemo(() => build(allTasks, tasks, laneGroups, docsByTask, edgesAll, mode, showDocs, showArch, mail, showPeople, expandedDocs, showLinks, startGroup), [allTasks, tasks, laneGroups, docsByTask, edgesAll, mode, showDocs, showArch, mail, showPeople, expandedDocs, showLinks, startGroup]);
   // every view change goes through clampView, so the content cannot leave the screen
   const size = useRef({ w: L.width, h: L.height }); size.current = { w: L.width, h: L.height };
   const setTf = useCallback((v: View | ((t: View) => View)) => setTfRaw(t => clampView(typeof v === 'function' ? v(t) : v, stage.current, size.current.w, size.current.h)), []);
@@ -464,7 +466,6 @@ export function GraphView({ tasks: allTasks, groups, shownGroups, machineFilter,
       <div className="gtool">
         <span className="lbl">Lanes by</span>
         <div className="seg">{(['group', 'folder', 'status', 'links'] as LaneMode[]).map(m => <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m === 'links' ? 'One lane for each set of linked tasks; a task that must finish first is to the left' : undefined}>{m[0].toUpperCase() + m.slice(1)}</button>)}</div>
-        {mode === 'group' && machineFilter}
         {mode === 'links' && <label className="opt">Start from <select value={startGroup} onChange={e => setStartGroup(e.target.value)} aria-label="Start from"><option value="">All tasks</option>{groups.map(g => <option key={g.id} value={g.id}>Group: {groupLabel(g)}</option>)}</select></label>}
         {mode !== 'links' && <label className="opt"><input type="checkbox" checked={showLinks} onChange={e => setShowLinks(e.target.checked)} /> Links</label>}
         {mode !== 'links' && <><label className="opt"><input type="checkbox" checked={showDocs} onChange={e => setShowDocs(e.target.checked)} /> Documents</label>

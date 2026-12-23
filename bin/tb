@@ -63,6 +63,17 @@ async function call(method, path, body) {
 const address = t => `${t.machine ? t.machine.address || t.machine.id : ''}#${t.num}`;
 // a group by id or name. A name alone prefers the group of this machine; studio~<id> names a group of another machine.
 const groupNamed = (gs, ref) => gs.find(g => g.id === ref) || gs.find(g => g.machine && `${g.machine.address}~${g.id.slice(g.machine.id.length + 1)}` === ref) || gs.find(g => !g.machine && g.name === ref);
+// --machine <name,name> and --not-machine <name,name>: a test for a task or a group. A group follows its owner.
+async function machineTest() {
+  const read = async name => {
+    if (!args.includes(name)) return null;
+    const names = String(flag(name) || '').split(',').map(x => x.trim()).filter(Boolean);
+    if (!names.length || names.some(x => x.startsWith('--'))) { console.error(`tb: give a machine name after ${name}. local is this machine.`); process.exit(1); }
+    return new Set((await Promise.all(names.map(x => call('GET', `/api/resolve?name=${encodeURIComponent(x)}`)))).map(x => x.id));
+  };
+  const only = await read('--machine'), not = await read('--not-machine');
+  return x => { const id = x.machine?.id || 'local'; return (!only || only.has(id)) && !not?.has(id); };
+}
 let tasksCache;
 const tasks = async () => (tasksCache ||= await call('GET', '/api/tasks'));
 function noGroup(gs, ref) {
@@ -146,7 +157,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const HELP = `tb — Taskboard command line
   tb info                            this machine's name, its Taskboard server and its controller
-  tb list [--status needs-you,working] [--group <name>] [--json]
+  tb list [--status needs-you,working] [--group <name>] [--machine <name>] [--not-machine <name>] [--json]
+                                     --machine: only the tasks of that machine, --not-machine: all except them.
+                                     local is this machine. Commas separate several names.
   tb show <task>                     task note, status and the last log entry
   tb log <task…> [--last n]
   tb tail <task> [-n lines]          last lines of the agent's terminal. A dim input hint shows as "[input hint from the agent, not typed by anyone: ...]"
@@ -170,7 +183,7 @@ const HELP = `tb — Taskboard command line
   tb new --batch <plan.json>         [{ agent, folder, title, prompt, account?, model?, worktree?, group?, after?, replaces?, follows?, related? }, …]
   tb ask spin-off <task> [--answer n] [--title <t>] [--agent claude|codex|antigravity] [--account <id>] [--folder <path>] [--worktree <branch>]
                                      start from a completed BTW answer; n is its 1-based position
-  tb group list | tb group add|rm <group> <task…> [--user-request "exact user message" for controller]
+  tb group list [--machine <name>] [--not-machine <name>] | tb group add|rm <group> <task…> [--user-request "exact user message" for controller]
   tb group create <name> [--task <task> …] --user-request "exact user message"   controller only
                                      The message is one whole user message in the controller chat. It asks for the change and names
                                      the group (case, spaces and dashes do not matter) and each task (529 or #529), and no other
@@ -531,8 +544,8 @@ switch (cmd) {
     break;
   }
   case 'list': {
-    const status = flag('--status'), group = flag('--group'), json = has('--json');
-    let list = (await tasks()).filter(t => t.status !== 'archived');
+    const status = flag('--status'), group = flag('--group'), json = has('--json'), onMachine = await machineTest();
+    let list = (await tasks()).filter(t => t.status !== 'archived' && onMachine(t));
     if (status) list = list.filter(t => status.split(',').includes(t.status));
     if (group) { const gs = await call('GET', '/api/groups'), g = groupNamed(gs, group); if (!g) noGroup(gs, group); list = list.filter(t => g && g.tasks.includes(t.id)); }
     console.log(json ? JSON.stringify(list, null, 2) : list.map(line).join('\n') || 'No tasks.');
@@ -740,9 +753,9 @@ switch (cmd) {
     const t = await task(args[1]); const r = await call('POST', `/api/tasks/${t.id}/send`, { text, priority });
     if (r?.approved || r?.approval) break;
     // delivered: typed and Enter pressed. queued: not delivered yet, the reason says why (failed exits in call)
-    const rule = r?.allowedBy ? ` No card: the user's allow always rule ${r.allowedBy} covers messages from this task to #${t.num}.` : r?.allTaskCommunication ? ' No card: the all-task communication setting covers this message.' : r?.managerRule ? ` No card: the group manager rule of ${r.managerRule} covers messages from this task to its manager #${t.num}.` : '';
-    if (r?.state === 'queued') console.log(`Queued for #${t.num}, not delivered yet: ${r.reason} ${r.next || 'Taskboard types it when the input box is empty.'} The dashboard shows it on the task.${rule}`);
-    else console.log(`Delivered to #${t.num}: typed into its input box, and Enter was pressed.${r?.warning ? ` ${r.warning}` : ''}${rule}`);
+    const rule = r?.allowedBy ? ` No card: the user's allow always rule ${r.allowedBy} covers messages from this task to ${address(t)}.` : r?.allTaskCommunication ? ' No card: the all-task communication setting covers this message.' : r?.managerRule ? ` No card: the group manager rule of ${r.managerRule} covers messages from this task to its manager ${address(t)}.` : '';
+    if (r?.state === 'queued') console.log(`Queued for ${address(t)}, not delivered yet: ${r.reason} ${r.next || 'Taskboard types it when the input box is empty.'} The dashboard shows it on the task.${rule}`);
+    else console.log(`Delivered to ${address(t)}: typed into its input box, and Enter was pressed.${r?.warning ? ` ${r.warning}` : ''}${rule}`);
     break;
   }
   case 'new': {
@@ -834,7 +847,11 @@ switch (cmd) {
       break;
     }
     const gs = await call('GET', '/api/groups');
-    if (sub === 'list') { console.log(gs.map(g => `${g.name} (${g.tasks.length})${g.machine ? `  on ${g.machine.name}, id ${g.id}` : ''}`).join('\n') || 'No groups.'); break; }
+    if (sub === 'list') {
+      const onMachine = await machineTest(), ms = await call('GET', '/api/machines'), self = ms.length > 1 && ms.find(m => m.local)?.name;
+      console.log(gs.filter(onMachine).map(g => `${g.name} (${g.tasks.length})${g.machine ? `  on ${g.machine.name}, id ${g.id}` : self ? `  on ${self} (this machine)` : ''}`).join('\n') || 'No groups.');
+      break;
+    }
     if (!['add', 'rm'].includes(sub) || !name) { console.error('tb group add|rm <group> <task…> [--user-request "exact user message" for controller]'); process.exit(1); }
     const userRequest = flag('--user-request');
     const taskRefs = args.slice(3);
@@ -879,19 +896,20 @@ switch (cmd) {
     const from = await task(fromRef), to = await task(dst);
     const r = await call('POST', '/api/docs/send', { from: from.id, name, to: to.id });
     if (r?.approved || r?.approval) break;
-    if (r.allowedBy) console.log(`No card: the user's allow always rule ${r.allowedBy} covers documents from this task to #${to.num}.`);
+    if (r.allowedBy) console.log(`No card: the user's allow always rule ${r.allowedBy} covers documents from this task to ${address(to)}.`);
     if (r.allTaskCommunication) console.log('No card: the all-task communication setting covers this document.');
-    if (r.managerRule) console.log(`No card: the group manager rule of ${r.managerRule} covers documents from this task to its manager #${to.num}.`);
-    if (r.delivery === 'delivered') console.log(`Copied to ${r.path}. Delivered: #${to.num} was told about the file.`);
-    else if (r.delivery === 'queued') console.log(`Copied to ${r.path}. Queued: #${to.num} was not told yet. ${r.reason} Taskboard keeps trying until it knows.`);
-    else { console.error(`tb: copied to ${r.path}, but #${to.num} was not told. Failed: ${r.reason}`); process.exit(1); }
+    if (r.managerRule) console.log(`No card: the group manager rule of ${r.managerRule} covers documents from this task to its manager ${address(to)}.`);
+    if (r.waits) console.log(`Not sent yet to ${address(to)}: ${r.reason} You get a file in your inbox when it is sent. Do not send it again.`);
+    else if (r.delivery === 'delivered') console.log(`Copied to ${r.path}. Delivered: ${address(to)} was told about the file.`);
+    else if (r.delivery === 'queued') console.log(`Copied to ${r.path}. Queued: ${address(to)} was not told yet. ${r.reason} Taskboard keeps trying until it knows.`);
+    else { console.error(`tb: copied to ${r.path}, but ${address(to)} was not told. Failed: ${r.reason}`); process.exit(1); }
     break;
   }
   case 'inbox': {
     if (rest[0] !== 'wait') { console.log(HELP); break; }
     const id = process.env.TASK_ID; if (!id) { console.error('tb inbox wait: TASK_ID is not set (run it inside a Taskboard task)'); process.exit(1); }
     const timeout = Number(flag('--timeout', '3600')) * 1000, start = Date.now();
-    const sender = f => !f ? 'unknown sender' : f.task === 'you' ? 'the user' : f.task === '__review' ? 'the user Inbox (the user\'s comments)' : f.num ? `task #${f.num} "${f.title}"` : `task ${f.task}`;
+    const sender = f => !f ? 'unknown sender' : f.task === 'you' ? 'the user' : f.task === '__review' ? 'the user Inbox (the user\'s comments)' : f.num ? `task ${f.ref || `#${f.num}`} "${f.title}"` : `task ${f.task}`;
     for (;;) {
       const { files } = await call('POST', `/api/tasks/${id}/inbox/take`);
       if (files.length) { console.log(files.map(f => `${f.path}  (from ${sender(f.from)})`).join('\n')); break; }

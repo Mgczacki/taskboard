@@ -116,6 +116,7 @@ export const SECTIONS: SectionDef[] = [
       { id: 'chromePath', label: 'Chrome program', words: 'path binary chromium executable' },
       { id: 'browserIdleStop', label: 'Stop an unused task browser after', words: 'idle memory minutes timeout close' },
       { id: 'browserSharp', label: 'Picture of the Browser tab', words: 'sharp blurry pixel ratio density scale resolution hidpi retina' },
+      { id: 'browserBackground', label: 'Use a normal Chrome in the Browser tab (macOS)', words: 'headless hidden background captcha cloudflare google sign-in login refused bot dock' },
       { id: 'browserAutoSwitch', label: 'Switch to new tabs and popups automatically', words: 'popup window open login oauth tab focus follow agent new tab' },
     ] },
     { id: 'template', title: 'Template profile', settings: [
