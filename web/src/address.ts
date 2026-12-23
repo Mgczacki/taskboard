@@ -7,5 +7,9 @@ export const taskRef = (t: On & { num: number }) => `${t.machine ? t.machine.add
 // The task name in a notice that has only the number: a number of this machine, or the whole studio#12
 export const refOf = (num: number | string) => String(num).includes('#') ? String(num) : `#${num}`;
 export const numOf = (t: On & { num: number }) => t.machine ? taskRef(t) : t.num;
-// Release, or "Release · Studio" for a group that the machine Studio owns
-export const groupLabel = (g: On & { name: string }) => g.machine ? `${g.name} · ${g.machine.name}` : g.name;
+// The name of this machine while another machine is paired, or empty. App.tsx sets it, so each group shows its machine.
+let ownName = '';
+export const setOwnName = (name: string) => { ownName = name; };
+export const groupMachine = (g: On) => g.machine?.name || ownName;
+// "Release · Studio" for a group that the machine Studio owns, or Release when no machine is paired
+export const groupLabel = (g: On & { name: string }) => groupMachine(g) ? `${g.name} · ${groupMachine(g)}` : g.name;

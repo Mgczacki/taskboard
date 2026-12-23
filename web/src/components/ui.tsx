@@ -1,4 +1,5 @@
-import type { Status, Task } from '../api';
+import type { Group, Status, Task } from '../api';
+import { groupMachine } from '../address';
 import { AGENT_NAME, ATTN, STATUS_LABEL, api, fmtWait } from '../api';
 import { useEffect, useState } from 'react';
 import { keyLabel } from '../keys';
@@ -14,6 +15,8 @@ export const ByController = ({ t }: { t: Task }) => t.parent === 'controller' ? 
 export const WhereChip = ({ t }: { t: Task }) => t.openElsewhere ? <span className="chip wchip" title={`Running in another terminal (${t.openElsewhere.tty}, process ${t.openElsewhere.pid}). Status is read from its transcript.`}>⧉ {t.openElsewhere.tty.replace(/^\/dev\//, '')}</span> : null;
 // the agent asked the user for help in the task browser (tb browser ask); Done in the Browser tab answers it
 export const BrowserAskChip = ({ t }: { t: Task }) => t.browserAsk ? <span className="chip bw-askchip" title={`The agent asks you in the Browser tab: ${t.browserAsk}`}><i />Waits for you in the browser</span> : null;
+// the name of a group, with the machine that owns it in gray (address.ts groupLabel gives the same as plain text)
+export const GroupName = ({ g }: { g: Pick<Group, 'name' | 'machine'> }) => <>{g.name}{groupMachine(g) && <span className="gmach"> · {groupMachine(g)}</span>}</>;
 export const MachineChip = ({ t }: { t: Task }) => t.machine ? <span className="chip mchip" title={`Runs on ${t.machine.name}`}><span className="mdot" />{t.machine.name}</span> : null;
 // a model or API error of the task (server/agent-error-watch.ts): "Stopped: model overloaded" or, in a calm color,
 // "Retrying (attempt 3/10)" while the agent still retries by itself

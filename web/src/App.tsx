@@ -1,4 +1,4 @@
-import { groupLabel, taskRef } from './address';
+import { groupLabel, setOwnName, taskRef } from './address';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Group, MachineInfo, SpinOffExchange, Task } from './api';
 import { AGENT_NAME, ATTN, api, dismissBanner, fmtWait, setViewing, useStore } from './api';
@@ -13,13 +13,13 @@ import { StyleSwitcher } from './components/StyleSwitcher';
 import { TaskPanel } from './components/TaskPanel';
 import { Terminal } from './components/Terminal';
 import { overloadBanners } from './agentErrorText';
-import { AgentChip, Dot, ErrorMark, StatusLabel, ThreeLines } from './components/ui';
+import { AgentChip, Dot, ErrorMark, GroupName, StatusLabel, ThreeLines } from './components/ui';
 import { ManagerBadge } from './components/ManagerBoard';
 import { setManagerGroups } from './managerBoard';
 import { BoardView, ListView } from './components/Views';
 import { GraphView } from './components/Graph';
-import { MachineFilter } from './components/GroupFilter';
-import { groupFilter, hideKey, setGroupFilter, setHidden, splitGroups, useGroupFilter } from './groupFilter';
+import { MachineButtons, MachineFilterLabel } from './components/GroupFilter';
+import { LOCAL, groupFilter, hideKey, machinesOff, offInView, onMachines, setGroupFilter, setHidden, splitGroups, useGroupFilter } from './groupFilter';
 import { LinkedWork, LinkMarker } from './components/Links';
 import { isReplaced, linkOrder, treeDepth, waitingCount } from './links';
 import { InboxPage } from './components/Mail';
@@ -130,6 +130,12 @@ export function App() {
   // the controller agent is reached with ⌃⌥K and the sidebar; it is not one of the tasks on the board
   const controller = allTasks.find(t => t.role === 'controller');
   const tasks = useMemo(() => allTasks.filter(t => t.role !== 'controller'), [allTasks]);
+  // the machine filter (groupFilter.ts). visibleTasks: the tasks for the List, Board and Graph pages and the sidebar. Waiting,
+  // "Needs you" and triage use all tasks, so a task of a hidden machine that waits for the user still shows.
+  const gfilter = useGroupFilter();
+  const offMachines = useMemo(() => machinesOff(gfilter, machines.map(m => m.id)), [gfilter, machines]);
+  const visibleTasks = useMemo(() => onMachines(tasks, offMachines), [tasks, offMachines]);
+  setOwnName(machines.length > 1 ? machines.find(m => m.local)?.name || '' : '');
   const init = parseHash();
   const [page, setPage] = useState<Page>(SOLO ? 'canvas' : init.page);
   const pageScroll = useRef<HTMLDivElement>(null);
@@ -185,11 +191,9 @@ export function App() {
   const [linked, setLinked] = useState<{ task?: string; group?: string } | null>(null);
   useEffect(() => { const on = (e: Event) => setLinked((e as CustomEvent<{ task?: string; group?: string }>).detail); addEventListener('tb-linked-work', on); return () => removeEventListener('tb-linked-work', on); }, []);
   // the groups to list (groupFilter.ts): the machine choice and the groups that the user hid
-  const gfilter = useGroupFilter();
   const listed = useMemo(() => splitGroups(groups, gfilter, machines.map(m => m.id)), [groups, gfilter, machines]);
   const [hiddenOpen, setHiddenOpen] = useState(false);
-  const groupsSec = useRef<HTMLDivElement>(null);
-  const machineFilter = <MachineFilter machines={machines} groups={groups} />;
+  const machinesSec = useRef<HTMLDivElement>(null);
   // groups opened as a tree in the sidebar
   const [openGroups, setOpenGroups] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('tb-rail-groups') || '[]'); } catch { return []; } });
   // the Manager badges read which task manages which group (managerBoard.ts)
@@ -235,7 +239,7 @@ export function App() {
   // quiet: tasks whose waiting item the user dismissed (dismiss.ts); the counts and triage leave them out
   const quiet = useMemo(() => quietTaskIds(tasks, pending, dismissedPending, dismissals), [tasks, pending, dismissedPending, dismissals]);
   const queue = useMemo(() => tasks.filter(t => ATTN.includes(t.status) && !quiet.has(t.id)).sort((a, b) => b.waitMin - a.waitMin), [tasks, quiet]);
-  const needs = tasks.filter(t => t.status === 'needs-you' && !quiet.has(t.id)), unread = tasks.filter(t => t.status === 'unread');
+  const needs = tasks.filter(t => t.status === 'needs-you' && !quiet.has(t.id)), unread = visibleTasks.filter(t => t.status === 'unread');
   // everything on the Waiting page: question cards, approval cards, and tasks that wait with no card
   const waitRows = useMemo(() => waitingRows(tasks, approvals, pending, quiet, allTasks), [tasks, allTasks, approvals, pending, quiet]);
   const waitingCount = waitRows.length;
@@ -248,10 +252,11 @@ export function App() {
   };
   const canvasIds = useMemo(() => {
     if (page !== 'canvas') return [];
-    if (view.startsWith('g:')) return groups.find(g => g.id === view.slice(2))?.tasks || [];
     if (view.startsWith('t:')) return view.slice(2).split(',');
-    return tasks.filter(t => t.status !== 'archived').map(t => t.id);
-  }, [page, view, groups, tasks]);
+    const seen = onMachines(tasks, offInView(view, groups, offMachines));
+    if (view.startsWith('g:')) { const on = new Set(seen.map(t => t.id)); return (groups.find(g => g.id === view.slice(2))?.tasks || []).filter(id => on.has(id)); }
+    return seen.filter(t => t.status !== 'archived').map(t => t.id);
+  }, [page, view, groups, tasks, offMachines]);
 
   useEffect(() => { setViewing([...(openId ? [openId] : []), ...canvasIds]); }, [openId, canvasIds.join()]);
   useEffect(() => { document.title = SOLO ? `${viewName(view, groups, tasks)} · Taskboard` : (queue.length + unread.length ? `(${queue.length + unread.length}) ` : '') + 'Taskboard'; }, [queue.length, unread.length, view, groups, tasks]);
@@ -284,9 +289,12 @@ export function App() {
     toast(`Hid “${groupLabel(g)}”. Its tasks keep running.`, { label: 'Undo', fn: () => setGroupFilter(setHidden(groupFilter(), g, false)) });
   };
   // from the Canvas tabs: the sidebar with the machine choice and the hidden groups
-  const showHidden = () => { setFocusMode(false); setRailHidden(false); setHiddenOpen(true); setTimeout(() => groupsSec.current?.scrollIntoView({ block: 'start' }), 50); };
+  const showHidden = () => { setFocusMode(false); setRailHidden(false); setHiddenOpen(true); setTimeout(() => machinesSec.current?.scrollIntoView({ block: 'start' }), 50); };
   const toggleSel = (id: string) => setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  // the current Canvas view leaves out this task because of the machine filter
+  const outOfView = (id: string, inView: string) => { const t = tasks.find(x => x.id === id); return !!t && !onMachines([t], offInView(inView, groups, offMachines)).length; };
   const showOnCanvas = (id: string) => {
+    if (outOfView(id, view)) { setView('t:' + id); setOpenId(null); go('canvas'); return; }
     if (view.startsWith('g:')) { const g = groups.find(x => x.id === view.slice(2)); if (g && !g.tasks.includes(id)) api.updateGroup(g.id, { add: id }); }
     else if (view.startsWith('t:') && !view.slice(2).split(',').includes(id)) setView(view + ',' + id);
     else if (view === 'needs' || (view === 'ungrouped' && groups.some(g => g.tasks.includes(id)))) setView('live');
@@ -311,26 +319,25 @@ export function App() {
         <div className="rail-item ctl-item" onClick={openController} title={`The controller agent manages the other agents. Shortcut: ${keysText('controller')}`}>{controller ? <Dot s={controller.status} /> : <span className="dot idle" />}<span className="t"><b>Controller</b>{controller ? <span className="sub"> · {AGENT_NAME[controller.agent]}</span> : ' · start'}</span>{controller?.remoteUrl && <a className="rc-link" href={controller.remoteUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} title="Remote Control is on: open the controller on claude.ai or the Claude mobile app">📱</a>}{keyLabel('controller') && <kbd>{keyLabel('controller')}</kbd>}</div>
         <button className="importbtn" onClick={() => setImportOpen(true)} title="Bring in Claude Code, Codex and Antigravity sessions you started outside Taskboard">⇪ Import sessions</button>
         <nav className="nav">
-          {(['list', 'board', 'graph', 'canvas', 'waiting', 'inbox', 'permits', 'accounts', 'stats', 'settings'] as Page[]).map(p => <a key={p} href={p === 'canvas' ? `#canvas:${encodeURIComponent(view)}` : `#${p}`} className={page === p ? 'on' : ''} onClick={() => go(p)}>{p[0].toUpperCase() + p.slice(1)}{p === 'list' && <span className="n">{tasks.filter(t => t.status !== 'archived').length}</span>}{p === 'waiting' && waitingCount > 0 && <span className="n needs" title={itemsText(waitingCount)}>{waitingCount}</span>}{p === 'inbox' && reviewCount > 0 && <span className="n" style={{ color: 'var(--st-review)' }}>{reviewCount}</span>}</a>)}
+          {(['list', 'board', 'graph', 'canvas', 'waiting', 'inbox', 'permits', 'accounts', 'stats', 'settings'] as Page[]).map(p => <a key={p} href={p === 'canvas' ? `#canvas:${encodeURIComponent(view)}` : `#${p}`} className={page === p ? 'on' : ''} onClick={() => go(p)}>{p[0].toUpperCase() + p.slice(1)}{p === 'list' && <span className="n">{visibleTasks.filter(t => t.status !== 'archived').length}</span>}{p === 'waiting' && waitingCount > 0 && <span className="n needs" title={itemsText(waitingCount)}>{waitingCount}</span>}{p === 'inbox' && reviewCount > 0 && <span className="n" style={{ color: 'var(--st-review)' }}>{reviewCount}</span>}</a>)}
         </nav>
         <div className="rail-scroll" ref={railScroll}>
           <div className="rail-sec"><h6>Needs you{needs.length ? (w => <button type="button" className="rail-count" onClick={() => actWait(w, 'needs')} aria-label={`${needs.length} ${needs.length === 1 ? 'task needs' : 'tasks need'} you. ${targetText(w)}`} title={targetText(w)}>{needs.length}</button>)(waitTarget(waitRows.filter(r => rowMatches('needs', r, tasks, pending)), 'needs')) : <span>0</span>}</h6>{needs.map(item)}{!needs.length && <div className="rail-empty">Nothing waiting</div>}</div>
           <div className="rail-sec"><h6>Done · unread<span>{unread.length}</span></h6>{unread.map(item)}{!unread.length && <div className="rail-empty">All read</div>}</div>
-          {<div className="rail-sec"><h6>Machines<span className="addg" title="Add a machine" onClick={() => setAddMachine(true)}>＋</span></h6>
-            {machines.map(m => <div key={m.id} className={`rail-item ${m.online ? '' : 'off'}`} title={m.local ? 'This machine' : `${m.url}${m.error ? ' · ' + m.error : ''}`}><span className={`mdot ${m.online ? '' : 'off'}`} /><span className="t">{m.name}{m.local ? ' (this)' : ''}</span><span className="m">{m.local ? tasks.filter(t => !t.machine && t.status !== 'archived').length : m.online ? `${m.latency ?? '?'} ms · ${m.tasks ?? 0}` : 'offline'}</span></div>)}
+          {<div className="rail-sec" ref={machinesSec}><h6>Machines<span className="addg" title="Add a machine" onClick={() => setAddMachine(true)}>＋</span></h6>
+            {machines.map(m => <div key={m.id} className={`rail-item mrow ${m.online ? '' : 'off'} ${offMachines.has(m.id) ? 'mhid' : ''}`} title={m.local ? 'This machine' : `${m.url}${m.error ? ' · ' + m.error : ''}`}><span className={`mdot ${m.online ? '' : 'off'}`} /><span className="t">{m.name}{m.local ? ' (this)' : ''}</span><span className="m">{m.local ? tasks.filter(t => !t.machine && t.status !== 'archived').length : m.online ? `${m.latency ?? '?'} ms · ${m.tasks ?? 0}` : 'offline'}</span><MachineButtons m={m} machines={machines} /></div>)}
           </div>}
-          <div className="rail-sec" ref={groupsSec}><h6>Groups<span className="addg" title="New group" onClick={() => setGroupPrompt([])}>＋</span></h6>
-            {machineFilter}
-            {listed.shown.map(g => { const w = g.tasks.filter(id => ATTN.includes(tasks.find(t => t.id === id)?.status as Task['status']) && !quiet.has(id)).length; return (
+          <div className="rail-sec"><h6>Groups<span className="addg" title="New group" onClick={() => setGroupPrompt([])}>＋</span></h6>
+            {listed.shown.map(g => { const l = g.tasks.filter(id => !tasks.some(t => t.id === id) || visibleTasks.some(t => t.id === id)); const w = l.filter(id => ATTN.includes(tasks.find(t => t.id === id)?.status as Task['status']) && !quiet.has(id)).length; return (
               <div key={g.id}><div className={`rail-item ${page === 'canvas' && view === 'g:' + g.id ? 'on' : ''}`} onClick={() => { setView('g:' + g.id); setPage('canvas'); }}>
                 <span className="gcaret" role="button" aria-label={openGroups.includes(g.id) ? 'Close the task tree' : 'Open the task tree'} title="Show the tasks of this group, each under the task it waits for" onClick={e => { e.stopPropagation(); toggleGroup(g.id); }}>{openGroups.includes(g.id) ? '▾' : '▸'}</span>
-                <span className="dot" style={{ background: g.color, borderRadius: 3 }} /><span className="t" title={g.machine ? `This group belongs to ${g.machine.name}` : undefined}>{groupLabel(g)}</span><span className="m">{w > 0 && <span style={{ color: 'var(--st-needs)' }}>● </span>}{g.tasks.length}</span>
+                <span className="dot" style={{ background: g.color, borderRadius: 3 }} /><span className="t" title={`${groupLabel(g)}${l.length < g.tasks.length ? `. ${g.tasks.length - l.length} on hidden machines` : ''}`}><GroupName g={g} /></span><span className="m">{w > 0 && <span style={{ color: 'var(--st-needs)' }}>● </span>}{l.length}</span>
                 <button className="gopen" title="Hide this group. Its tasks keep running." onClick={e => { e.stopPropagation(); hideGroup(g); }}>Hide</button>
                 <button className="gopen" title="Open in its own window" onClick={e => { e.stopPropagation(); openInWindow('g:' + g.id); }}>↗</button></div>
-                {openGroups.includes(g.id) && <GroupTree g={g} tasks={tasks} open={setOpenId} />}</div>); })}
+                {openGroups.includes(g.id) && <GroupTree g={g} tasks={tasks} off={offMachines} open={setOpenId} />}</div>); })}
             {!listed.shown.length && <div className="rail-empty">{groups.length ? 'No groups to show' : 'No groups yet'}</div>}
             {listed.hidden.length > 0 && <button type="button" className="rail-hidden" aria-expanded={hiddenOpen} onClick={() => setHiddenOpen(o => !o)}>{hiddenOpen ? '▾' : '▸'} Hidden groups ({listed.hidden.length})</button>}
-            {hiddenOpen && listed.hidden.map(g => <div key={hideKey(g)} className="rail-item ghid"><span className="dot" style={{ background: g.color, borderRadius: 3 }} /><span className="t">{groupLabel(g)}</span><button className="gopen" title="Show this group again" onClick={() => setGroupFilter(setHidden(groupFilter(), g, false))}>Show</button></div>)}
+            {hiddenOpen && listed.hidden.map(g => <div key={hideKey(g)} className="rail-item ghid"><span className="dot" style={{ background: g.color, borderRadius: 3 }} /><span className="t" title={groupLabel(g)}><GroupName g={g} /></span><button className="gopen" title="Show this group again" onClick={() => setGroupFilter(setHidden(groupFilter(), g, false))}>Show</button></div>)}
           </div>
         </div>
         <div className="rail-foot">
@@ -344,6 +351,7 @@ export function App() {
         {!hideChrome && <header className="top">
           {!SOLO && <button className="btn icon" title={`Hide or show the sidebar (${keysText('sidebar')})`} onClick={() => setRailHidden(h => !h)}>◧</button>}
           <h1>{SOLO ? viewName(view, groups, tasks) : page[0].toUpperCase() + page.slice(1)}</h1>
+          <MachineFilterLabel machines={machines} />
           <span className="spacer" />
           <WaitingChips queue={queue} tasks={tasks} approvals={approvals} pending={pending} rows={waitRows} act={actWait} triageKey={keyLabel('triage')} />
           <span className="spacer" />
@@ -351,16 +359,16 @@ export function App() {
           <StyleSwitcher />
         </header>}
         <div className="view" ref={pageScroll}>
-          {page === 'list' && <ListView tasks={tasks} groups={groups} open={setOpenId} showArchived={showArchived} selected={selected} toggleSel={toggleSel} />}
-          {page === 'board' && <BoardView tasks={tasks} groups={groups} shown={listed.shown} machineFilter={machineFilter} open={setOpenId} openDocs={id => setOpenId(id, 'docs')} selected={selected} toggleSel={toggleSel} newGroup={() => setGroupPrompt([])} toast={toast} />}
+          {page === 'list' && <ListView tasks={tasks} visible={visibleTasks} groups={groups} open={setOpenId} showArchived={showArchived} selected={selected} toggleSel={toggleSel} />}
+          {page === 'board' && <BoardView tasks={tasks} visible={visibleTasks} groups={groups} shown={listed.shown} off={offMachines} open={setOpenId} openDocs={id => setOpenId(id, 'docs')} selected={selected} toggleSel={toggleSel} newGroup={() => setGroupPrompt([])} toast={toast} />}
           {page === 'accounts' && <AccountsPage tasks={allTasks} />}
           {page === 'stats' && <StatsPage />}
           {page === 'settings' && <SettingsPage tasks={allTasks} />}
           {page === 'permits' && <PermitsPage openTask={setOpenId} />}
           {page === 'waiting' && <WaitingPage tasks={tasks} allTasks={allTasks} openTask={setOpenId} openController={openController} toast={toast} />}
           {page === 'inbox' && <InboxPage tasks={tasks} open={(id, tab) => setOpenId(id, tab)} documentLink={documentLink?.reviewId ? documentLink : null} />}
-          {page === 'graph' && <GraphView tasks={tasks} groups={groups} shownGroups={listed.shown} machineFilter={machineFilter} open={(id, tab) => setOpenId(id, tab)} />}
-          {page === 'canvas' && <Canvas tasks={tasks} groups={groups} shown={listed.shown} hideGroup={hideGroup} showHidden={showHidden} view={view} setView={setView} openPanel={(id, tab) => setOpenId(id, tab)} panelTaskId={openId} panelTab={panelTab} selected={selected} toggleSel={toggleSel} clearSel={() => setSelected(new Set())} solo={SOLO} focusMode={focusMode} setFocusMode={setFocusMode} toast={toast} newTask={() => setNewOpen(true)} newTaskToFocus={newTaskToFocus} onNewTaskFocused={() => setNewTaskToFocus(null)} onSpinOff={(exchange, task) => { setSpinOff({ exchange, task }); setNewOpen(true); }} />}
+          {page === 'graph' && <GraphView tasks={tasks} visible={visibleTasks} groups={groups} shownGroups={listed.shown} off={offMachines} open={(id, tab) => setOpenId(id, tab)} />}
+          {page === 'canvas' && <Canvas tasks={tasks} groups={groups} shown={listed.shown} off={offMachines} hideGroup={hideGroup} showHidden={showHidden} view={view} setView={setView} openPanel={(id, tab) => setOpenId(id, tab)} panelTaskId={openId} panelTab={panelTab} selected={selected} toggleSel={toggleSel} clearSel={() => setSelected(new Set())} solo={SOLO} focusMode={focusMode} setFocusMode={setFocusMode} toast={toast} newTask={() => setNewOpen(true)} newTaskToFocus={newTaskToFocus} onNewTaskFocused={() => setNewTaskToFocus(null)} onSpinOff={(exchange, task) => { setSpinOff({ exchange, task }); setNewOpen(true); }} />}
         </div>
       </div>
       {selected.size > 0 && <SelectionBar ids={[...selected]} tasks={tasks} groups={groups} clear={() => setSelected(new Set())} newGroup={ids => setGroupPrompt(ids)} toast={toast} />}
@@ -368,11 +376,12 @@ export function App() {
       {newOpen && <NewTask groups={groups} initialGroup={page === 'canvas' && view.startsWith('g:') && groups.some(g => g.id === view.slice(2)) ? view.slice(2) : undefined} initialFolder={spinOff?.task.folder} initialMachine={spinOff?.task.machine?.id} spinOff={spinOff?.exchange} onClose={() => { setNewOpen(false); setSpinOff(null); }} onStarted={(id, group, choice, managerNote) => {
         if (choice || managerNote) toast([choice && `Auto chose ${choice}.`, managerNote].filter(Boolean).join(' '));
         setNewOpen(false); setSpinOff(null);
-        if (page === 'canvas') { setView(group ? `g:${group}` : 'ungrouped'); setNewTaskToFocus(id); }
+        // a task on a hidden machine has no window in these views, so its panel opens
+        if (page === 'canvas' && !offInView(group ? `g:${group}` : 'ungrouped', groups, offMachines).has(id.includes('~') ? id.split('~')[0] : LOCAL)) { setView(group ? `g:${group}` : 'ungrouped'); setNewTaskToFocus(id); }
         else setOpenId(id);
       }} />}
       {importOpen && <Import onClose={() => setImportOpen(false)} onDone={() => { setImportOpen(false); go('list'); }} />}
-      {groupPrompt && <GroupPrompt ids={groupPrompt} close={() => setGroupPrompt(null)} done={(g, openWin) => { setGroupPrompt(null); setSelected(new Set()); toast(`Group “${g.name}” created`); if (openWin) openInWindow('g:' + g.id); else { setView('g:' + g.id); go('canvas'); } }} />}
+      {groupPrompt && <GroupPrompt ids={groupPrompt} close={() => setGroupPrompt(null)} done={(g, openWin) => { setGroupPrompt(null); setSelected(new Set()); toast(`Group “${groupLabel(g)}” created`); if (openWin) openInWindow('g:' + g.id); else { setView('g:' + g.id); go('canvas'); } }} />}
       {role === 'sandbox' && <div className="sandbox-bar" title={`This is a sandbox: a separate test copy of Taskboard (${machineName}). Its agents and tasks are not your real ones.`}>Sandbox · {machineName} · not your real Taskboard</div>}
       {(away || banner) && <div className={`server-bar ${away ? 'away' : ''}`} role="status">{away || banner?.text}{!away && <button className="btn ghost" onClick={dismissBanner}>Close</button>}</div>}
       <SlackRestartBanner />
@@ -455,7 +464,7 @@ function SelectionBar({ ids, tasks, groups, clear, newGroup, toast }: { ids: str
       <b>{list.length} selected</b><span className="sel-list">{list.map(t => <span key={t.id} className="chip"><Dot s={t.status} /> {taskRef(t)}</span>)}</span>
       <button className="btn primary" onClick={() => openInWindow('t:' + list.map(t => t.id).join(','))} title="A separate browser window with only these terminals">↗ Open together in a new window</button>
       <button className="btn" onClick={() => newGroup(list.map(t => t.id))} title="A named group: a tab on the canvas and a column on the board">＋ New group from these</button>
-      <select className="btn" value="" onChange={async e => { const g = groups.find(x => x.id === e.target.value); if (!g) return; await api.updateGroup(g.id, { add: list.map(t => t.id) }); toast(`Added ${list.length} to ${g.name}`); clear(); }}>
+      <select className="btn" value="" onChange={async e => { const g = groups.find(x => x.id === e.target.value); if (!g) return; await api.updateGroup(g.id, { add: list.map(t => t.id) }); toast(`Added ${list.length} to ${groupLabel(g)}`); clear(); }}>
         <option value="">Add to group…</option>{groups.map(g => <option key={g.id} value={g.id}>{groupLabel(g)}</option>)}
       </select>
       <span className="sel-sep" />
@@ -490,9 +499,9 @@ function GroupPrompt({ ids, close, done }: { ids: string[]; close: () => void; d
 }
 
 // The tasks of a group in the sidebar, each under the open task it waits for. Replaced tasks are one row at the end.
-function GroupTree({ g, tasks, open }: { g: Group; tasks: Task[]; open: (id: string) => void }) {
+function GroupTree({ g, tasks, off, open }: { g: Group; tasks: Task[]; off: Set<string>; open: (id: string) => void }) {
   const [showReplaced, setShowReplaced] = useState(false);
-  const list = g.tasks.map(id => tasks.find(t => t.id === id)).filter((t): t is Task => !!t && t.status !== 'archived');
+  const list = onMachines(g.tasks.map(id => tasks.find(t => t.id === id)).filter((t): t is Task => !!t && t.status !== 'archived'), off);
   const replaced = list.filter(isReplaced);
   const rows = treeDepth(linkOrder(showReplaced ? list : list.filter(t => !isReplaced(t)), tasks), tasks, 'deps');
   return <>

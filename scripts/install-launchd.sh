@@ -11,6 +11,7 @@
 #     A sandboxed shell (for example an agent's) fails the probe and the script stops here.
 #  2. Makes the launcher ~/.taskboard/Taskboard Server.app: a copy of node with that name, so Activity Monitor, top
 #     and Background Items in System Settings show "Taskboard Server" and not node or tsx (cp -c: an APFS clone).
+#     A node that loads libnode from ../lib (Homebrew) gets that library copied to Contents/lib.
 #  3. Writes the new plist to a temporary file next to the old one and checks it with plutil -lint.
 #  4. Stops the old server: removes the loaded service and waits until launchctl print no longer finds it (bootout
 #     returns before launchd has finished; an immediate bootstrap then fails with "5: Input/output error"), then
@@ -119,6 +120,18 @@ cat > "$WORK/Info.plist" <<PL
 </dict></plist>
 PL
 LAUNCHER_CHANGED=0
+# Homebrew's node can be a small program that loads ../lib/libnode.<abi>.dylib relative to itself: the copy needs it too.
+# Compared separately, because an update of Node can change the library and not the program.
+LAUNCHER_LIB=$LAUNCHER_APP/Contents/lib
+for lib in "$(dirname "$NODE")"/../lib/libnode.*.dylib; do
+  [ -f "$lib" ] || continue
+  dest=$LAUNCHER_LIB/$(basename "$lib")
+  cmp -s "$lib" "$dest" && continue
+  mkdir -p "$LAUNCHER_LIB" && rm -f "$dest.new" || fail "cannot create $LAUNCHER_LIB." ""
+  cp -c "$lib" "$dest.new" 2>/dev/null || cp "$lib" "$dest.new" || fail "cannot copy $lib to $LAUNCHER_LIB." ""
+  mv -f "$dest.new" "$dest" || fail "cannot write $dest." ""
+  LAUNCHER_CHANGED=1
+done
 if ! cmp -s "$NODE" "$LAUNCHER" || ! cmp -s "$WORK/Info.plist" "$LAUNCHER_APP/Contents/Info.plist"; then
   # a new file renamed over the old one: a running server keeps its own copy of the old file
   cp -c "$NODE" "$LAUNCHER.new" 2>/dev/null || cp "$NODE" "$LAUNCHER.new" || fail "cannot copy $NODE to $LAUNCHER." ""
