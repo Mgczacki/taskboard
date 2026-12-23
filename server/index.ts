@@ -117,6 +117,7 @@ import * as peerMail from './peer-mail.ts';
 import * as managerReleaseRule from './manager-release.ts';
 import * as standing from './standing-approvals.ts';
 import * as phone from './phone.ts';
+import * as machineLink from './machine-link.ts';
 import * as webPush from './web-push.ts';
 
 const execFileP = promisify(execFile);
@@ -694,6 +695,8 @@ managerRoutes.mount(app, {
 });
 // Phone access (server/phone.ts): pairing, devices and Web Push. A paired phone counts as the dashboard.
 phone.mount(app, { fromDashboard, dashboardRead: human, pushKey: webPush.publicKey, sendTest: webPush.sendTest });
+// The machine link over Tailscale (server/machine-link.ts): settings and pairing, on the dashboard of this machine only.
+machineLink.mount(app, { fromDashboard, dashboardRead: human });
 webPush.start({
   tasks: () => store.all(), task: id => store.get(id), cards: () => approvals.all(),
   onTask: fn => { store.onTaskChange(fn); }, onCards: fn => approvals.onApprovalsChange(fn),
@@ -1692,7 +1695,7 @@ async function changeMember(groupId: string, taskId: string, change: 'add' | 're
     return groupView(groups.update(g.id, { tasks: change === 'add' ? [...g.tasks, stored] : g.tasks.filter(t => t !== stored) })!);
   }
   const m = machines.get(s.machine); if (!m) throw new Error(`Unknown machine ${s.machine}`);
-  if (!transfer.isPeerAddress(m.url)) throw new Error('Peer management requires HTTPS or a local machine address.');
+  if (!machines.secure(m)) throw new Error('Peer management requires HTTPS, a local machine address or the Tailscale link.');
   const path = `/api/groups/${encodeURIComponent(s.id)}`, signed = transfer.signedRequest(path, { ...groupBodyFor(m, { [change]: taskId }), peerDashboardMethod: 'PATCH' });
   const r = await machines.call(m, 'PATCH', path, signed.payload, signed.headers);
   if (r.status >= 400) throw new Error(`${m.name}: ${r.data?.error || r.status}`);
@@ -1820,7 +1823,7 @@ async function sendPeerDocument(req: express.Request, res: express.Response) {
 }
 // A file that the user drops on a task of another machine goes there as it arrives, without a copy here.
 async function uploadToPeer(req: express.Request, res: express.Response, m: machines.Machine, path: string) {
-  const r = await fetch(m.url + path, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-taskboard-token': m.token }, body: Readable.toWeb(req) as any, duplex: 'half', signal: AbortSignal.timeout(600_000) } as RequestInit);
+  const r = await machines.open(m, path, 600_000, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: Readable.toWeb(req) as any, duplex: 'half' } as RequestInit);
   res.status(r.status).type('json').send(await r.text());
 }
 // A file of another machine, with its own bytes and type. Agent-written HTML stays in the sandbox, as in sendVaultFile.
@@ -1878,7 +1881,7 @@ app.use('/api', async (req, res, next) => {
   const browserAction = fromDashboard && /^\/api\/tasks\/[^/]+\/browser\/(sound|reset|upload|signins\/[a-z-]+)$/.test(target.path);
   const managementAction = managementRoute(req.method, target.path) || (req.method === 'POST' && scopeRemovalPath.test(target.path));
   const managementRead = req.method === 'GET' && originOk(req.get('origin')) && !req.get('x-tb-actor');
-  if (managementAction && !transfer.isPeerAddress(mc.url)) {
+  if (managementAction && !machines.secure(mc)) {
     return res.status(400).json({ error: 'Peer management requires HTTPS or a local machine address.' });
   }
   if (managementAction && !fromDashboard && !managementRead) {
@@ -3061,6 +3064,8 @@ server.on('upgrade', (req, socket, head) => {
 });
 // The phone listener (server/phone.ts) checks each request, then hands it to the same app and upgrade handler.
 void phone.apply({ request: app, upgrade: (req, socket, head) => { server.emit('upgrade', req, socket, head); } });
+// The machine link listener (server/machine-link.ts) does the same on the Tailscale addresses of this machine.
+void machineLink.apply({ request: app, upgrade: (req, socket, head) => { server.emit('upgrade', req, socket, head); } });
 // one upgraded socket: /ws/events, /ws/term or /ws/browser
 function onSocket(ws: import('ws').WebSocket, url: URL) {
     responsive.add(ws);
@@ -3087,14 +3092,14 @@ function onSocket(ws: import('ws').WebSocket, url: URL) {
       if (remote) {
         // pipe this terminal to the other machine's Taskboard server
         const mc = machines.get(remote.machine); if (!mc) return ws.close(4004, 'unknown machine');
-        const up = new WebSocket(`${mc.url.replace(/^http/, 'ws')}/ws/term?task=${encodeURIComponent(remote.id)}&cols=${url.searchParams.get('cols') || 120}&rows=${url.searchParams.get('rows') || 40}&token=${encodeURIComponent(mc.token)}`);
+        return upstream(ws, mc, `/ws/term?task=${encodeURIComponent(remote.id)}&cols=${url.searchParams.get('cols') || 120}&rows=${url.searchParams.get('rows') || 40}`, {}, up => {
         const queue: string[] = [];
         up.on('open', () => { queue.forEach(q => up.send(q)); queue.length = 0; });
         up.on('message', d => { sendChecked(ws, d.toString(), TERMINAL_LIMITS, 'terminal client is too slow', 'terminal output'); });
         up.on('close', () => ws.close()); up.on('error', () => ws.close(4502, 'machine unreachable'));
         ws.on('message', d => { const s = d.toString(); if (up.readyState === up.OPEN) up.send(s); else if (queue.length < 64 && s.length <= 65536) queue.push(s); else ws.close(1009, 'terminal queue full'); });
         ws.on('close', () => up.close());
-        return;
+        });
       }
       const util = url.searchParams.get('session') || '';
       if (util.startsWith('util-')) return attach(ws, util, Number(url.searchParams.get('cols')) || 120, Number(url.searchParams.get('rows')) || 40);
@@ -3106,12 +3111,25 @@ function onSocket(ws: import('ws').WebSocket, url: URL) {
       if (remote) {
         // the browser view of a task on another machine: pipe it to that machine's Taskboard server (browser-forward.ts)
         const mc = machines.get(remote.machine); if (!mc) return ws.close(4004, 'unknown machine');
-        const up = new WebSocket(`${mc.url.replace(/^http/, 'ws')}/ws/browser?id=${encodeURIComponent(remote.id)}${url.searchParams.get('start') === '1' ? '&start=1' : ''}${url.searchParams.get('size') === 'keep' ? '&size=keep' : ''}&token=${encodeURIComponent(mc.token)}`, { perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 });
-        browserForward.pipe(ws, up);
-        return;
+        return upstream(ws, mc, `/ws/browser?id=${encodeURIComponent(remote.id)}${url.searchParams.get('start') === '1' ? '&start=1' : ''}${url.searchParams.get('size') === 'keep' ? '&size=keep' : ''}`, { perMessageDeflate: false, maxPayload: 64 * 1024 * 1024 }, up => browserForward.pipe(ws, up));
       }
       runtime.viewBrowser(ws, url);
     } else ws.close();
+}
+// A socket to the same path on another machine. The address and the headers come from machines.target, which asks
+// Tailscale for a linked machine, so the messages that the client sends meanwhile wait and then go to connect's handlers.
+function upstream(ws: import('ws').WebSocket, mc: machines.Machine, path: string, options: import('ws').ClientOptions, connect: (up: WebSocket) => void) {
+  const early: [import('ws').RawData, boolean][] = [];
+  const keep = (d: import('ws').RawData, binary: boolean) => { if (early.length < 64) early.push([d, binary]); else ws.close(1009, 'queue full'); };
+  let closed = false;
+  ws.on('message', keep); ws.once('close', () => { closed = true; });
+  machines.target(mc, 'GET', path, true).then(t => {
+    ws.off('message', keep);
+    if (closed) return;
+    const up = new WebSocket(t.url, { ...options, headers: t.headers });
+    connect(up);
+    for (const [d, binary] of early) ws.emit('message', d, binary);
+  }, () => ws.close(4502, 'machine unreachable'));
 }
 // tell each dashboard why the server stops, so it can say "Server restarting" instead of "not reachable"
 life.onStopping(end => { for (const c of eventClients) { try { c.send(JSON.stringify({ type: 'stopping', reason: end.kind, detail: end.detail })); } catch { /* closed */ } } });

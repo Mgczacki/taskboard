@@ -153,8 +153,11 @@ export function peer(req: Request): machines.Machine {
   const value = req.get('x-taskboard-peer-signature') || '';
   const at = req.body?.at;
   if (!/^[a-f0-9]{64}$/.test(value) || !Number.isFinite(at) || Math.abs(Date.now() - at) > 120000) throw new Error('Transfer signature expired or missing.');
-  const found = machines.all().filter(m => {
-    const expected = signature(req.originalUrl, req.body, m.token);
+  // a request that came over the link (machine-link.ts) is from the machine that the link checked, and the key of
+  // that pair signs it. Otherwise each paired machine signs with its own token, which this machine keeps.
+  const via = machines.viaLink.get(req);
+  const found = (via ? [via] : machines.all().filter(m => !m.link)).filter(m => {
+    const expected = signature(req.originalUrl, req.body, via ? via.link!.key : m.token);
     return timingSafeEqual(Buffer.from(value), Buffer.from(expected));
   });
   if (found.length !== 1) throw new Error('The source machine is not paired with this machine.');
@@ -167,7 +170,7 @@ export function isPeerAddress(address: string) {
   } catch { return false; }
 }
 async function callPeer(m: machines.Machine, path: string, body: object) {
-  if (!isPeerAddress(m.url)) throw new Error('Transfer requires an HTTPS or local machine address.');
+  if (!machines.secure(m)) throw new Error('Transfer requires an HTTPS or local machine address, or the Tailscale link.');
   const request = signedRequest(path, body);
   const r = await machines.call(m, 'POST', path, request.payload, request.headers, path.endsWith('/stage') ? 120000 : 30000);
   if (r.status !== 200) throw new Error(typeof r.data?.error === 'string' ? r.data.error : `${m.name} returned ${r.status}.`);

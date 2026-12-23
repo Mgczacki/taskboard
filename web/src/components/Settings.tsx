@@ -22,6 +22,7 @@ import type { KeyAction } from '../keys';
 import { ACTIONS, CTX_NAME, comboOf, fmtCombo, isCustom, keysOf, resetKeys, setKeys, setRecording, useKeymap } from '../keys';
 import { filterSettings, matcher, settingText } from '../settingsIndex';
 import { PhoneSettings } from './PhoneSettings';
+import { LinkSettings } from './LinkSettings';
 import { SettingGroup, SettingItem, SettingSection, SettingsFilterProvider, SettingsNav, hashSection, sectionAnchor } from './SettingsLayout';
 import { Processes } from './Processes';
 import { PermissionSettings } from './PermissionSettings';
@@ -253,6 +254,10 @@ export function SettingsPage({ tasks }: { tasks: Task[] }) {
 
             <SettingSection id="phone">
               <SettingGroup section="phone" id="phone" help={<>Tailscale gives the phone an HTTPS address on your tailnet. Each phone also needs a pairing code from this page. You can revoke a phone at any time.</>}><PhoneSettings /></SettingGroup>
+            </SettingSection>
+
+            <SettingSection id="link">
+              <SettingGroup section="link" id="link" help={<>Two Taskboards of one Tailscale user see each other's tasks, and send messages and files. Pair them once with a code. A linked machine has the rights of the user on this machine.</>}><LinkSettings /></SettingGroup>
             </SettingSection>
 
             <SettingSection id="accounts">
