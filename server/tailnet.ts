@@ -22,7 +22,9 @@ export function program(): string | undefined {
 async function ask(args: string[]): Promise<any> {
   const bin = program();
   if (!bin) throw new Error('Tailscale is not installed on this machine.');
-  const { stdout } = await run(bin, args, { timeout: 8000, maxBuffer: 8 * 1024 * 1024 });
+  // The program of the macOS app is both the app and the command line. Without the variables of a terminal (a server that
+  // launchd starts) it starts as the app and prints an error, not JSON. TAILSCALE_BE_CLI=1 makes it the command line.
+  const { stdout } = await run(bin, args, { timeout: 8000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, TAILSCALE_BE_CLI: '1' } });
   return JSON.parse(stdout);
 }
 const device = (n: any): Device => ({
