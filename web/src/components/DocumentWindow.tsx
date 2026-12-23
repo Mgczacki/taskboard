@@ -12,7 +12,7 @@ export function DocumentWindowPage() {
   const q = new URLSearchParams(location.search);
   const src = q.get('document') || '';
   const title = q.get('title') || 'HTML document';
-  const valid = ['/api/files/', '/api/machine-files/', '/api/file?'].some(x => src.startsWith(x));
+  const valid = src.startsWith('/api/files/') || src.startsWith('/api/file?');
   const path = valid ? pathOfFileUrl(src) : '';
   const markdown = /\.(md|markdown)$/i.test(src.split(/[?#]/)[0]) || /\.(md|markdown)$/i.test(path);
   useAppWindow();

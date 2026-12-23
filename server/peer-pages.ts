@@ -1,11 +1,12 @@
 // A 127.0.0.1 page of a task on another machine, opened in a browser on this machine.
 //
-//   browser → 127.0.0.1:<port> here → Taskboard there (through `tailscale serve`) → 127.0.0.1:<port> there
+//   browser → 127.0.0.1:<port> here → Taskboard there (machines.target: the machine link) → 127.0.0.1:<port> there
 //
 // Here (openPage): the dashboard asks for a page. This server sends a signed request to the other machine, gets a page
 // key, and listens on 127.0.0.1, on the same port when it is free. The key stays in this process.
 // There (openLocal, serveRequest, serveUpgrade): the port must belong to a running `tb run` process of that task. The
-// program that listens on the port must be that process or its child. Each request carries the token and the page key.
+// program that listens on the port must be that process or its child. Each request carries the credential of
+// the pair and the page key, and a key of a linked machine works only for that machine.
 // Nothing is published on the tailnet for a page, and nothing listens on another address than 127.0.0.1.
 import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -16,6 +17,7 @@ import type { Duplex } from 'node:stream';
 import { promisify } from 'node:util';
 import { PORT, TOKEN } from './config.ts';
 import * as agents from './agents.ts';
+import * as machineLink from './machine-link.ts';
 import * as machines from './machines.ts';
 import * as peer from './peer.ts';
 import * as phone from './phone.ts';
@@ -27,9 +29,11 @@ export const IDLE_MS = 30 * 60_000;
 const RECHECK_MS = 5_000;
 export const HTTP_PATH = '/api/peer/page', WS_PATH = '/ws/peer-page';
 const KEY = 'x-tb-page-key', TARGET = 'x-tb-page-path', STATE = 'x-tb-page-state';
+// The machine link refuses a request with an Origin and removes the Referer, so those of the page travel under own names.
+const CARRIED = { origin: 'x-tb-page-origin', referer: 'x-tb-page-referer' };
 // the Vite ports in ALLOWED_ORIGINS (index.ts): a page on 127.0.0.1:5173 would count as the dashboard
 const DASHBOARD_PORTS = new Set([5173]);
-const taskboardPort = (port: number) => port === PORT || port === phone.settings().port || DASHBOARD_PORTS.has(port);
+const taskboardPort = (port: number) => port === PORT || port === phone.settings().port || port === machineLink.settings().port || DASHBOARD_PORTS.has(port);
 
 // ---------- headers ----------
 const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
@@ -97,8 +101,8 @@ export async function openLocal(m: machines.Machine, taskId: string, port: numbe
 type Refusal = { state: 'expired' | 'stopped' | 'refused'; status: number; error: string };
 async function grantOf(req: IncomingMessage): Promise<Grant | Refusal> {
   if (peer.viaFunnel(req) || req.headers['x-taskboard-token'] !== TOKEN) return { state: 'refused', status: 403, error: 'Only a paired machine opens a page.' };
-  const key = String(req.headers[KEY] || ''), g = grants.get(key), now = Date.now();
-  if (!g || now - g.used > IDLE_MS || !machines.get(g.machine)) { grants.delete(key); return { state: 'expired', status: 403, error: 'The page key is not valid any more.' }; }
+  const key = String(req.headers[KEY] || ''), g = grants.get(key), now = Date.now(), m = g && machines.get(g.machine);
+  if (!g || !m || now - g.used > IDLE_MS || machines.viaLink.get(req)?.id !== (m.link ? m.id : undefined)) { grants.delete(key); return { state: 'expired', status: 403, error: 'The page key is not valid any more.' }; }
   if (now - g.checked > RECHECK_MS) {
     try { await check(g.task, g.port); g.checked = now; } catch (e) { grants.delete(key); return { state: 'stopped', status: 502, error: (e as Error).message }; }
   }
@@ -109,7 +113,9 @@ function upstream(req: IncomingMessage, g: Grant): RequestOptions | null {
   const path = Buffer.from(String(req.headers[TARGET] || ''), 'base64url').toString('utf8');
   if (!path.startsWith('/') || /[\r\n\0 ]/.test(path)) return null;
   // localhost: a dev server listens on 127.0.0.1 or on ::1
-  return { host: 'localhost', port: g.port, method: req.method, path, headers: { ...passHeaders(req.headers), host: `127.0.0.1:${g.port}` } };
+  const headers = passHeaders(req.headers);
+  for (const [h, sent] of Object.entries(CARRIED)) { const v = req.headers[sent]; delete headers[h]; if (typeof v === 'string') headers[h] = v; }
+  return { host: 'localhost', port: g.port, method: req.method, path, headers: { ...headers, host: `127.0.0.1:${g.port}` } };
 }
 export async function serveRequest(req: IncomingMessage, res: ServerResponse) {
   const refuse = (r: Refusal) => { res.writeHead(r.status, { 'content-type': 'application/json', [STATE]: r.state }); res.end(JSON.stringify({ error: r.error })); };
@@ -212,24 +218,27 @@ export function refuseBrowser(req: IncomingMessage, port: number, upgrade = fals
   }
   return null;
 }
-function farRequest(p: Live, m: machines.Machine, req: IncomingMessage, path: string, extra: Record<string, string> = {}): ClientRequest {
+async function farRequest(p: Live, m: machines.Machine, req: IncomingMessage, path: string, extra: Record<string, string> = {}): Promise<ClientRequest> {
   const headers = passHeaders(req.headers);
   delete headers.host;
-  for (const h of ['origin', 'referer']) if (typeof headers[h] === 'string') headers[h] = movePort(headers[h] as string, p.port, p.remotePort);
-  const url = new URL(m.url + path);
+  for (const [h, sent] of Object.entries(CARRIED)) { const v = headers[h]; delete headers[h]; if (typeof v === 'string') headers[sent] = movePort(v, p.port, p.remotePort); }
+  const t = await machines.target(m, req.method || 'GET', path), url = new URL(t.url);
   return (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, { method: req.method,
-    headers: { ...headers, ...extra, 'x-taskboard-token': m.token, [KEY]: p.key, [TARGET]: Buffer.from(req.url || '/').toString('base64url') } });
+    headers: { ...headers, ...extra, ...t.headers, [KEY]: p.key, [TARGET]: Buffer.from(req.url || '/').toString('base64url') } });
 }
 // The other Taskboard restarted, or the page was not used for a time: ask for a new key
 function renew(p: Live, m: machines.Machine): Promise<boolean> {
   return p.renewing ||= peer.call<{ key: string }>(m, '/api/peer/pages/open', { task: p.task, port: p.remotePort })
     .then(r => { p.key = r.key; return true; }, () => false).finally(() => { p.renewing = undefined; });
 }
-function forward(p: Live, req: IncomingMessage, res: ServerResponse, again = true) {
+async function forward(p: Live, req: IncomingMessage, res: ServerResponse, again = true): Promise<void> {
   const m = machines.get(p.machine);
   if (!m) return problem(res, 502, 'The machine is not paired any more.');
   const safe = (req.method === 'GET' || req.method === 'HEAD') && again;
-  relay(req, res, farRequest(p, m, req, HTTP_PATH), r => {
+  let far: ClientRequest;
+  try { far = await farRequest(p, m, req, HTTP_PATH); } catch (e) { return problem(res, 502, (e as Error).message); }
+  if (res.destroyed) { far.on('error', () => { /* the browser left */ }); far.destroy(); return; }
+  relay(req, res, far, r => {
     const h = passHeaders(r.headers);
     if (typeof h.location === 'string') h.location = movePort(h.location, p.remotePort, p.port);
     return h;
@@ -237,7 +246,7 @@ function forward(p: Live, req: IncomingMessage, res: ServerResponse, again = tru
     const state = r.headers[STATE];
     if (state === 'ok') return false;
     if (state === 'expired') {
-      void renew(p, m).then(ok => { if (ok && safe) forward(p, req, res, false); else if (ok) problem(res, 503, 'The connection was renewed. Send the form again.'); else problem(res, 502, `The page of ${m.name} is closed. Open it again in Taskboard.`); });
+      void renew(p, m).then(ok => { if (ok && safe) void forward(p, req, res, false); else if (ok) problem(res, 503, 'The connection was renewed. Send the form again.'); else problem(res, 502, `The page of ${m.name} is closed. Open it again in Taskboard.`); });
       return true;
     }
     problem(res, 502, state === 'stopped' ? `The page server on ${m.name} stopped.` : state === 'refused' ? `${m.name} could not load the page. Check that its server runs.` : `${m.name} answered ${r.statusCode}. Update Taskboard on that machine.`);
@@ -253,7 +262,7 @@ async function start(m: machines.Machine, task: string, remotePort: number): Pro
     const bad = refuseBrowser(req, live.port);
     if (bad) return problem(res, 403, bad);
     live.used = Date.now();
-    forward(live, req, res);
+    void forward(live, req, res);
   });
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => socket.destroy());
@@ -261,7 +270,7 @@ async function start(m: machines.Machine, task: string, remotePort: number): Pro
     if (!now || refuseBrowser(req, live.port, true)) return socket.destroy();
     live.sockets.add(socket);
     socket.on('close', () => { live.sockets.delete(socket); live.used = Date.now(); });
-    tunnel(socket, head, farRequest(live, now, req, WS_PATH, { connection: 'Upgrade', upgrade: 'websocket' }));
+    farRequest(live, now, req, WS_PATH, { connection: 'Upgrade', upgrade: 'websocket' }).then(far => tunnel(socket, head, far), () => socket.destroy());
   });
   // the same port when nothing here answers on it, so links between the pages of the task keep working
   const same = !taskboardPort(remotePort) && !(await answers(remotePort, '127.0.0.1')) && !(await answers(remotePort, '::1'));
