@@ -429,9 +429,20 @@ does not stop a task, and agents and `tb` do not read it.
 - **Accounts:** each account is a settings folder (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`), so accounts run side by side.
   Automatic choice = the least busy signed-in account that is not at its limit. A Claude Code task stopped by a limit
   can move to another account (its transcript is copied and resumed there).
-- **Machines:** run Taskboard on another machine, publish it on your Tailscale network with `tailscale serve --bg 4317`,
-  and add it (address + its `~/.taskboard/token`) with ＋ next to Machines. Its tasks appear here with a machine label;
-  actions and terminals are forwarded to it.
+- **Machines:** link the Taskboards of your machines in **Settings > Machine link** (macOS and Linux, with Tailscale on
+  each machine and one Tailscale user). Turn on the link on both machines. Make a pairing code on one machine, then
+  choose that machine and type the code on the other. The tasks of the other machine then appear here with a machine
+  label, and actions, terminals and browsers go to it.
+  - Taskboard opens the link port (4318 by default) only on the Tailscale addresses of the machine, never on Wi-Fi or
+    Ethernet. Port 4317 stays on `127.0.0.1`.
+  - For each request, `tailscale whois` names the device and the user. Only devices of the same Tailscale user pass.
+  - Each request carries an HMAC signature made with the key of the pair. Neither machine stores the token of the other.
+  - Taskboard asks Tailscale for the address of the other machine for each request, so a new address does not end the link.
+  - A linked machine has the rights of the local user. Only the agent routes (`/api/hooks/*`, `/ws/cdp`) and the link
+    settings stay closed to it.
+  - The older way still works: publish Taskboard with `tailscale serve --bg 4317` and add it (address + its
+    `~/.taskboard/token`) with ＋ next to Machines. Pairing over the link replaces the address and token of a machine
+    that is paired already.
 - **Task addresses:** each machine counts its own task numbers. `#12` is task 12 of this machine. `studio#12` is task 12 of
   the paired machine `studio`. The dashboard and `tb` write both forms. A number alone never selects a task of another
   machine. `tb info` prints the address and the identity of each machine. Each machine sets its own name on its

@@ -78,6 +78,13 @@ export const SECTIONS: SectionDef[] = [
       { id: 'phoneDevices', label: 'Paired phones', words: 'revoke device push notifications forget' },
     ] },
   ] },
+  { id: 'link', title: 'Machine link', help: 'Link the Taskboards of your machines through Tailscale, with a pairing code.', groups: [
+    { id: 'link', settings: [
+      { id: 'linkOn', label: 'Link machines over Tailscale', words: 'tailscale tailnet machine computer mac linux pair peer port 4318 network remote' },
+      { id: 'linkPair', label: 'Pair a machine', words: 'pair code machine add link' },
+      { id: 'linkMachines', label: 'Linked machines', words: 'remove unlink machine online offline' },
+    ] },
+  ] },
   { id: 'accounts', title: 'Accounts and routing', help: 'The task limit for new accounts, and the rules that the controller uses to choose an agent and an account.', groups: [
     { id: 'accounts', title: 'Agents and accounts', settings: [
       { id: 'defaultMaxParallel', label: 'Default maximum tasks per account', words: 'limit parallel apply to all accounts' },
