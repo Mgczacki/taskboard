@@ -4,7 +4,7 @@
 // - the caps of each manager and their use (GET /api/managers), for the badge tooltip
 // - the short wait text of a task ("Waits on #302", "Approve push") for its canvas window header
 // - which button a "Need you" row of the group drop-down gets
-import { groupLabel } from './address';
+import { groupLabel, taskRef } from './address';
 
 export type BoardKey = 'needsYou' | 'waitingOther' | 'running' | 'free' | 'blocked';
 export const BOARD_COLUMNS: [BoardKey, string][] = [['needsYou', 'Needs you'], ['waitingOther', 'Waiting on other'], ['running', 'Running'], ['free', 'Free'], ['blocked', 'Blocked']];
@@ -156,17 +156,22 @@ export type PresetKey = 'watch' | 'direct' | 'create';
 export interface PresetText { name: string; may: string[]; not: string[] }
 export interface Audit { at: string; actor: string; action: string; target: string; result: string; userRequest?: string }
 export interface Scope {
-  group: { id: string; name: string; manager?: string; tasks: string[] }; caps: Record<string, number>; actions: Audit[];
+  group: { id: string; name: string; machine?: { id: string; name: string }; manager?: string; tasks: string[] }; caps: Record<string, number>; actions: Audit[];
   preset: PresetKey | null; defaultPreset: PresetKey; presets: Record<PresetKey, PresetText>; never: string[]; rule: string; ruleLimits: string;
 }
 const scopes = new Map<string, Scope>();
 export const scopeOf = (group: string) => scopes.get(group);
+// Why the last read of a scope failed, for example because the machine of the group is off
+const scopeErrors = new Map<string, string>();
+export const scopeError = (group: string) => scopeErrors.get(group);
 export async function loadScope(group: string, get: Get = httpGet) {
   try {
-    const s = await get(`/api/manager/${encodeURIComponent(group)}`).then(r => r.json()) as Scope;
-    if (s && s.group) { scopes.set(group, s); changed(); }
+    const s = await get(`/api/manager/${encodeURIComponent(group)}`).then(r => r.json()) as Scope & { error?: string };
+    if (s && s.group) { scopes.set(group, s); scopeErrors.delete(group); }
+    else scopeErrors.set(group, s?.error || 'The manager settings of this group did not load.');
+    changed();
     return s;
-  } catch { return scopes.get(group); }
+  } catch { scopeErrors.set(group, 'The manager settings of this group did not load.'); changed(); return scopes.get(group); }
 }
 type Post = (url: string, body: unknown) => Promise<{ ok: boolean; json(): Promise<unknown> }>;
 const httpPost: Post = (url, body) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -200,28 +205,37 @@ export async function setTemplateManager(template: ManagerTemplate | null, group
 // disabled is the reason when the task cannot take the role now. hint is the reason when no entry applies.
 export type ManagerChoice = { kind: 'make' | 'replace' | 'stop' | 'preset'; group: { id: string; name: string }; current?: { id: string; num?: number; title?: string }; label: string; disabled?: string };
 export type ManagerMenu = { hidden: true } | { hidden?: false; label: string; choices: ManagerChoice[]; hint?: string };
-type TaskLike = { machine?: unknown; id: string; num: number; title: string; status: string; role?: string };
-type GroupOfTask = { machine?: unknown; id: string; name: string; tasks: string[]; manager?: string };
+type OnMachine = { machine?: { id: string; name: string; address?: string } };
+type TaskLike = OnMachine & { id: string; num: number; title: string; status: string; role?: string };
+type GroupOfTask = OnMachine & { id: string; name: string; tasks: string[]; manager?: string };
 
+// A group and its manager are on one machine: that machine keeps the group file, sends the events and checks the role.
+const sameMachine = (a: OnMachine, b: OnMachine) => (a.machine?.id || 'local') === (b.machine?.id || 'local');
+// The server refuses the controller, an archived task and a task that is set aside (server/manager-role.ts set()),
+// so the Manager drop-down of the group menu lists only the other tasks of the group, and the current manager.
+const canManage = (t: { id: string; status?: string; role?: string }) => t.role !== 'controller' && t.id !== 'controller' && t.status !== 'archived' && t.status !== 'parked';
+export function managerCandidates<T extends OnMachine & { id: string; status?: string; role?: string }>(g: OnMachine & { tasks: string[]; manager?: string }, tasks: T[]): T[] {
+  return tasks.filter(t => sameMachine(t, g) && g.tasks.includes(t.id) && (t.id === g.manager || canManage(t)));
+}
+export const OTHER_MACHINE_HINT = 'The groups of this task are on another machine. A manager must be a task of the machine that holds the group.';
 export const NO_GROUP_HINT = 'Add this task to a group first. Use Add to group in the task panel, or drag its canvas window onto a group tab.';
 export function managerMenu(t: TaskLike, groups: GroupOfTask[], tasks: TaskLike[], presetCount = 3): ManagerMenu {
   // the server refuses the controller (server/manager-role.ts set()), so its menu has no manager item
-  // a group has its manager on its own machine, so a task of another machine has no manager item here
-  if (t.role === 'controller' || t.id === 'controller' || t.machine) return { hidden: true };
-  const mine = groups.filter(g => !g.machine && g.tasks.includes(t.id));
-  if (!mine.length) return { label: 'Make manager', choices: [], hint: NO_GROUP_HINT };
+  if (t.role === 'controller' || t.id === 'controller') return { hidden: true };
+  const all = groups.filter(g => g.tasks.includes(t.id)), mine = all.filter(g => sameMachine(g, t));
+  if (!mine.length) return { label: 'Make manager', choices: [], hint: all.length ? OTHER_MACHINE_HINT : NO_GROUP_HINT };
   const cannot = t.status === 'archived' ? 'Restore this task first. An archived task cannot manage a group.'
     : t.status === 'parked' ? 'Bring this task back first. A task that is set aside cannot become a manager.' : undefined;
   const choices: ManagerChoice[] = [];
   for (const g of mine) {
-    const group = { id: g.id, name: groupLabel({ name: g.name }) };
+    const group = { id: g.id, name: groupLabel({ name: g.name, machine: g.machine }) };
     const manager = groupManager(g);
     if (manager === t.id) {
       choices.push({ kind: 'stop', group, label: `Stop managing ${group.name}` });
       if (presetCount > 1 && !cannot) choices.push({ kind: 'preset', group, label: `Change preset of ${group.name}` });
     } else if (manager) {
       const m = tasks.find(x => x.id === manager);
-      choices.push({ kind: 'replace', group, current: { id: manager, num: m?.num, title: m?.title }, label: `Replace ${m ? `#${m.num}` : manager} as manager of ${group.name}`, disabled: cannot });
+      choices.push({ kind: 'replace', group, current: { id: manager, num: m?.num, title: m?.title }, label: `Replace ${m ? taskRef(m) : manager} as manager of ${group.name}`, disabled: cannot });
     } else choices.push({ kind: 'make', group, label: `Make manager of ${group.name}`, disabled: cannot });
   }
   const label = choices.length === 1 ? choices[0].label : choices.some(c => c.kind === 'stop') ? 'Manager role' : 'Make manager of…';

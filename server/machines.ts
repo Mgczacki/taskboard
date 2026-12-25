@@ -24,8 +24,8 @@ const FILE = join(TB_DIR, 'machines.json');
 let machines: Machine[] = existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : [];
 const state = new Map<string, MachineState>();
 const save = () => writeFileSync(FILE, JSON.stringify(machines, null, 2), { mode: 0o600 });
-// changed: the tasks that changed. before: their status in the last poll, by id. groupsChanged: the groups of the machine changed.
-export interface RemoteChange { changed: any[]; before: Map<string, string>; groupsChanged: boolean }
+// changed: the tasks that changed. before: their status in the last poll, by id. groupsChanged: the groups of the machine changed. removed: the tasks that are gone.
+export interface RemoteChange { changed: any[]; before: Map<string, string>; groupsChanged: boolean; removed?: string[] }
 const listeners = new Set<(c: RemoteChange) => void>();
 export const onRemoteChange = (fn: (c: RemoteChange) => void) => { listeners.add(fn); };
 const tell = (c: RemoteChange) => listeners.forEach(f => f(c));
@@ -125,6 +125,14 @@ const tag = (m: Machine, t: any) => ({ ...t, id: m.id + SEP + t.id, machine: tag
 // The groups that a machine owns, as this server shows them: the group id and the tasks have ids of this server.
 export const viewGroup = (m: Machine, g: any) => ({ ...g, id: m.id + SEP + g.id, machine: tagOf(m),
   tasks: (g.tasks || []).map((t: string) => fromOwner(t, m, fleet())), manager: g.manager ? fromOwner(g.manager, m, fleet()) : undefined });
+// The answer of GET or POST /api/manager/<group> on the machine that owns the group, with ids of this server.
+// An audit line can name something that is not a task (user, controller), so only an id of a known task changes.
+export function viewManager(m: Machine, d: any) {
+  const task = (id: unknown) => typeof id !== 'string' ? id : split(id) ? toLocal(id, fleet()) : state.get(m.id)?.tasks.some(t => t.id === m.id + SEP + id) ? m.id + SEP + id : id;
+  const line = (a: any) => ({ ...a, group: m.id + SEP + a.group, actor: task(a.actor), target: task(a.target) });
+  return { ...d, ...(d.group ? { group: Array.isArray(d.group.tasks) ? viewGroup(m, d.group) : line(d.group) } : {}),
+    ...(d.manager ? { manager: tag(m, d.manager) } : {}), ...(Array.isArray(d.actions) ? { actions: d.actions.map(line) } : {}) };
+}
 export const remoteGroups = () => machines.flatMap(m => (state.get(m.id)?.groups || []).map(g => viewGroup(m, g)));
 
 // The server at this address can change. A machine that comes online reports its identity before its data is used.
@@ -158,7 +166,8 @@ export async function poll(m: Machine) {
     const before = new Map<string, string>((prev?.tasks || []).map(t => [t.id, t.status]));
     if (!machines.includes(m)) return; // removed while this poll ran
     state.set(m.id, { online: true, latency: Date.now() - start, lastSeen: new Date().toISOString(), tasks: tagged, groups: owned });
-    if (changed.length || groupsChanged) tell({ changed, before, groupsChanged });
+    const removed = (prev?.tasks || []).filter(o => !tagged.some(t => t.id === o.id)).map(o => o.id);
+    if (changed.length || groupsChanged || removed.length) tell({ changed, before, groupsChanged, removed });
   } catch (e) {
     state.set(m.id, { online: false, lastSeen: prev?.lastSeen, error: e instanceof Error ? e.message : String(e), tasks: prev?.tasks || [], groups: prev?.groups || [] });
     if (prev?.online !== false) tell({ changed: [], before: new Map(), groupsChanged: false });

@@ -85,7 +85,7 @@ export function NewTask({ onClose, onStarted, initialFolder, initialMachine = 'l
       const owned = !!group && (groups.find(g => g.id === group)?.machine?.id || 'local') === machine;
       const t = await api.create({ title: title.trim(), desc: desc.trim() || title.trim(), agent, folder, worktree: workingCopy === 'auto' ? undefined : workingCopy === 'worktree', branch: workingCopy === 'worktree' ? (branch || undefined) : undefined, account: machine === 'local' ? account : 'auto', computerUse, machine, group: owned ? group.split('~').pop() : undefined, images: images.length ? images.map(({ type, data }) => ({ type, data })) : undefined, spinOff });
       const groupNote = group && !owned ? await api.updateGroup(group, { add: t.id }).then(() => undefined, e => `The task started, but it is not in the group: ${e instanceof Error ? e.message : String(e)}`) : undefined;
-      const managerNote = groupNote || (machine === 'local' ? await setTemplateManager(managerTemplate, group, t) : undefined);
+      const managerNote = groupNote || (owned ? await setTemplateManager(managerTemplate, group, t) : undefined);
       onStarted(t.id, group, agent === 'auto' ? `${AGENT_NAME[t.agent]} on ${accts.find(a => a.id === t.account)?.name || t.account}` : undefined, managerNote);
     } catch (e) { setErr(String((e as Error).message || e)); setBusy(false); }
   };
@@ -104,17 +104,18 @@ export function NewTask({ onClose, onStarted, initialFolder, initialMachine = 'l
           {!spinOff && <div className="field"><button className="btn" type="button" onClick={() => {
             const selected = groups.find(g => g.id === group);
             if (!selected) { setErr('Select a group before using the Group manager template.'); return; }
-            if (selected.machine) { setErr(`This group belongs to ${selected.machine.name}. Start its manager on that machine.`); return; }
+            // the manager runs on the machine that holds the group
+            setMachine(selected.machine?.id || 'local');
             setErr(''); setTitle(`${selected.name} manager`); setDesc(managerPrompt(selected.name));
             // a group that has a manager keeps it, unless the user chooses a preset here
             setManagerTemplate({ group: selected.id, preset: selected.manager ? 'none' : 'direct' });
           }}>Group manager template</button>
-            {managerTemplate?.group === group && machine === 'local' ? <><label htmlFor="new-task-manager">Manager role</label>
+            {managerTemplate?.group === group && machine === (groups.find(g => g.id === group)?.machine?.id || 'local') ? <><label htmlFor="new-task-manager">Manager role</label>
               <select id="new-task-manager" className="acct-sel" value={managerTemplate.preset} onChange={e => setManagerTemplate({ group, preset: e.target.value as ManagerTemplate['preset'] })}>
                 <option value="watch">Watch only</option><option value="direct">Direct the group</option><option value="create">Direct and create tasks</option><option value="none">Do not set the role</option>
               </select>
               <div className="help">{managerTemplate.preset === 'none' ? 'Without the role, Taskboard sends this task no group events and no check-ins.' : groups.find(g => g.id === group)?.manager ? 'This task replaces the current manager when it starts.' : 'Taskboard sets this role when the task starts. Change it later in the group Scope view.'}</div></>
-              : <div className="help">Choose a group first. On another machine, set the role in the group Scope view.</div>}</div>}
+              : <div className="help">Choose a group first. The manager must run on the machine that holds the group.</div>}</div>}
           <div className="field"><label>Title</label><input ref={titleRef} type="text" value={title} onChange={e => setTitle(e.target.value)} placeholder="Short name shown on the board" /></div>
           <div className="field"><label>Task description · sent to the agent as its first prompt</label><textarea value={desc} readOnly={!!spinOff} onChange={e => setDesc(e.target.value)} onPaste={spinOff ? undefined : onPaste} placeholder="What should the agent do? Paste images with ⌘V." />
             {images.length > 0 && <div className="nt-images">{images.map((im, i) => <div key={i} className="nt-image"><img src={im.url} alt={`Pasted image ${i + 1}`} /><button className="btn ghost icon" title="Remove this image" onClick={() => setImages(x => x.filter((_, j) => j !== i))}>✕</button></div>)}</div>}</div>
