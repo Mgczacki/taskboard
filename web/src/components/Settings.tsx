@@ -21,6 +21,7 @@ import type { Account } from './Accounts';
 import type { KeyAction } from '../keys';
 import { ACTIONS, CTX_NAME, comboOf, fmtCombo, isCustom, keysOf, resetKeys, setKeys, setRecording, useKeymap } from '../keys';
 import { filterSettings, matcher, settingText } from '../settingsIndex';
+import { MachinePages } from './MachinePages';
 import { PhoneSettings } from './PhoneSettings';
 import { LinkSettings } from './LinkSettings';
 import { SettingGroup, SettingItem, SettingSection, SettingsFilterProvider, SettingsNav, hashSection, sectionAnchor } from './SettingsLayout';
@@ -123,7 +124,7 @@ export function SettingsPage({ tasks }: { tasks: Task[] }) {
     addEventListener('hashchange', go);
     return () => { clearTimeout(timer); removeEventListener('hashchange', go); };
   }, []);
-  const save = async (p: { permissionAutoApprove?: Partial<PermissionAutoApprove>; routingRules?: string; controllerNeedsApproval?: boolean; agentsNeedApproval?: boolean; allTaskCommunication?: boolean; trustWorkspaces?: boolean; autoReview?: boolean; agySkipPermissions?: boolean; controllerCanApprovePermits?: boolean; holdPermissionHook?: boolean; managerRelease?: boolean; controllerTypesUserInput?: boolean; muteNoActionNotices?: boolean; permitFolders?: string[]; permitRequestLimits?: Partial<MachineInfo['settings']['permitRequestLimits']>; scopeLimit?: Partial<MachineInfo['settings']['scopeLimit']>; pushTaskBranches?: 'run' | 'ask' | 'never'; ownRepositories?: string[]; protectedBranches?: string[]; askAgent?: 'claude' | 'codex'; askAccount?: string; askModel?: string; reviewAccount?: string; reviewModel?: string; messageIncoming?: MessageLevel; messageOutgoing?: MessageLevel; checkPrivateNotes?: boolean; confirmLowerControl?: boolean; autoMoveOnLimit?: 'off' | 'same-kind' | 'any-kind'; defaultMaxParallel?: number; applyMaxParallelToAll?: boolean; browserClaude?: BrowserMode; browserCodex?: BrowserMode; chromePath?: string; confirmRisk?: Partial<ConfirmRisk>; controllerApprovals?: Partial<ControllerApprovals>; agentErrors?: Parameters<typeof api.updateInfo>[0]['agentErrors'] }) => {
+  const save = async (p: { permissionAutoApprove?: Partial<PermissionAutoApprove>; routingRules?: string; controllerNeedsApproval?: boolean; agentsNeedApproval?: boolean; allTaskCommunication?: boolean; controllerNotes?: boolean; trustWorkspaces?: boolean; autoReview?: boolean; agySkipPermissions?: boolean; controllerCanApprovePermits?: boolean; holdPermissionHook?: boolean; managerRelease?: boolean; controllerTypesUserInput?: boolean; muteNoActionNotices?: boolean; permitFolders?: string[]; permitRequestLimits?: Partial<MachineInfo['settings']['permitRequestLimits']>; scopeLimit?: Partial<MachineInfo['settings']['scopeLimit']>; pushTaskBranches?: 'run' | 'ask' | 'never'; ownRepositories?: string[]; protectedBranches?: string[]; askAgent?: 'claude' | 'codex'; askAccount?: string; askModel?: string; reviewAccount?: string; reviewModel?: string; messageIncoming?: MessageLevel; messageOutgoing?: MessageLevel; checkPrivateNotes?: boolean; confirmLowerControl?: boolean; autoMoveOnLimit?: 'off' | 'same-kind' | 'any-kind'; defaultMaxParallel?: number; applyMaxParallelToAll?: boolean; browserClaude?: BrowserMode; browserCodex?: BrowserMode; chromePath?: string; confirmRisk?: Partial<ConfirmRisk>; controllerApprovals?: Partial<ControllerApprovals>; agentErrors?: Parameters<typeof api.updateInfo>[0]['agentErrors'] }) => {
     setBusy(true); try { setInfo(await api.updateInfo(p)); } catch (e) { setErr(String((e as Error).message || e)); } setBusy(false);
   };
   const ctl = tasks.find(t => t.role === 'controller');
@@ -149,6 +150,12 @@ export function SettingsPage({ tasks }: { tasks: Task[] }) {
                   <SettingItem id="allTaskCommunication"><label className="opt"><input type="checkbox" disabled={busy} checked={p.allTaskCommunication} onChange={e => save({ allTaskCommunication: e.target.checked })} /> Tasks may send messages and outbox files to any other task without a card</label><div className="sub">This includes tasks in different groups and group managers. A task can use <code>tb doc read &lt;task&gt;:&lt;file&gt;</code> to read a named Markdown or text file from another task's outbox. Private task files, hidden files, and other paths are not available through this command. Each task pair has a limit of 30 messages, 30 documents, and 30 reads per hour. Taskboard records each use. Turn this off to restore the current approval rules for new sends and to stop these reads.</div></SettingItem>
                   <div className="sub">A change reaches the controller when it next restarts, which Taskboard does by itself as soon as the controller is between turns (its conversation continues). Every release needs your approval on its release card. A group manager can request a release only when the Group managers setting below allows it. Rolling back Taskboard and stopping its server stay blocked for every agent.</div>
                 </>}
+              </SettingGroup>
+              <SettingGroup section="approvals" id="controllerLinks" title="Controllers of other machines">
+                {p && <SettingItem id="controllerNotes">
+                  <label className="opt"><input type="checkbox" disabled={busy} checked={p.controllerNotes === true} onChange={e => void save({ controllerNotes: e.target.checked })} /> Controllers of paired machines may send notes to each other without a card</label>
+                  <div className="sub">Off by default. This lets the controller here send up to 30 notes an hour to the controller of a paired machine. More notes need a card. A note is data. It approves nothing. Set this on each machine. Your own words, which the controller passes on with <code>tb relay</code>, need no card. They approve no card on the other machine.</div>
+                </SettingItem>}
               </SettingGroup>
               <SettingGroup section="approvals" id="controllerApprovals" title="Controller approvals" help={<>When you ask the controller in its chat to approve a card, it runs <code>tb approve</code> with your exact message. Taskboard checks that the message is yours, that it names the card and that the card did not change. A task, a mail or a log line can never approve a card.</>}>
                 {info && <SettingItem id="controllerApprovalKinds">
@@ -257,7 +264,7 @@ export function SettingsPage({ tasks }: { tasks: Task[] }) {
             </SettingSection>
 
             <SettingSection id="link">
-              <SettingGroup section="link" id="link" help={<>Two Taskboards of one Tailscale user see each other's tasks, and send messages and files. Pair them once with a code. A linked machine has the rights of the user on this machine.</>}><LinkSettings /></SettingGroup>
+              <SettingGroup section="link" id="link" help={<>Two Taskboards of one Tailscale user see each other's tasks, and send messages and files. Pair them once with a code. A linked machine has the rights of the user on this machine.</>}><LinkSettings /><MachinePages /></SettingGroup>
             </SettingSection>
 
             <SettingSection id="accounts">

@@ -12,6 +12,7 @@ import { api, fmtWait } from '../api';
 import type { DocumentLink } from '../documentLinks';
 import { decorateDocument } from '../documentContent';
 import { inBrowser } from '../keys';
+import { openWebLink } from '../machinePages';
 import { clampFloat, keepOnScreen, startFloatDrag } from '../floatWindow';
 import { DocumentTools } from './DocumentTools';
 
@@ -48,6 +49,15 @@ export function DocsTab({ t, tasks, documentLink }: { t: Task; tasks: Task[]; do
     const file = [...d.inbox, ...d.outbox].find(x => x.path === documentLink.path);
     if (file) { opened.current = documentLink; openDoc(file, documentLink); }
   }, [d, documentLink]);
+  // the web pages that a task of another machine serves on its own 127.0.0.1 (tb run --port)
+  const [served, setServed] = useState<{ name: string; port: number }[]>([]);
+  useEffect(() => {
+    setServed([]);
+    if (!t.machine) return;
+    let on = true;
+    fetch(`/api/tasks/${encodeURIComponent(t.id)}/procs`).then(r => r.ok ? r.json() : []).then((l: { name: string; port?: number; state: string }[]) => { if (on) setServed(l.flatMap(p => p.state === 'running' && p.port ? [{ name: p.name, port: p.port }] : [])); }).catch(() => {});
+    return () => { on = false; };
+  }, [t.id, t.updated]);
   if (!d) return <div className="empty">Loading…</div>;
   const others = tasks.filter(x => x.id !== t.id && x.status !== 'archived');
 
@@ -62,6 +72,7 @@ export function DocsTab({ t, tasks, documentLink }: { t: Task; tasks: Task[]; do
       </div>
       <button className="btn" onClick={() => openDoc(x)} title={x.kind === 'html' ? 'Preview in a floating window (Space)' : 'Read (Space)'}>{x.kind === 'html' ? 'Preview' : 'Read'}</button>
       <button className="btn" onClick={() => openInBrowser(x.path, x.name)} title="Open at full size in its own browser tab (Enter)">Open in new tab ↗</button>
+      <a className="btn" href={fileUrl(x.path)} download={x.name} title="Save a copy of this file on this computer">Save a copy</a>
       {box === 'outbox' && <select value="" onChange={async e => { const to = e.target.value; if (!to) return; try { const result = await api.sendDoc(t.id, x.name, to); const tt = tasks.find(y => y.id === to)!; setMsg(result.waits ? `Not sent yet to ${taskRef(tt)}: ${result.reason}` : result.delivery === 'delivered' ? `Sent to ${taskRef(tt)}.${result.resumed ? ' The task resumed.' : ' The agent received the notice.'}` : result.delivery === 'queued' ? `Copied to ${taskRef(tt)}. The agent was not told yet: ${result.reason} Taskboard tells it when its input box is empty.` : `Copied to ${taskRef(tt)}, but the agent was not told: ${result.reason}`); load(); } catch (error) { setMsg((error as Error).message); load(); } }}>
         <option value="">Send to task…</option>{others.map(o => <option key={o.id} value={o.id}>{taskRef(o)} {o.title}</option>)}
       </select>}
@@ -75,6 +86,9 @@ export function DocsTab({ t, tasks, documentLink }: { t: Task; tasks: Task[]; do
         {d.inbox.length ? d.inbox.map(x => row(x, 'inbox')) : <div className="empty">Nothing here yet. Drop files anywhere on this panel (or use Add files…), or send a document from another task's outbox.</div>}
         {d.inbox.length > 0 && <div className="empty" style={{ marginTop: 6 }}>Tell the agent about pending files. <button className="btn" onClick={async () => { try { const r = await api.tellInbox(t.id); setMsg(r.told ? `Sent.${r.resumed ? ' The task resumed.' : ''}` : r.delivery === 'queued' ? `Not told yet: ${r.reason} Taskboard tells it when its input box is empty.` : r.delivery === 'failed' ? `Not told: ${r.reason}` : 'The agent was already told about every file.'); } catch (error) { setMsg((error as Error).message); } }}>Tell the agent now</button></div>}
       </div>
+      {served.length > 0 && <div className="lk-sec"><h3>Web pages on {t.machine!.name}</h3>
+        {served.map(p => <button key={p.name} className="btn" onClick={() => openWebLink(`http://127.0.0.1:${p.port}/`, t.id)} title={`Open port ${p.port} of ${t.machine!.name} in a browser on this computer`}>{p.name} · port {p.port} ↗</button>)}
+      </div>}
       <div className="lk-sec"><h3>Outbox · {d.outbox.length}</h3>
         {d.outbox.length ? d.outbox.map(x => row(x, 'outbox')) : <div className="empty">The agent has not written documents yet. It saves them to <code>{t.id}/outbox/</code> in the vault, and they appear here.</div>}
       </div>
@@ -146,7 +160,8 @@ async function renderSource(el: HTMLElement, path: string, line?: number) {
 // Draws a Markdown file into el: sanitized, one section for each top-level block.
 export async function renderMarkdown(el: HTMLElement, path: string, location?: { line?: number; heading?: string }) {
   {
-    const text = await fetch(fileUrl(path)).then(r => r.text());
+    const machine = currentMachine;
+    const text = await fetch(fileUrl(path, machine)).then(r => r.text());
     const div = document.createElement('div'); div.className = 'md doc';
     const tokens = marked.lexer(text).filter(t => t.type !== 'space');
     let line = 1;
@@ -158,7 +173,7 @@ export async function renderMarkdown(el: HTMLElement, path: string, location?: {
       div.appendChild(section);
     }
     el.appendChild(div);
-    decorateDocument(div, path);
+    decorateDocument(div, path, machine);
     const target = location?.heading
       ? [...div.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')].find(h => h.textContent?.trim().toLowerCase().replace(/\s+/g, '-') === location.heading?.toLowerCase())
       : location?.line ? [...div.querySelectorAll<HTMLElement>('section')].reverse().find(s => Number(s.dataset.line) <= location.line!) : null;

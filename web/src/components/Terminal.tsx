@@ -1,6 +1,7 @@
 // A live terminal: xterm.js attached to the task's tmux session through /ws/term.
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { openWebLink } from '../machinePages';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { ClipboardAddon } from '@xterm/addon-clipboard';
 import { Terminal as XTerm } from '@xterm/xterm';
@@ -72,7 +73,7 @@ function TerminalView({ taskId, session, fontSize = 13, autoFocus = false, onFoc
       allowTransparency: true,
     });
     const fit = new FitAddon();
-    term.loadAddon(fit); term.loadAddon(new WebLinksAddon());
+    term.loadAddon(fit); term.loadAddon(new WebLinksAddon((_event, url) => openWebLink(url, taskId)));
     term.open(el);
     mark('opened');
     termRef.current = term;
