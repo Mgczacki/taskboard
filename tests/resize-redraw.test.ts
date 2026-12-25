@@ -11,10 +11,15 @@ import test from 'node:test';
 const root = mkdtempSync(join(tmpdir(), 'tb-resize-redraw-'));
 process.env.TASKBOARD_DIR = join(root, 'state');
 process.env.TASKBOARD_VAULT = join(root, 'vault');
+// Load server code only with await import(), after the lines above. A static import runs first, and store.create() then
+// writes the test tasks to the real vault.
 const store = await import('../server/store.ts');
+const { VAULT } = await import('../server/config.ts');
+assert.equal(VAULT, process.env.TASKBOARD_VAULT);
+const { boxState, inputBox } = await import('../server/type-command.ts');
 const { deliverText, NotTyped, REDRAW_MS } = await import('../server/deliver-text.ts');
 import type { DeliverIO } from '../server/deliver-text.ts';
-import { boxState, inputBox, type PromptAgent } from '../server/type-command.ts';
+import type { PromptAgent } from '../server/type-command.ts';
 
 // Real screens of task 198 (Antigravity 1.6.1), read with tmux capture-pane -e on 2026-12-21 (task 539):
 // - idle: the turn has ended, the pane is 68x27, and the empty box shows between two rules.
