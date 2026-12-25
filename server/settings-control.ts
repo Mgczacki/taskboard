@@ -191,7 +191,8 @@ const fold = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 const ON = /\b(on|enable[ds]?|allow(ed|s)?|true|yes|activate)\b/i, OFF = /\b(off|disable[ds]?|false|never|don['’]?t|deactivate|stop)\b/i;
 const EMPTY = /\b(empty|clear|none|default|remove|reset|delete)\b/i;
 const ALIASES: Record<string, string[]> = {
-  allTaskCommunication: ['all-task communication', 'messages between tasks', 'task communication'],
+  // the last one is the label before it named the controllers
+  allTaskCommunication: ['all-task communication', 'messages between tasks', 'task communication', 'Tasks may send messages and outbox files to any other task without a card'],
   controllerNotes: ['controller notes', 'notes between controllers', 'messages between controllers'],
   controllerGlass: ['see-through controller', 'controller transparency'],
   routingRules: ['routing rules'], controllerRules: ['controller rules'], taskRules: ['task rules'],

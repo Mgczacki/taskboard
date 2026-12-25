@@ -34,6 +34,7 @@ export interface MachineSettings {
     // each release card on the dashboard.
     managerRelease: boolean;
     // notes between the controllers of paired machines go without a card (server/controller-link.ts). Off by default.
+    // allTaskCommunication covers these notes too. This setting is for notes alone.
     controllerNotes: boolean };
   permissionAutoApprove: PermissionAutoApprove;
   permitFolders: string[];

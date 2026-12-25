@@ -1,6 +1,8 @@
 // Messages between the controllers of two paired machines.
-// - A note: text from one controller, sent like each message between machines (peer-mail.ts). It is data. It needs a card, unless the user turned on Settings > Approvals >
-//   controllerNotes; then up to LIMIT_PER_HOUR notes an hour go without one.
+// - A note: text from one controller, sent like each message between machines (peer-mail.ts). It is data. It needs a card,
+//   unless allTaskCommunication or controllerNotes is on (Settings > Approvals) on the machine that sends it. Then up to
+//   LIMIT_PER_HOUR notes an hour go without one. The receiving machine does not check its own setting: that one covers
+//   the notes that its controller sends back.
 // - A relayed answer: the exact words of the user from this controller chat. This server checks that the user wrote them
 //   and that they name the other machine. The other controller may act on them, but they approve no card there: the
 //   first word "[Message" keeps them out of permits.userWroteCount.

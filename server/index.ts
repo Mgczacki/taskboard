@@ -1847,8 +1847,9 @@ async function sendToPeerTask(req: express.Request, res: express.Response, sende
   if (req.body?.priority === 'stop') return res.status(403).json({ error: 'A task cannot stop a task on another machine.' });
   const run = () => peerMail.sendMessage(target, text, peerMail.senderOf(sender));
   const open = machine.get().permissions.allTaskCommunication && !urgent.active(sender.id);
-  // a note between controllers goes without a card when Settings allows it, up to the hourly limit
-  const note = isController(req) && target.role === 'controller' && machine.get().permissions.controllerNotes && allTaskCommunication.claim(sender.id, id, 'message');
+  // A note between controllers goes without a card when allTaskCommunication or controllerNotes is on here, up to the
+  // hourly limit. The setting of the other machine covers only what its own controller sends.
+  const note = isController(req) && target.role === 'controller' && (open || machine.get().permissions.controllerNotes) && allTaskCommunication.claim(sender.id, id, 'message');
   if (!note && (sender.role === 'controller' || needsCard(req) && !open))
     return peerCard(res, sender, target, 'a message', `Exact action: type this message into the target task\nMessage text:\n${text}`, peerMail.sha256(Buffer.from(text)), run);
   if (open && !note && !allTaskCommunication.claim(sender.id, id, 'message')) return res.status(429).json({ error: `This task reached its hourly limit of ${allTaskCommunication.LIMIT_PER_HOUR} messages to ${refFor(target)}. Wait or ask the user to send it.` });

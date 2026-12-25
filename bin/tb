@@ -175,6 +175,7 @@ const HELP = `tb — Taskboard command line
                                      holds it, then press Enter. Empty text is refused.
                                      Task messages wait for a card unless an allow always rule or the all-task
                                      communication setting covers them. Cross-group messages also need a card when both are off.
+                                     The all-task communication setting also covers controller to controller: tb send studio#0.
   tb allow list [--json]             the allow always rules: which task may type into or send documents to which task without a card.
                                      Read only. Only the user adds or revokes a rule, on the dashboard.
   tb resume <task>                   bring back a parked or archived task; then use tb send
