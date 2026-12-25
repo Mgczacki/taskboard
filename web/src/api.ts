@@ -435,7 +435,7 @@ export const api = {
   transferMove: (id: string, body: { machine: string; folder: string; account: string; fingerprint: string; handoffOnly: boolean; useBundle: boolean; includeFiles: boolean; includeWorkspace: boolean; includeTranscript: boolean; stopNow: boolean }) => call<{ id: string; num: number; machine: string; machineIdentity?: string; transferId: string }>('POST', `/api/tasks/${encodeURIComponent(id)}/transfer/move`, body),
   transferRecover: (id: string, action: 'status' | 'retry-target' | 'resume-source') => call<{ state: string; target?: { id: string; num: number; state: string } }>('POST', `/api/tasks/${encodeURIComponent(id)}/transfer/recover`, { action }),
   startController: () => call<Task>('POST', '/api/controller/start', {}),
-  newControllerSession: (when: 'now' | 'after-turn' | 'cancel') => call<Task>('POST', '/api/controller/new-session', { when }),
+  newControllerSession: (when: 'now' | 'after-turn' | 'cancel', machine?: string) => call<Task>('POST', `/api/controller/new-session${machine ? `?machine=${encodeURIComponent(machine)}` : ''}`, { when }),
   createGroup: (name: string, tasks: string[] = []) => call<Group>('POST', '/api/groups', { name, tasks }),
   updateGroup: (id: string, patch: { name?: string; color?: string; tasks?: string[]; add?: string | string[]; remove?: string | string[] }) => call<Group>('PATCH', `/api/groups/${encodeURIComponent(id)}`, patch),
   reorderGroups: (ids: string[]) => call<Group[]>('POST', '/api/groups/order', { ids }),

@@ -1703,6 +1703,7 @@ const GUARDED = /^\/api\/tasks(\/[^/]+\/(send|status|kill))?$/;
 const scopeRemovalPath = /^\/api\/tasks\/[^/]+\/scopes\/[^/]+\/remove$/;
 function managementRoute(method: string, path: string) {
   if (path === '/api/info') return method === 'GET' || method === 'PATCH';
+  if (path === '/api/controller/new-session') return method === 'POST';
   if (path === '/api/groups') return method === 'GET' || method === 'POST';
   if (method === 'POST') return /^\/api\/groups\/(?:move|order|restore|[^/]+\/order)$/.test(path);
   return (method === 'PATCH' || method === 'DELETE') && /^\/api\/groups\/[^/]+$/.test(path);
@@ -2117,10 +2118,10 @@ app.get('/api/tasks/:id/token-estimate', (req, res) => {
   res.json({ tokens: stats.taskEstimate(t) });
 });
 app.post('/api/controller/start', async (_req, res) => { try { res.json(view(await agents.startController())); } catch (e) { fail(res, e); } });
-// Start the controller in a new conversation, chosen on the dashboard only. when: 'after-turn' waits until its current
+// Start the controller in a new conversation, chosen on the dashboard of this or a paired machine. when: 'after-turn' waits until its current
 // turn has ended (keepController does it then); 'cancel' undoes that.
 app.post('/api/controller/new-session', async (req, res) => {
-  if (!req.get('origin')) return res.status(403).json({ error: 'A new controller session is started on the dashboard.' });
+  if (!fromDashboardOrManagementPeer(req)) return res.status(403).json({ error: 'A new controller session is started on the dashboard.' });
   const t = store.get('controller');
   if (t && req.body.when === 'cancel') return res.json(view(store.update(t.id, { newSessionWhenDone: undefined })!));
   if (t && req.body.when === 'after-turn' && !['suspended', 'stopped', 'archived'].includes(t.status) && !betweenTurns(t))

@@ -468,6 +468,8 @@ does not stop a task, and agents and `tb` do not read it.
   communication setting. If the other machine is off, a message or file from a task waits in `~/.taskboard/peer-outbox/` for at most a day. It goes out when the
   machine is online, and the sending task gets the result in its inbox. Both machines need this version. A message that you type yourself does not wait:
   you see an error.
+- **Controllers of paired machines:** the sidebar lists each one under Controller. It opens in the same panel as every task, and you type in its terminal as on
+  that machine. **New session…** there restarts the controller of that machine.
 - **Groups across machines:** one machine owns each group and keeps its file, order, manager and rules. Every paired machine shows the
   group with the name of its owner, for example `Release · Studio`. Two machines can each own a group named `Release`. A
   group can hold tasks of any machine that its owner is paired with. The dashboard sends a change to the owner, so the owner must be online.

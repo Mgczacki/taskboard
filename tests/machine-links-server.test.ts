@@ -249,6 +249,25 @@ s.listen(${pagePort}, '127.0.0.1');`);
       assert.equal((await fetch(`${url.beta}/api/peer/controller-relay`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-taskboard-token': tokens.beta }, body: JSON.stringify({ words, id: ids.alpha, at: Date.now() }) })).status, 403);
     });
 
+    await t.test('the user works with the other controller like with every task', async () => {
+      assert.ok((await ok('alpha', 'GET', '/api/tasks')).some((x: any) => x.id === 'beta~controller' && x.role === 'controller' && x.machine?.name === 'Beta-Studio'));
+      await ok('alpha', 'POST', '/api/tasks/beta~controller/send', { text: 'typed by the user' });
+      assert.match(readFileSync(taskFile('beta', 'controller', 'message-queue.json'), 'utf8'), /"text": "typed by the user"/);
+      await execText('tmux', ['-L', socket('beta'), 'new-session', '-d', '-s', 'controller-beta', 'cat']);
+      const ws = new WebSocket(`${url.alpha.replace('http', 'ws')}/ws/term?task=beta~controller&cols=100&rows=30`, { headers: { origin: url.alpha } });
+      try {
+        let screen = ''; ws.on('message', d => { screen += d; });
+        await new Promise((done, fail) => { ws.once('open', done); ws.once('error', fail); });
+        await until(async () => screen.length > 0, 'the terminal of the other controller');
+        ws.send('keys from alpha\r');
+        await until(async () => /keys from alpha/.test(await execText('tmux', ['-L', socket('beta'), 'capture-pane', '-p', '-t', '=controller-beta:'])), 'the keys arrive');
+      } finally { ws.close(); await execText('tmux', ['-L', socket('beta'), 'kill-session', '-t', '=controller-beta']); }
+      // New session goes to the controller of that machine, not to this one
+      const r = await ok('alpha', 'POST', '/api/controller/new-session?machine=beta', { when: 'cancel' });
+      assert.equal(r.id, 'beta~controller');
+      assert.equal((await call('alpha', 'POST', '/api/controller/new-session?machine=beta', { when: 'cancel' }, 'task')).status, 403);
+    });
+
     await t.test('a group name alone finds the only group with that name', async () => {
       await ok('beta', 'POST', '/api/groups', { name: 'Moments', tasks: ['fix'] });
       await until(async () => (await ok('alpha', 'GET', '/api/groups')).length === 1, 'alpha shows the group');

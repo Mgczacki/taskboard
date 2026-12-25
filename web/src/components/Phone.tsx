@@ -62,7 +62,7 @@ export function PhoneApp({ session }: { session: PhoneSession }) {
     const timer = setTimeout(() => { void pwa.readSession().then(s => { if (s.via === 'phone' && !s.paired) location.reload(); }); }, 3000);
     return () => clearTimeout(timer);
   }, [connected]);
-  const controller = allTasks.find(t => t.role === 'controller');
+  const controller = allTasks.find(t => t.role === 'controller' && !t.machine);
   const tasks = useMemo(() => allTasks.filter(t => t.role !== 'controller'), [allTasks]);
   const quiet = useMemo(() => quietTaskIds(tasks, pending, dismissedPending, dismissals), [tasks, pending, dismissedPending, dismissals]);
   const waiting = useMemo(() => waitingRows(tasks, approvals, pending, quiet, allTasks).length, [tasks, allTasks, approvals, pending, quiet]);
