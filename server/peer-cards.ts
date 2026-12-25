@@ -97,7 +97,7 @@ export const controllerCards = () => approvals().filter(a => a.state === 'pendin
 });
 
 async function send(m: Machine, method: string, path: string, body: unknown, seen?: unknown, timeoutMs = ACTION_MS) {
-  peer.requireTailnet(m);
+  if (!machines.secure(m)) throw new Error('it needs the machine link, HTTPS or a local address');
   const signed = transfer.signedRequest(ACTION, { method, path, body, seen });
   const r = await machines.call(m, 'POST', ACTION, signed.payload, signed.headers, timeoutMs);
   if (r.status === 404 && typeof r.data === 'string' && r.data.includes(ACTION)) return { ...r, status: 502, type: 'application/json', data: { error: `Update Taskboard on ${m.name} to answer its cards here.` } };
