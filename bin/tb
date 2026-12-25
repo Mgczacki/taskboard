@@ -61,8 +61,11 @@ async function call(method, path, body) {
 }
 // #12, or studio#12 for a task of another machine
 const address = t => `${t.machine ? t.machine.address || t.machine.id : ''}#${t.num}`;
+// "moments" also names the group of another machine when only one group of the paired machines has that id or name
+const othersNamed = (gs, ref) => gs.filter(g => g.machine && [g.name, g.id.slice(g.machine.id.length + 1)].some(x => x.toLowerCase() === String(ref).toLowerCase()));
+const onlyOther = (gs, ref) => { const found = othersNamed(gs, ref); return found.length === 1 ? found[0] : undefined; };
 // a group by id or name. A name alone prefers the group of this machine; studio~<id> names a group of another machine.
-const groupNamed = (gs, ref) => gs.find(g => g.id === ref) || gs.find(g => g.machine && `${g.machine.address}~${g.id.slice(g.machine.id.length + 1)}` === ref) || gs.find(g => !g.machine && g.name === ref);
+const groupNamed = (gs, ref) => gs.find(g => g.id === ref) || gs.find(g => g.machine && `${g.machine.address}~${g.id.slice(g.machine.id.length + 1)}` === ref) || gs.find(g => !g.machine && g.name === ref) || onlyOther(gs, ref);
 // --machine <name,name> and --not-machine <name,name>: a test for a task or a group. A group follows its owner.
 async function machineTest() {
   const read = async name => {
@@ -77,7 +80,7 @@ async function machineTest() {
 let tasksCache;
 const tasks = async () => (tasksCache ||= await call('GET', '/api/tasks'));
 function noGroup(gs, ref) {
-  const others = gs.filter(g => g.machine && g.name === ref).map(g => `${g.id} on ${g.machine.name}`);
+  const others = othersNamed(gs, ref).map(g => `${g.id} on ${g.machine.name}`);
   console.error(`tb: no group ${ref}${others.length ? ` on this machine. Other machines have that name: ${others.join(', ')}` : ''}`); process.exit(1);
 }
 async function task(ref) {
@@ -202,6 +205,9 @@ const HELP = `tb — Taskboard command line
   tb delegation restart-request --group <group>   request a restart card only when this group delegates restarts
   tb doc send <task>:<file> <task>   send a named document from one task's outbox to another task's inbox.
                                      A card is needed unless an allow always rule or the all-task communication setting applies.
+                                     The tasks can be on two paired machines: tb doc send 12:<file> studio#7
+  tb relay <machine> --user-request "<exact user message>"   controller only: pass the user's words from this chat to the
+                                     controller of a paired machine. The message must name that machine. It approves no card there.
   tb doc read <task>:<file>          read a named Markdown or text file from another task's outbox when all-task communication is on.
   tb dep add <task> --on <task> [--note "<text>"]     <task> is blocked by the other task until it is archived
   tb dep add <task> --replaces <task> [--folded] [--note "<text>"]
@@ -756,6 +762,16 @@ switch (cmd) {
     const rule = r?.allowedBy ? ` No card: the user's allow always rule ${r.allowedBy} covers messages from this task to ${address(t)}.` : r?.allTaskCommunication ? ' No card: the all-task communication setting covers this message.' : r?.managerRule ? ` No card: the group manager rule of ${r.managerRule} covers messages from this task to its manager ${address(t)}.` : '';
     if (r?.state === 'queued') console.log(`Queued for ${address(t)}, not delivered yet: ${r.reason} ${r.next || 'Taskboard types it when the input box is empty.'} The dashboard shows it on the task.${rule}`);
     else console.log(`Delivered to ${address(t)}: typed into its input box, and Enter was pressed.${r?.warning ? ` ${r.warning}` : ''}${rule}`);
+    break;
+  }
+  case 'relay': {
+    const words = flag('--user-request');
+    if (process.env.TASK_ID !== 'controller') { console.error('tb relay: controller only.'); process.exit(1); }
+    if (!rest[0] || rest[0].startsWith('--') || !words) { console.error('Usage: tb relay <machine> --user-request "<the user\'s exact message>"'); process.exit(1); }
+    const t = await task(rest[0].includes('#') ? rest[0] : `${rest[0]}#0`);
+    if (!t?.machine) { console.error('tb relay: give a paired machine, not this one.'); process.exit(1); }
+    const r = await call('POST', '/api/controller/relay', { machine: t.machine.id, userRequest: words });
+    console.log(r.state === 'queued' ? `Queued for the controller of ${t.machine.name}: ${r.reason}` : `Delivered to the controller of ${t.machine.name} as the user's words. It approves no card there.`);
     break;
   }
   case 'new': {

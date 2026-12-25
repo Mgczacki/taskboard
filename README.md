@@ -443,6 +443,18 @@ does not stop a task, and agents and `tb` do not read it.
   - The older way still works: publish Taskboard with `tailscale serve --bg 4317` and add it (address + its
     `~/.taskboard/token`) with ＋ next to Machines. Pairing over the link replaces the address and token of a machine
     that is paired already.
+- **Files across machines:** the Inbox / outbox tab of a task on another machine opens and saves its files. `tb doc send
+  12:<file> studio#7` and the "Send to task…" menu copy a file (up to 100 MB) into the inbox of a task on another machine.
+  The other machine checks the SHA-256. A file over 5 MB goes as raw bytes, with a time limit that grows with its size.
+- **Local pages across machines:** click a `http://127.0.0.1:<port>` link in the terminal or a Markdown document of a task on
+  another machine, or its button on the Inbox / outbox tab. Taskboard listens on 127.0.0.1 here, on the same port when it is
+  free, and passes the page through the machine link, WebSockets included. The port must belong to a running `tb run`
+  process of that task. Each port opens separately. A link inside an HTML document works only while its page is open here.
+  A page closes after 30 minutes without use, or in Settings → Machine link.
+- **Controllers of two machines:** `tb send studio#0 "<text>"` sends a note to the other controller. It needs a card, unless
+  Settings → Approvals lets notes go without one (30 an hour). `tb relay studio --user-request "<your exact message>"`
+  passes on your own words. The server checks that you wrote them in the controller chat and that they name the machine.
+  The other controller can act on them, but they approve no card there.
 - **Task addresses:** each machine counts its own task numbers. `#12` is task 12 of this machine. `studio#12` is task 12 of
   the paired machine `studio`. The dashboard and `tb` write both forms. A number alone never selects a task of another
   machine. `tb info` prints the address and the identity of each machine. Each machine sets its own name on its
@@ -459,9 +471,10 @@ does not stop a task, and agents and `tb` do not read it.
 - **Groups across machines:** one machine owns each group and keeps its file, order, manager and rules. Every paired machine shows the
   group with the name of its owner, for example `Release · Studio`. Two machines can each own a group named `Release`. A
   group can hold tasks of any machine that its owner is paired with. The dashboard sends a change to the owner, so the owner must be online.
-  In `tb`, a group name alone is a group of this machine, and `studio~release` is the group of `studio`. Both machines must
+  In `tb`, a group name alone is a group of this machine, or of the only paired machine that has that name. `studio~release` is always the group of `studio`. Both machines must
   be paired with each other. This needs no service other than a network path between them, for example Tailscale.
-- **Security:** the server listens on 127.0.0.1 only. Browser requests must come from Taskboard's own page. Anything
+- **Security:** the server listens on 127.0.0.1 only. A request that comes through `tailscale serve` gets data only with the token of this
+  server (paired machines) or from a paired phone. Requests through Tailscale Funnel are refused. Browser requests must come from Taskboard's own page. Anything
   else that changes state or opens a terminal must send the token in `~/.taskboard/token`. Agent-written HTML is
   served with a sandbox policy so it cannot call the API. Limit resets and approvals can only be done from the dashboard.
   These are guards against mistakes, not against an agent deliberately working around them (agents run as you).
@@ -475,7 +488,7 @@ does not stop a task, and agents and `tb` do not read it.
 - The manager of a group runs on the machine that owns the group. It gets status events for the tasks of other machines,
   but no check-ins, cards or reported waits. Its messages to those tasks follow the rules for other machines (a card, or the all-task
   communication setting).
-- A file between two machines can have at most 25 MB. A file that you drop on a task can have at most 200 MB. Comments and questions on a
+- A file between two machines can have at most 100 MB. A file that you drop on a task can have at most 200 MB. Comments and questions on a
   document work only on the machine that has the document.
 - The `task-browser` MCP server needs Node 20.19 or 22.12 or newer. Taskboard uses the first such Node it finds (for
   example `/opt/homebrew/opt/node@22/bin/node`). Without one, tasks get no task browser tools.

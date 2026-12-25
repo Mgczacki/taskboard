@@ -15,7 +15,7 @@ export interface DocInfo { name: string; path: string; kind: 'md' | 'html' | 'ot
 
 export const outboxDir = (id: string) => join(store.taskDir(id), 'outbox');
 export const inboxDir = (id: string) => join(store.taskDir(id), 'inbox');
-const sharedName = (name: string) => typeof name === 'string' && name.length > 0 && name.length <= 255 && !name.startsWith('.') && !/[\\/\0]/.test(name) && !/(?:^|[._-])(?:env|secret|secrets|credential|credentials|token|key|private)(?:[._-]|$)/i.test(name);
+export const sharedName = (name: string) => typeof name === 'string' && name.length > 0 && name.length <= 255 && !name.startsWith('.') && !/[\\/\0]/.test(name) && !/(?:^|[._-])(?:env|secret|secrets|credential|credentials|token|key|private)(?:[._-]|$)/i.test(name);
 export function namedOutboxFile(task: string, name: string): string {
   if (!sharedName(name)) throw new Error('Give one public file name from the task outbox.');
   const dir = outboxDir(task), path = join(dir, name);

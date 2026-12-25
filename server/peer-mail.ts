@@ -13,7 +13,10 @@ import * as machines from './machines.ts';
 import * as store from './store.ts';
 import * as transfer from './transfer.ts';
 
-export const MAX_FILE = 25 * 1024 * 1024;
+export const MAX_FILE = 100 * 1024 * 1024;
+export const MAX_INLINE = 25 * 1024 * 1024; // the largest file in one JSON request (/api/peer/file)
+// A larger file goes as raw bytes (peer-files.ts): base64 adds a third, and a signed JSON request must arrive in two minutes.
+const RAW_OVER = 5 * 1024 * 1024;
 export const KEEP_MS = 24 * 60 * 60_000;
 const SEND_MS = 60_000; // the other server can resume the task before it types
 // null: the user, on the dashboard
@@ -41,6 +44,11 @@ export const waitingFor = (machineId: string) => [...waiting.values()].filter(i 
 // The other server did not answer, so nobody knows yet if it has the item. A later try with the same id is safe.
 class NoAnswer extends Error {}
 async function post(m: machines.Machine, i: Item): Promise<Result> {
+  if (i.kind === 'file') {
+    const data = Buffer.from(i.data!, 'base64'), r = data.length > RAW_OVER ? await upload(m, i, data) : undefined;
+    if (r) return r;
+    if (data.length > MAX_INLINE) throw new Error(`${m.name} runs an older Taskboard that takes files of at most ${MAX_INLINE / 1024 / 1024} MB. Update it first.`);
+  }
   const path = `/api/peer/${i.kind}`;
   const signed = transfer.signedRequest(path, { id: i.id, to: i.to, from: i.from, ...(i.kind === 'message' ? { text: i.text } : { name: i.name, data: i.data, hash: i.hash }) });
   let r: Awaited<ReturnType<typeof machines.call>>;
@@ -50,6 +58,26 @@ async function post(m: machines.Machine, i: Item): Promise<Result> {
   if (r.status === 404) throw new Error(`${m.name} runs an older Taskboard. Update it to get ${i.kind === 'file' ? 'files' : 'messages'} from tasks on this machine.`);
   if (r.status >= 500) throw new NoAnswer(`${m.name} answered ${r.status}.`);
   throw new Error(`${m.name}: ${r.data?.error || r.status}`);
+}
+
+// The offer, then the bytes. Undefined: the other server is older and does not know offers.
+async function upload(m: machines.Machine, i: Item, data: Buffer): Promise<Result | undefined> {
+  const path = '/api/peer/file-offer', signed = transfer.signedRequest(path, { id: i.id, to: i.to, from: i.from, name: i.name, size: data.length, hash: i.hash });
+  let status: number, answer: any;
+  try {
+    const offer = await machines.call(m, 'POST', path, signed.payload, signed.headers, SEND_MS);
+    status = offer.status; answer = offer.data;
+    if (status === 404) return undefined;
+    if (status === 200 && answer?.result) return answer.result as Result;
+    if (status === 200) {
+      // at least 50 KB a second, and time for the other server to resume the task
+      const r = await machines.open(m, `/api/peer/file-upload/${encodeURIComponent(answer.upload)}`, SEND_MS + Math.ceil(data.length / 50), { method: 'PUT', headers: { 'content-type': 'application/octet-stream' }, body: new Uint8Array(data) });
+      status = r.status; answer = await r.json().catch(() => ({}));
+    }
+  } catch (e) { throw new NoAnswer(`${m.name} does not answer (${e instanceof Error ? e.message : e}).`); }
+  if (status === 200) return answer as Result;
+  if (status >= 500) throw new NoAnswer(`${m.name} answered ${status}.`);
+  throw new Error(`${m.name}: ${answer?.error || status}`);
 }
 
 const waits = (reason: string): Result => ({ state: 'queued', waits: true, reason: `${reason} This machine keeps it and sends it when the other machine is online.` });
@@ -110,6 +138,8 @@ setInterval(() => {
 const SEEN = join(TB_DIR, 'peer-received.json');
 let seen: [string, Result][] = []; try { seen = JSON.parse(readFileSync(SEEN, 'utf8')); } catch { /* first start */ }
 const active = new Map<string, Promise<Result>>();
+const keyOf = (m: machines.Machine, id: string) => `${m.identity || m.id}:${id}`;
+export const resultOf = (m: machines.Machine, id: string) => seen.find(x => x[0] === keyOf(m, id))?.[1];
 export async function once(key: string, run: () => Promise<Result>): Promise<Result> {
   const done = seen.find(x => x[0] === key); if (done) return done[1];
   const now = active.get(key); if (now) return now;
