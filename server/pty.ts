@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import type { IPty } from 'node-pty';
 import type { WebSocket } from 'ws';
 import { TMUX_SOCKET } from './config.ts';
-import { TMUX_BIN, ensureConfigured, tmux } from './tmux.ts';
+import { TMUX_BIN, ensureConfigured, keepLiveView, resizeWindow, tmux } from './tmux.ts';
 import { spawnPty } from './pty-spawn.ts';
 import { TERMINAL_LIMITS, sendChecked } from './slow-client.ts';
 import * as input from './terminal-input.ts';
@@ -29,20 +29,20 @@ const clamp = (v: Viewer) => [String(Math.max(20, v.cols)), String(Math.max(5, v
 // The tmux commands run one after the other for each session, without blocking the server: a synchronous call took
 // 7-20 ms, so terminals that open together (a Canvas page) waited for each other before their sockets opened.
 const sizing = new Map<string, Promise<unknown>>();
-function tmuxInOrder(session: string, ...args: string[]) {
-  const next = (sizing.get(session) || Promise.resolve()).then(() => tmux(...args)).catch(() => { /* the session ended */ });
+function inOrder(session: string, step: () => Promise<unknown>) {
+  const next = (sizing.get(session) || Promise.resolve()).then(step).catch(() => { /* the session ended */ });
   sizing.set(session, next);
   void next.then(() => { if (sizing.get(session) === next) sizing.delete(session); });
 }
 function sizeWindow(session: string) {
   const list = [...(viewers.get(session) || [])];
-  if (!list.length) { sizedBy.delete(session); tmuxInOrder(session, 'set-option', '-w', '-t', '=' + session + ':', '-u', 'window-size'); return; }
+  if (!list.length) { sizedBy.delete(session); inOrder(session, () => keepLiveView(session, () => tmux('set-option', '-w', '-t', '=' + session + ':', '-u', 'window-size'))); return; }
   const v = list.reduce((a, b) => (b.usedAt > a.usedAt ? b : a));
   const prev = sizedBy.get(session);
   if (prev === v && (v as Viewer & { applied?: string }).applied === `${v.cols}x${v.rows}`) return; // nothing changed
   sizedBy.set(session, v); (v as Viewer & { applied?: string }).applied = `${v.cols}x${v.rows}`;
   const [x, y] = clamp(v);
-  tmuxInOrder(session, 'resize-window', '-t', '=' + session + ':', '-x', x, '-y', y);
+  inOrder(session, () => resizeWindow(session, x, y));
 }
 const use = (session: string, v: Viewer) => { v.usedAt = Date.now(); sizeWindow(session); };
 

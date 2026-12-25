@@ -29,6 +29,27 @@ export async function tmux(...args: string[]): Promise<string> {
   }
 }
 
+// Task 577: a resize can move a copy-mode view that is at the newest output (scroll_position 0) up into the history.
+// tmux 3.8 keeps the copy-mode cursor on the screen after a resize. After a mouse selection the copy-mode cursor is
+// where the drag ended, not where the program's cursor is. When the window gets fewer rows, the line of that cursor can
+// go into the history, and tmux then sets scroll_position to the number of lines above the newest output (20 for a
+// selection on the top row and a resize from 50 to 30 rows, tests/copy-mode-tmux.test.ts). tmux also clears the
+// selection. Nobody scrolled, but deliver-text.ts paneView then reads "scrolled back", and messages wait with no time
+// limit. After #547 (release 20261222-172427-1c1de1e) 4 messages for #198 waited 27 minutes with that reason.
+// So when the view was at the newest output before the resize, it goes back there after the resize (history-bottom
+// is a copy-mode command: no key reaches the program). A view that a person scrolled up is left where it is.
+export async function keepLiveView(session: string, change: () => Promise<unknown>, run: (...args: string[]) => Promise<string> = tmux) {
+  const target = '=' + session + ':';
+  const where = async () => (await run('display-message', '-p', '-t', target, '#{pane_mode}|#{scroll_position}')).trim();
+  const live = await where() === 'copy-mode|0';
+  await change();
+  if (!live) return;
+  const [mode, scroll] = (await where()).split('|');
+  if (mode === 'copy-mode' && Number(scroll) > 0) await run('send-keys', '-X', '-t', target, 'history-bottom');
+}
+export const resizeWindow = (session: string, cols: number | string, rows: number | string, run: (...args: string[]) => Promise<string> = tmux) =>
+  keepLiveView(session, () => run('resize-window', '-t', '=' + session + ':', '-x', String(cols), '-y', String(rows)), run);
+
 // tmux sends a command to its server in one message. With tmux 3.7c the arguments (each with its closing zero
 // byte) may use at most 16,364 bytes; a longer command fails with "command too long" (measured with a binary search).
 export const MAX_COMMAND_BYTES = 16_000;
