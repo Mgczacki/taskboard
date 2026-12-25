@@ -52,7 +52,7 @@ export function MessageLevels() {
     void save({ [direction]: level });
   };
   const confirm = async () => { if (!asking) return; await save({ [asking.direction]: asking.level, confirmLowerControl: true }); setAsking(null); };
-  return <SettingGroup section="messages" id="levels" title="Messages from other people" help="Messages through A2A Notes. A2A Notes enforces these levels. Agents and the controller cannot change them." bare>
+  return <SettingGroup section="messages" id="levels" title="Messages from other people" help="Messages through A2A Notes. A2A Notes enforces these levels. The controller changes them only when you ask in its chat." bare>
     {!policy ? <div className="ctl-box"><div className="sub">{error ? `The levels are not available: ${error}` : 'Loading…'} Set up A2A Notes under Integrations above.</div></div> : <>
       {(['incoming', 'outgoing'] as Direction[]).map(direction => <SettingItem key={direction} id={direction === 'incoming' ? 'messageIncoming' : 'messageOutgoing'}><div className="ctl-box" role="radiogroup" aria-label={LEVELS[direction].label}>
         <b>{LEVELS[direction].label}</b>
