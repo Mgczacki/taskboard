@@ -310,6 +310,7 @@ export function controllerGuide(topic: string): string | null {
 - Then run \`tb approve <card> --version <v> [--head <commit>] --user-request "<the user's exact message>"\` with the values from the list.
 - Approve one card for each \`tb approve\`. A message approves only the cards that it names, by id or by task number and kind. "Approve all" names no card.
 - A force push needs the word force in the user's message. A release or a restart needs the word release or restart.
+- A card with "on <machine>" is on a paired machine. You cannot approve it. Tell the user, who answers it on the dashboard.
 - When the server refuses because the card changed or expired, run \`tb approvals list\` again and tell the user.
 - Tell the user the result in one or two lines: the card, the task, the branch head and the result.
 - Settings > Controller approvals can switch off each kind. Then only the user approves that kind, on the dashboard.

@@ -1288,3 +1288,7 @@ table.procs tr.proc-group td { padding-top: 10px; }
 .rail-hidden:hover { color: var(--text); }
 .rail-item.ghid { cursor: default; }
 .rail-item.ghid .gopen { display: inline-block; }
+/* a card of a paired machine (OtherMachine.tsx) */
+.on-machine { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.on-machine-card { border: 0; margin: 0; padding: 0; min-width: 0; }
+.on-machine-card:disabled { opacity: .6; }

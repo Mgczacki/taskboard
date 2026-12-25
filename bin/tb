@@ -1008,9 +1008,9 @@ switch (cmd) {
     if (json) { console.log(JSON.stringify(cards, null, 2)); break; }
     if (!cards.length) { console.log('No approval card waits on the dashboard.'); break; }
     for (const c of cards) {
-      const who = c.task ? `#${c.task.num} ${c.task.title}` : c.requestedBy;
+      const who = `${c.machine ? `on ${c.machine.name} · ` : ''}${c.task ? `${c.machine ? c.machine.address : ''}#${c.task.num} ${c.task.title}` : c.requestedBy}`;
       console.log(`${c.id}  ${c.label ? `${c.label} ` : ''}${c.kindName || 'user only'}  ${who}: ${c.summary}`);
-      console.log(`    --version ${c.version}${c.head ? ` --head ${c.head.slice(0, 12)}` : ''}${c.range ? `   range ${c.range}` : ''}${c.expiresAt ? `   expires ${new Date(c.expiresAt).toTimeString().slice(0, 8)}` : ''}`);
+      if (!c.machine) console.log(`    --version ${c.version}${c.head ? ` --head ${c.head.slice(0, 12)}` : ''}${c.range ? `   range ${c.range}` : ''}${c.expiresAt ? `   expires ${new Date(c.expiresAt).toTimeString().slice(0, 8)}` : ''}`);
       if (c.userOnly) console.log(`    user only: ${c.userOnly}`);
       if (c.allowAlways) console.log(`    the user can also click Allow always on the dashboard (you cannot):\n${c.allowAlways.map(x => `      ${x.scope}: ${x.text}`).join('\n')}`);
     }
@@ -1079,7 +1079,7 @@ switch (cmd) {
       for (const i of items) {
         // dismissed: the user hid this card on the Waiting page (server/dismiss.ts). It still waits; the status is unchanged.
         const dismissed = i.dismissed ? ` [dismissed by the user at ${i.dismissed.at.slice(11, 16)} UTC${i.dismissed.until ? `, shows again at ${i.dismissed.until.slice(11, 16)} UTC` : ''}]` : '';
-        console.log(`${i.id}  #${i.taskNum} ${i.agent} ${i.kind}${i.answerable ? '' : ' (answer in the terminal)'}${dismissed}: ${i.question}`);
+        console.log(`${i.id}  ${i.machine ? `on ${i.machine.name} · ${i.taskNum}` : `#${i.taskNum}`} ${i.agent} ${i.kind}${i.answerable ? '' : ' (answer in the terminal)'}${dismissed}: ${i.question}`);
         if (i.details?.command) console.log(`    command: ${i.details.command}`);
         for (const o of i.options) console.log(`    --option ${o.key}  ${o.label}${o.risk ? `  [${o.risk}: user only]` : ''}`);
         if (i.text) console.log(`    --text "..."  ${i.text.placeholder}`);
@@ -1092,7 +1092,7 @@ switch (cmd) {
         console.log(`    ${m.check}${m.flags.length ? ` Flags: ${m.flags.join(', ')}.` : ''}`);
       }
       // tasks that wait with no card, which the user dismissed on the Waiting page
-      for (const d of rows) console.log(`task #${d.taskNum} ${d.label} [dismissed by the user at ${d.at.slice(11, 16)} UTC]: ${d.question}`);
+      for (const d of rows) console.log(`task ${d.machine ? d.taskNum : `#${d.taskNum}`} ${d.label} [dismissed by the user at ${d.at.slice(11, 16)} UTC]: ${d.question}`);
       if (items.some(i => i.dismissed) || rows.length) console.log('Dismissed: the user hid these on the Waiting page. They still wait. Only the user dismisses or brings back an item.');
       if (messages.length) console.log('Messages: the user approves them on the dashboard. Approve a draft with tb mail approve only when the user names that draft in this chat.');
       // "type into" cards between two tasks (tb approvals list). Only the user decides them and only the user adds a rule.

@@ -83,7 +83,7 @@ test('HTML documents open in the shared pop-out frame with a sandboxed, no-drag 
   assert.ok(docs.includes('documentWindowUrl(path, name) : fileUrl(path)'));
   // HTML and Markdown both open in the document window, which has the comment and BTW controls
   assert.ok(docs.includes("inDocumentWindow(path) ? documentWindowUrl(path, name) : fileUrl(path)"));
-  assert.match(review, /inDocumentWindow\(item\.name\) \? documentWindowUrl\(item\.path, item\.name\)/);
+  assert.match(review, /inDocumentWindow\(item\.name\) \? documentWindowUrl\(item\.path, item\.name, at\)/);
   assert.match(page, /<DocumentTools path=\{path\}>/);
   assert.match(main, /if \(page\.has\('document'\)\) \{ const \{ DocumentWindowPage \} = await import\('\.\/components\/DocumentWindow'\); root\.render\(<DocumentWindowPage \/>\)/);
   assert.match(page, /<PopoutWindow title=\{title\}>/);

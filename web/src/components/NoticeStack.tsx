@@ -21,6 +21,7 @@
 // permit that this page saw running ends 'failed' or 'unknown', a toast says so, with Open task. The task panel keeps an
 // error notice for it (taskNotices.ts).
 import { useEffect, useRef, useState } from 'react';
+import { actorText, lowerFirst } from '../address';
 import type { Approval, PendingItem, Task } from '../api';
 import { useStore } from '../api';
 import { APPROVED_CARD_MS, arrivals, CLOSED_MS, closedNotice, entryForTask, frontAfterArrival, frontIndex, HIDDEN_KEY, leavesStackAt, readHidden, seenCards, SHOW_EVENT, stackApprovals, stackEntries, trackRunning, type RunningSeen, type Seen, type StackEntry } from '../stack';
@@ -45,8 +46,7 @@ export function NoticeStack({ approvals: live, pending, allTasks, setOpenId, ope
   useEffect(() => {
     const { failed, nextAt } = trackRunning(live, allApprovals, runningSeen.current);
     for (const a of failed) {
-      const num = allTasks.find(t => t.id === a.actor)?.num;
-      const who = a.actor === 'controller' ? 'the controller' : `task #${num || a.actor}`;
+      const who = lowerFirst(actorText(a, allTasks));
       toast(`Permit of ${who} ${a.state === 'failed' ? 'failed' : 'ended with an unknown result'}. ${a.result || ''} The task panel and the Permits page show the steps.`.trim(),
         { label: 'Open task', fn: () => a.actor === 'controller' ? openController() : setOpenId(a.actor) });
     }
@@ -187,7 +187,6 @@ function RecentDenials({ approvals, allTasks, toast }: { approvals: Approval[]; 
   useEffect(() => { if (!list.length) return; const t = setInterval(() => tick(n => n + 1), 1000); return () => clearInterval(t); }, [list.length]);
   if (!list.length) return null;
   return <div className="ns-undo">{list.map(a => {
-    const t = allTasks.find(x => x.id === a.actor);
-    return <div key={a.id} className="ns-undo-row"><span>You denied: {a.actor === 'controller' ? 'the controller' : `task #${t?.num || a.actor}`} · {a.summary}</span><UndoLine a={a} toast={toast} from="stack" /></div>;
+    return <div key={a.id} className="ns-undo-row"><span>You denied: {lowerFirst(actorText(a, allTasks))} · {a.summary}</span><UndoLine a={a} toast={toast} from="stack" /></div>;
   })}</div>;
 }

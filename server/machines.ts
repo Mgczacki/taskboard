@@ -120,7 +120,7 @@ export async function open(m: Machine, path: string, timeoutMs = 120_000, init: 
 
 // The machine of a task or a group, as the page and tb show it
 export const tagOf = (m: Machine) => ({ id: m.id, name: m.name, address: addressOf(m, fleet()) });
-const tag = (m: Machine, t: any) => ({ ...t, id: m.id + SEP + t.id, machine: tagOf(m), parent: t.parent ? m.id + SEP + t.parent : undefined });
+const tag = (m: Machine, t: any) => ({ ...t, id: m.id + SEP + t.id, machine: tagOf(m), parent: t.parent ? m.id + SEP + t.parent : undefined, waitSig: t.waitSig ? m.id + SEP + t.waitSig : undefined });
 
 // The groups that a machine owns, as this server shows them: the group id and the tasks have ids of this server.
 export const viewGroup = (m: Machine, g: any) => ({ ...g, id: m.id + SEP + g.id, machine: tagOf(m),

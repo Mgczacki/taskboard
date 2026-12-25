@@ -105,18 +105,21 @@ export type AllowScope = 'pair' | 'both' | 'any';
 // A rule that comes from a role and that nobody stores or revokes (server/manager-role.ts, the group manager rule)
 export interface BuiltInRule { id: string; text: string; limitText: string; groups: { group: string; name: string; manager: string; num?: number; tasks: number; preset: string }[] }
 export interface AllowRule { id: string; kind: 'message' | 'doc'; scope: AllowScope; from?: string; fromNum?: number; fromTitle?: string; to: string; toNum: number; toTitle: string; created: string; card: string; by: 'user'; count: number; lastHour: number; lastAt?: string; text: string }
-export interface Approval { id: string; actor: string; action: string; summary: string; detail: string; created: string; updated?: string; version?: string; state: 'pending' | 'running' | 'approved' | 'denied' | 'failed' | 'expired' | 'unknown' | 'returned' | 'dismissed' | 'stale'; result?: string; staleFacts?: string; delivery?: string; undoUntil?: string; noUndo?: string; reopened?: { at: string }; validUntil?: string; unblocks?: string[]; notifyMe?: boolean; returnable?: boolean; allow?: { kind: 'message' | 'doc'; from: string; to: string; fromNum?: number; toNum?: number; choices: { scope: AllowScope; text: string }[]; limitText: string }; decidedBy?: { by: 'user' | 'controller' | 'urgent' | 'permissions' | 'manager'; manager?: string; group?: string; reason?: string; userRequest?: string; at: string; origin?: DecisionOrigin; ageMs?: number }; payload?: { id?: string; command?: string; reason?: string; toolName?: string; permitId?: string; pushId?: string; state?: { forcePush?: boolean }; canPermit?: boolean; permitValidation?: boolean; correction?: string; diagnostic?: { rule: string; cwd: string; conflictingWorktree?: string; conflictingTask?: string; protectedPath?: string; correction: string }; message?: string; hash?: string; body?: string; quality?: { state: string; flags: { text: string; start: number; end: number; reason: string; code?: string }[] } } & Partial<MessagePayload> }
+// machine: the card is on this paired machine, and its ids start with the key of that machine (server/peer-cards.ts).
+// seen: the version that this page shows. The other machine refuses an answer to a card that changed.
+export interface OnMachine { machine?: { id: string; name: string; address?: string }; seen?: string }
+export interface Approval extends OnMachine { id: string; actor: string; action: string; summary: string; detail: string; created: string; updated?: string; version?: string; state: 'pending' | 'running' | 'approved' | 'denied' | 'failed' | 'expired' | 'unknown' | 'returned' | 'dismissed' | 'stale'; result?: string; staleFacts?: string; delivery?: string; undoUntil?: string; noUndo?: string; reopened?: { at: string }; validUntil?: string; unblocks?: string[]; notifyMe?: boolean; returnable?: boolean; allow?: { kind: 'message' | 'doc'; from: string; to: string; fromNum?: number | string; toNum?: number | string; choices: { scope: AllowScope; text: string }[]; limitText: string }; decidedBy?: { by: 'user' | 'controller' | 'urgent' | 'permissions' | 'manager'; manager?: string; group?: string; reason?: string; userRequest?: string; at: string; origin?: DecisionOrigin; ageMs?: number }; payload?: { id?: string; command?: string; reason?: string; toolName?: string; permitId?: string; pushId?: string; state?: { forcePush?: boolean }; canPermit?: boolean; permitValidation?: boolean; correction?: string; diagnostic?: { rule: string; cwd: string; conflictingWorktree?: string; conflictingTask?: string; protectedPath?: string; correction: string }; message?: string; hash?: string; body?: string; quality?: { state: string; flags: { text: string; start: number; end: number; reason: string; code?: string }[] } } & Partial<MessagePayload> }
 // Where a decision on a card came from, for the audit (server/approvals.ts DecisionOrigin)
 export interface DecisionOrigin { from: 'stack' | 'waiting' | 'permits' | 'manager-board' | 'controller' | 'urgent' | 'permissions' | 'unknown'; target?: string; shownMs?: number; pointerMs?: number }
 // The structured part of an A2A Notes message card (server/a2anotes/cards.ts MessagePayload)
 export interface MessageNote { code: string; title: string; text: string; todo: string; actions: ('recheck' | 'remove-flagged' | 'send-back' | 'approve-anyway')[] }
 export interface MessagePayload {
   stage: 'draft' | 'checking' | 'held' | 'send' | 'incoming'; direction: 'in' | 'out'; task: string;
-  peer: { name: string; address: string }; subject: string; audience: string; writer: { id: string; num?: number; title?: string };
+  peer: { name: string; address: string }; subject: string; audience: string; writer: { id: string; num?: number | string; title?: string };
   files: string[]; agentFile?: string; check: { verdict: string; reason: string; summary: string }; notes: MessageNote[];
   approver: string; since: string; remindAfterMin: number; error?: string; proposal?: { task: string | null; title?: string };
 }
-export interface Permit { id: string; taskId: string; taskNum: number; agent: Agent; reason: string; statedRisk?: string; createdAt: string; expiresAt: string; decidedAt?: string; finishedAt?: string; state: string; approvedBy?: string; approvalRule?: string; riskClass?: 'low' | 'high'; controllerRequestText?: string; decisionComment?: string; error?: string; riskFlags: string[]; stepHash?: string; supervised?: { name: string }; steps: { command: string; cwd: string; env?: Record<string, string>; envPaths?: Record<string, string>; unsetEnv?: string[]; reviewRule?: string; timeoutSeconds: number; network: boolean; localScript?: boolean; scriptHash?: string; state: string; exitCode?: number | null; outputTail?: string; error?: string }[] }
+export interface Permit extends OnMachine { id: string; taskId: string; taskNum: number | string; agent: Agent; reason: string; statedRisk?: string; createdAt: string; expiresAt: string; decidedAt?: string; finishedAt?: string; state: string; approvedBy?: string; approvalRule?: string; riskClass?: 'low' | 'high'; controllerRequestText?: string; decisionComment?: string; error?: string; riskFlags: string[]; stepHash?: string; supervised?: { name: string }; steps: { command: string; cwd: string; env?: Record<string, string>; envPaths?: Record<string, string>; unsetEnv?: string[]; reviewRule?: string; timeoutSeconds: number; network: boolean; localScript?: boolean; scriptHash?: string; state: string; exitCode?: number | null; outputTail?: string; error?: string }[] }
 // A question or dialog that a task waits on (server/pending.ts): the Waiting page, the notification stack, the task panel
 export type PendingRisk = 'wide-access' | 'installs' | 'spends' | 'exits';
 // Settings > Controller approvals: the card kinds that the controller may approve when the user asks in its chat
@@ -128,8 +131,9 @@ export interface ConfirmRisk { wideAccess: boolean; installs: boolean; spends: b
 export const DEFAULT_CONFIRM_RISK: ConfirmRisk = { wideAccess: false, installs: true, spends: true, exits: true };
 export const RISK_SETTING: Record<PendingRisk, keyof ConfirmRisk> = { 'wide-access': 'wideAccess', installs: 'installs', spends: 'spends', exits: 'exits' };
 export interface PendingOption { key: string; label: string; description?: string; send: string; risk?: PendingRisk; deny?: boolean; selected?: boolean }
-export interface PendingItem {
-  id: string; taskId: string; taskNum: number; taskTitle: string; agent: Agent;
+// taskNum: a number of this machine, or "studio#12" (refOf in address.ts)
+export interface PendingItem extends OnMachine {
+  id: string; taskId: string; taskNum: number | string; taskTitle: string; agent: Agent;
   kind: 'command' | 'choice' | 'text' | 'dialog' | 'plan' | 'signin' | 'unknown'; source: 'claude-hook' | 'screen' | 'turn-end'; name?: string;
   question: string; header?: string; options: PendingOption[];
   text?: { mode: 'answer' | 'deny' | 'change'; placeholder: string; send: string };
@@ -138,14 +142,14 @@ export interface PendingItem {
   screen?: { hash: string; excerpt: string; partial?: boolean };
   answerable: boolean; createdAt: string; state: 'pending' | 'sending' | 'answered' | 'gone' | 'failed'; result?: string; needsTerminal?: boolean;
   reason?: string; inspect?: boolean;
-  answer?: { by: 'user' | 'controller' | 'permissions'; label: string; sent: string; at: string; rule?: string; tasks?: number[] };
+  answer?: { by: 'user' | 'controller' | 'permissions'; label: string; sent: string; at: string; rule?: string; tasks?: (number | string)[] };
   repeats?: { count: number; lastAnswer: string };
-  sameIn?: { id: string; taskId: string; taskNum: number }[];
+  sameIn?: { id: string; taskId: string; taskNum: number | string }[];
   sig?: string; dismissed?: { at: string; until?: string };
 }
 export type UnknownReply = { state: 'queued' | 'delivered' | 'failed' | 'expired'; reason: string; id: string; deliveredAt?: string } | null;
 // An item that the user dismissed on the Waiting page (server/dismiss.ts). until: a held hook card shows again then.
-export interface Dismissal { sig: string; kind: 'item' | 'task'; taskId: string; taskNum: number; title: string; question: string; label: string; at: string; until?: string }
+export interface Dismissal extends OnMachine { sig: string; kind: 'item' | 'task'; taskId: string; taskNum: number | string; title: string; question: string; label: string; at: string; until?: string }
 export interface PushRecord { id: string; at: string; taskId: string; branch: string; remote: string; remoteUrl: string; oldHead: string | null; newHead: string; state: string; result?: string; approvalId?: string }
 // questions about a task, answered by a separate read-only agent (server/ask.ts)
 export interface AskItem { q: string; a?: string; state: 'running' | 'done' | 'failed' | 'stopped'; steps: string[]; costUsd?: number; ms?: number; agent?: 'claude' | 'codex'; model: string; account: string; at: string }
@@ -309,7 +313,17 @@ export const currentTasks = () => snapshot.tasks;
 export function setViewing(ids: string[]) { viewingIds = ids; sendViewing(); }
 function sendViewing() { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'viewing', ids: viewingIds })); }
 
+// The version of the card of another machine that this request answers, as the page shows it
+function seenOf(path: string) {
+  const id = /~[^/?]+/.test(path) ? decodeURIComponent(path).split('/').find(x => x.includes('~')) : undefined;
+  if (!id) return undefined;
+  const a = approvals.find(x => x.machine && [x.id, x.payload?.permitId, x.payload?.pushId, x.payload?.message].includes(id)), i = pending.find(x => x.machine && x.id === id);
+  const own = (x: { id: string; machine?: { id: string } }) => x.id.slice(x.machine!.id.length + 1);
+  return a ? { card: own(a), version: a.seen } : i ? { item: own(i), version: i.seen } : undefined;
+}
 async function call<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+  const seen = method === 'POST' && body ? seenOf(path) : undefined;
+  if (seen) body = { ...body as object, seen };
   const r = await fetch(path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const ct = r.headers.get('content-type') || '';
   const data = ct.includes('json') ? await r.json() : await r.text();
@@ -400,6 +414,7 @@ export const api = {
   dismissCard: (id: string, origin?: DecisionOrigin) => call<Approval>('POST', `/api/approvals/${id}/dismiss`, { origin }),
   // "Ask task to refresh" on a stale merge card: the card closes in state stale, not denied (server/approvals.ts refresh)
   refreshCard: (id: string, origin?: DecisionOrigin) => call<Approval>('POST', `/api/approvals/${id}/refresh`, { origin }),
+  notifyCard: (id: string, enabled: boolean) => call<Approval>('POST', `/api/approvals/${id}/notify`, { enabled }),
   // reopen a card that you denied less than a minute ago (server/approvals.ts undo)
   undoCard: (id: string, origin?: DecisionOrigin) => call<Approval>('POST', `/api/approvals/${id}/undo`, { origin }),
   permits: () => call<Permit[]>('GET', '/api/permits'),

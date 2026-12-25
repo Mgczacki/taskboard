@@ -9,6 +9,8 @@ import type { PendingItem, PendingOption, PendingRisk, UnknownReply } from '../a
 import { api, fmtWait, loadConfirmRisk, RISK_SETTING, useStoreValue } from '../api';
 import { showInStack } from '../stack';
 import { DISMISS_TITLE, dismissItem, holdsHook, HOOK_TITLE } from '../dismiss';
+import { refOf } from '../address';
+import { OtherMachine } from './OtherMachine';
 import { AgentChip } from './ui';
 
 export const KIND_LABEL: Record<PendingItem['kind'], string> = {
@@ -28,9 +30,9 @@ const RISK_TEXT: Record<PendingRisk, string> = {
 };
 const minutes = (iso: string) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
 const replyMessage = (item: PendingItem, reply: NonNullable<UnknownReply>) => reply.state === 'queued'
-  ? `Queued for #${item.taskNum}. The task has not received it yet. ${reply.reason}`
-  : reply.state === 'delivered' ? `Delivered to #${item.taskNum}.`
-  : `Not delivered to #${item.taskNum}. ${reply.reason}`;
+  ? `Queued for ${refOf(item.taskNum)}. The task has not received it yet. ${reply.reason}`
+  : reply.state === 'delivered' ? `Delivered to ${refOf(item.taskNum)}.`
+  : `Not delivered to ${refOf(item.taskNum)}. ${reply.reason}`;
 const replyClass = (reply: NonNullable<UnknownReply>) => reply.state === 'delivered' ? 'ok' : reply.state === 'queued' ? 'info' : 'bad';
 
 export function UnknownReplyResult({ item }: { item: PendingItem }) {
@@ -47,7 +49,9 @@ export function UnknownReplyResult({ item }: { item: PendingItem }) {
 }
 
 type Toast = (s: string, action?: { label: string; fn: () => void }) => void;
-export function PendingCard({ item, compact, openTask, toast }: { item: PendingItem; compact?: boolean; openTask: (id: string) => void; toast: Toast }) {
+type CardProps = { item: PendingItem; compact?: boolean; openTask: (id: string) => void; toast: Toast };
+export const PendingCard = (p: CardProps) => <OtherMachine of={p.item}><Card {...p} /></OtherMachine>;
+function Card({ item, compact, openTask, toast }: CardProps) {
   const confirmRisk = useStoreValue(s => s.confirmRisk);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -77,14 +81,14 @@ export function PendingCard({ item, compact, openTask, toast }: { item: PendingI
     sending.current = true; setBusy(true); setError('');
     try {
       const r = await api.answerPending(item.id, { ...body, ...(group.length ? { group: group.map(g => g.id) } : {}) });
-      toast(`#${item.taskNum}: ${r.answer ? `answered "${r.answer.label}"` : 'answered'}. ${r.result || ''}`.trim());
+      toast(`${refOf(item.taskNum)}: ${r.answer ? `answered "${r.answer.label}"` : 'answered'}. ${r.result || ''}`.trim());
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       // the setting was turned on in another window: read it again and show the confirm step
       const o = item.options.find(x => x.key === body.option);
       if (o?.risk && !body.confirm && /confirm step/.test(message)) { void loadConfirmRisk(); setConfirm(o); setAck(false); }
       // the server removed the card: the toast shows why after the card is gone
-      else if (/^This card is out of date/.test(message)) { setError(message); toast(`#${item.taskNum}: ${message}`); }
+      else if (/^This card is out of date/.test(message)) { setError(message); toast(`${refOf(item.taskNum)}: ${message}`); }
       else setError(message);
     }
     finally { sending.current = false; setBusy(false); }
@@ -112,7 +116,7 @@ export function PendingCard({ item, compact, openTask, toast }: { item: PendingI
   return <div className={`pcard kind-${item.kind} ${item.state} ${compact ? 'compact' : ''}`} data-pending={item.id}>
     <div className="pc-h">
       <span className={`dot ${item.kind === 'unknown' ? 'review' : 'needs-you'}`} />
-      <button className="pc-num" onClick={() => openTask(item.taskId)} title="Open the task panel">#{item.taskNum}</button>
+      <button className="pc-num" onClick={() => openTask(item.taskId)} title="Open the task panel">{refOf(item.taskNum)}</button>
       <b className="pc-ti">{item.taskTitle}</b><AgentChip a={item.agent} /><span className="chip">{KIND_LABEL[item.kind]}</span>
       <span className="pc-sp" /><span className="pc-age">waiting {fmtWait(minutes(item.createdAt))}</span>
     </div>
@@ -151,11 +155,11 @@ export function PendingCard({ item, compact, openTask, toast }: { item: PendingI
       {item.text.mode !== 'deny' && <div className="pc-row"><span className="sub">Sends: {item.text.send}</span><span className="pc-sp" /><button className={`btn ${item.text.mode === 'answer' ? 'primary' : ''}`} disabled={locked || !text.trim()} onClick={() => void send({ text })}>{item.text.mode === 'change' ? 'Send changes' : 'Send answer'}</button></div>}
     </div>}
     {!compact && item.answerable && !!item.sameIn?.length && <div className="pc-group">
-      <div><b>The same prompt waits in {item.sameIn.length} other task{item.sameIn.length === 1 ? '' : 's'}:</b> {item.sameIn.map(s => <button key={s.id} className="btn ghost pc-link" onClick={() => openTask(s.taskId)}>#{s.taskNum}</button>)}</div>
-      <label className="opt"><input type="checkbox" checked={groupOn} disabled={locked} onChange={e => setGroupOn(e.target.checked)} /> Answer these tasks together with #{item.taskNum}</label>
+      <div><b>The same prompt waits in {item.sameIn.length} other task{item.sameIn.length === 1 ? '' : 's'}:</b> {item.sameIn.map(s => <button key={s.id} className="btn ghost pc-link" onClick={() => openTask(s.taskId)}>{refOf(s.taskNum)}</button>)}</div>
+      <label className="opt"><input type="checkbox" checked={groupOn} disabled={locked} onChange={e => setGroupOn(e.target.checked)} /> Answer these tasks together with {refOf(item.taskNum)}</label>
       {groupOn && <div className="pc-glist">
-        {item.sameIn.map(s => <label key={s.id} className="opt"><input type="checkbox" checked={groupIds.has(s.id)} disabled={locked} onChange={e => setGroupIds(g => { const n = new Set(g); if (e.target.checked) n.add(s.id); else n.delete(s.id); return n; })} /> #{s.taskNum}</label>)}
-        <span className="sub">Your click answers #{item.taskNum} and each checked task. Taskboard checks each task on its own and reports each result. Clear a task to answer it on its own card.</span>
+        {item.sameIn.map(s => <label key={s.id} className="opt"><input type="checkbox" checked={groupIds.has(s.id)} disabled={locked} onChange={e => setGroupIds(g => { const n = new Set(g); if (e.target.checked) n.add(s.id); else n.delete(s.id); return n; })} /> {refOf(s.taskNum)}</label>)}
+        <span className="sub">Your click answers {refOf(item.taskNum)} and each checked task. Taskboard checks each task on its own and reports each result. Clear a task to answer it on its own card.</span>
         <button className="btn ghost" onClick={() => setGroupOn(false)}>Split into single answers</button>
       </div>}
     </div>}
@@ -171,11 +175,11 @@ export function PendingCard({ item, compact, openTask, toast }: { item: PendingI
       <div className="modal pc-confirm" role="dialog" aria-modal="true">
         <header><h2>⚠ {RISK_LABEL[confirm.risk!]}</h2><button className="btn ghost icon" onClick={() => setConfirm(null)}>✕</button></header>
         <div className="body">
-          <p><b>#{item.taskNum} · {confirm.label}</b></p>
+          <p><b>{refOf(item.taskNum)} · {confirm.label}</b></p>
           <p>{RISK_TEXT[confirm.risk!]}</p>
           {d.command && <pre className="pc-cmd">{d.command}</pre>}
-          <p className="sub">Taskboard sends: <code>{confirm.send}</code>{count > 1 ? ` to ${count} tasks: ${[item.taskNum, ...group.map(g => g.taskNum)].map(n => '#' + n).join(', ')}` : ''}</p>
-          <label className="opt"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} /> I read the warning. I want this option for {[item.taskNum, ...group.map(g => g.taskNum)].map(n => '#' + n).join(', ')}.</label>
+          <p className="sub">Taskboard sends: <code>{confirm.send}</code>{count > 1 ? ` to ${count} tasks: ${[item.taskNum, ...group.map(g => g.taskNum)].map(refOf).join(', ')}` : ''}</p>
+          <label className="opt"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} /> I read the warning. I want this option for {[item.taskNum, ...group.map(g => g.taskNum)].map(refOf).join(', ')}.</label>
         </div>
         <footer>{safe && <button className="btn" onClick={() => { setConfirm(null); choose(safe); }}>Choose "{safe.label}" instead</button>}<span style={{ flex: 1 }} /><button className="btn" onClick={() => setConfirm(null)}>Cancel</button><button className="btn primary" disabled={!ack || busy} onClick={() => { const o = confirm; setConfirm(null); void send({ option: o.key, confirm: true }); }}>Confirm</button></footer>
       </div>

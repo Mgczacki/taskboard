@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import { OtherMachine } from './OtherMachine';
 import { api, type DecisionOrigin, type Permit } from '../api';
 import type { CardGuard } from '../clickGuard';
 import { permitHeadline, stepWord } from '../permitText';
+import { refOf } from '../address';
 import { PermitSettings } from './PermitSettings';
 
 // guard: the click rules of the approval card that shows this permit (clickGuard.ts). newCard: true while Deny needs a second click.
@@ -23,7 +25,7 @@ export function PermitDetails({ id, decision = false, openTask, guard, newCard }
   if (!permit) return <div className="approval">{error || 'Loading permit…'}</div>;
   const head = permitHeadline(permit);
   return <div className={`approval permit-${permit.state}`}>
-    <div className="ap-h"><span className={`dot ${permit.state === 'pending' ? 'needs-you' : permit.state === 'succeeded' ? 'unread' : 'stopped'}`} /><b>Task #{permit.taskNum} · {head.state}</b><span className="sub">Permit {permit.id.slice(0, 8)}</span></div>
+    <div className="ap-h"><span className={`dot ${permit.state === 'pending' ? 'needs-you' : permit.state === 'succeeded' ? 'unread' : 'stopped'}`} /><b>Task {refOf(permit.taskNum)} · {head.state}</b><span className="sub">Permit {permit.id.split('~').pop()!.slice(0, 8)}</span></div>
     <p>{permit.reason}</p>
     {permit.statedRisk && <p>Risk: {permit.statedRisk}</p>}
     {permit.stepHash && <div className="sub">Approved steps SHA-256: {permit.stepHash}</div>}
@@ -48,5 +50,5 @@ export function PermitsPage({ openTask }: { openTask: (id: string) => void }) {
     const load = () => api.permits().then(setItems).catch(e => setError(String(e.message || e)));
     void load(); const timer = setInterval(load, 3000); return () => clearInterval(timer);
   }, []);
-  return <div className="acc-page"><div className="acc-head"><div><h2>Permits</h2><p>Past requests and step results on this machine.</p></div></div>{error && <div className="banner">{error}</div>}{items.length ? items.map(p => <PermitDetails key={p.id} id={p.id} decision={p.state === 'pending'} openTask={openTask} />) : <p className="sub">No permit requests yet.</p>}</div>;
+  return <div className="acc-page"><div className="acc-head"><div><h2>Permits</h2><p>Past requests and step results on this machine and on paired machines.</p></div></div>{error && <div className="banner">{error}</div>}{items.length ? items.map(p => <OtherMachine key={p.id} of={p}><PermitDetails id={p.id} decision={p.state === 'pending'} openTask={openTask} /></OtherMachine>) : <p className="sub">No permit requests yet.</p>}</div>;
 }

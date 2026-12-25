@@ -31,8 +31,8 @@ export function openDoc(d: { path: string; name: string; kind: string }, locatio
   else if (d.kind === 'md') readMarkdown(d.path, d.name, location);
   else window.open(fileUrl(d.path), '_blank');
 }
-export const documentWindowUrl = (path: string, name = path.split('/').pop() || 'HTML document') =>
-  `/?${new URLSearchParams({ document: fileUrl(path), title: name })}`;
+export const documentWindowUrl = (path: string, name = path.split('/').pop() || 'HTML document', machine = currentMachine) =>
+  `/?${new URLSearchParams({ document: fileUrl(path, machine), title: name })}`;
 // HTML and Markdown open in the document window (DocumentWindow.tsx), which has the comment and BTW controls.
 export const inDocumentWindow = (path: string) => /\.(html?|md|markdown)$/i.test(path);
 export const openInBrowser = (path: string, name?: string) => window.open(inDocumentWindow(path) ? documentWindowUrl(path, name) : fileUrl(path), '_blank');

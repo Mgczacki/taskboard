@@ -33,6 +33,7 @@ import * as load from './load.ts';
 import * as external from './external.ts';
 import * as machines from './machines.ts';
 import * as peer from './peer.ts';
+import * as peerCards from './peer-cards.ts';
 import * as peerFiles from './peer-files.ts';
 import * as peerPages from './peer-pages.ts';
 import * as controllerLink from './controller-link.ts';
@@ -263,6 +264,11 @@ app.use('/api/transfer/stage', express.json({ limit: '40mb' }));
 app.use('/api/peer/file', express.json({ limit: '40mb' })); // a file of at most 25 MB in base64 (peer-mail.ts)
 app.use('/api/browser-signins/import', express.json({ limit: '50mb' })); // at most 5000 cookies (browser-signins.ts)
 app.use(express.json({ limit: '2mb' }));
+// An answer from the dashboard of a paired machine becomes a request of this dashboard (peer-cards.ts).
+app.use(peerCards.receive({
+  cards: () => ({ approvals: approvals.all(), items: pending.list(), answered: pending.answeredList(), dismissed: dismiss.all() }),
+  card: id => approvals.get(id), item: id => pending.get(id),
+}));
 
 // Resolve task identity before any route reads x-tb-actor. The caller's header is never trusted.
 app.use((req, res, next) => {
@@ -384,6 +390,8 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+// A card of another machine: its id is like "studio~30448ee6" (peer-cards.ts).
+app.use(peerCards.forward);
 // An explicit peer selection must never fall through to a local handler.
 app.use('/api', (req, res, next) => {
   if (!req.query.machine || req.query.machine === 'local') return next();
@@ -454,14 +462,18 @@ async function guarded(req: express.Request, res: express.Response, summary: str
   res.status(202).json({ approval: a });
 }
 let a2aNotes: ReturnType<typeof mountA2ANotes> | undefined;
-app.get('/api/approvals', (req, res) => res.json(approvals.all().map(a => human(req) ? a : agentCard(a))));
+// The cards that the dashboard shows: the cards of this machine, then the cards of the paired machines. An agent gets no text of an incoming message.
+const cardList = (user: boolean): approvals.Approval[] => [...approvals.all(), ...peerCards.approvals()].map(a => user ? a : agentCard(a));
+const pendingMessage = () => JSON.stringify({ type: 'pending', items: [...pending.list(), ...peerCards.items()], answered: [...pending.answeredList(), ...peerCards.answered()] });
+const dismissedList = () => [...dismiss.all(), ...peerCards.dismissed()];
+app.get('/api/approvals', (req, res) => res.json(cardList(human(req))));
 // ---------- the Waiting page: questions and dialogs that agents wait on (pending.ts) ----------
 app.get('/api/pending', (req, res) => {
   const actor = req.get('x-tb-actor');
   if (actor && actor !== 'controller') return res.status(403).json({ error: 'Only the user and the controller read the Waiting list.' });
   // messages: the A2A Notes cards that wait on the user (server/a2anotes/cards.ts list), without message text
   // dismissed: every item that the user dismissed (dismiss.ts), also task rows with no card
-  res.json({ items: pending.list(), answered: pending.answeredList(), messages: a2aNotes?.cards.list() ?? [], dismissed: dismiss.all() });
+  res.json({ items: [...pending.list(), ...peerCards.items()], answered: [...pending.answeredList(), ...peerCards.answered()], messages: a2aNotes?.cards.list() ?? [], dismissed: dismissedList() });
 });
 app.post('/api/pending/:id/answer', async (req, res) => {
   const actor = req.get('x-tb-actor') || '';
@@ -492,7 +504,7 @@ mountPendingScreenRoutes(app, {
 });
 // ---------- dismissed items of the Waiting page (dismiss.ts) ----------
 // Only the user dismisses, on the dashboard. The controller reads the dismissed field in tb pending and has no command.
-app.get('/api/dismissed', (_req, res) => res.json({ entries: dismiss.all() }));
+app.get('/api/dismissed', (_req, res) => res.json({ entries: dismissedList() }));
 app.post('/api/dismiss', (req, res) => {
   if (!req.get('origin') || req.get('x-tb-actor')) return res.status(403).json({ error: 'Only the user dismisses an item, on the dashboard.' });
   if (req.body.item) {
@@ -820,7 +832,7 @@ app.get('/api/controller/guide/:topic', (req, res) => {
 app.get('/api/controller/approvals', (req, res) => {
   const actor = req.get('x-tb-actor');
   if (actor && !isController(req)) return res.status(403).json({ error: 'Only the user and the controller list the approval cards.' });
-  res.json({ cards: approvals.open().map(a => { const k = controllerApprove.kindOf(a); return cardView({ a, ...('kind' in k ? { kind: k.kind } : { userOnly: k.userOnly }) }); }), settings: machine.get().controllerApprovals });
+  res.json({ cards: [...approvals.open().map(a => { const k = controllerApprove.kindOf(a); return cardView({ a, ...('kind' in k ? { kind: k.kind } : { userOnly: k.userOnly }) }); }), ...peerCards.controllerCards()], settings: machine.get().controllerApprovals });
 });
 app.post('/api/approvals/:id/controller-approve', async (req, res) => {
   if (!isController(req)) return res.status(403).json({ error: 'Only the controller approves a card for the user, with tb approve. A task can never approve a card.' });
@@ -1052,10 +1064,11 @@ app.get('/api/refusals', (req, res) => {
   const entries = refusalLog.read(Date.now() - days * 86400_000).filter(e => !actor || actor === 'controller' || e.task === actor);
   res.json({ days, summary: refusalLog.summary(entries), entries: entries.slice(-500) });
 });
-app.get('/api/permits', (req, res) => {
+app.get('/api/permits', async (req, res) => {
   if (!req.get('referer')?.startsWith(URL_BASE + '/') && !tokenOk(req)) return res.status(403).end();
   const actor = req.get('x-tb-actor');
-  res.json(permits.all().filter(p => !actor || actor === 'controller' || p.taskId === actor));
+  const others = human(req) && !peerCards.fromPeer(req) ? await peerCards.lists('/api/permits') : [];
+  res.json([...permits.all().filter(p => !actor || actor === 'controller' || p.taskId === actor), ...others].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
 });
 app.get('/api/permits/:id', (req, res) => {
   if (!req.get('referer')?.startsWith(URL_BASE + '/') && !tokenOk(req)) return res.status(403).end();
@@ -2248,7 +2261,7 @@ app.post('/api/tasks/:id/restart', async (req, res) => {
   const after = store.get(t.id)!;
   after.restartFailed ? fail(res, `Restart failed: ${after.restartFailed}`) : res.json(view(after));
 });
-mountReview(app);
+mountReview(app, async (req, path) => human(req) && !peerCards.fromPeer(req) ? peerCards.lists(path) : []);
 mountDocumentContext(app, fromDashboard);
 // Messages between people and their agents, through A2A Notes (github.com/Mgczacki/a2a-notes) and its MCP server.
 // A file from it (a comment from an approval card, a routed message, a notice for the controller) goes into the task's
@@ -3138,9 +3151,9 @@ function onSocket(ws: import('ws').WebSocket, url: URL) {
       sendEvent(ws, JSON.stringify({ type: 'tasks', tasks: [...store.all().map(t => listView(view(t))), ...machines.remoteTasks()] }), true);
       sendEvent(ws, JSON.stringify({ type: 'groups', groups: groupViews() }), true);
       sendEvent(ws, JSON.stringify({ type: 'canvasOrder', orders: canvasOrder.all() }), true);
-      sendEvent(ws, JSON.stringify({ type: 'approvals', approvals: approvals.all().map(a => dashboardEventClients.has(ws) ? a : agentCard(a)) }), true);
-      sendEvent(ws, JSON.stringify({ type: 'pending', items: pending.list(), answered: pending.answeredList() }), true);
-      sendEvent(ws, JSON.stringify({ type: 'dismissed', entries: dismiss.all() }), true);
+      sendEvent(ws, JSON.stringify({ type: 'approvals', approvals: cardList(dashboardEventClients.has(ws)) }), true);
+      sendEvent(ws, pendingMessage(), true);
+      sendEvent(ws, JSON.stringify({ type: 'dismissed', entries: dismissedList() }), true);
       sendEvent(ws, JSON.stringify({ type: 'runtime', counts: runtime.runtimeCounts() }), true);
       const opened = new Set<string>();
       ws.on('message', m => {
@@ -3230,9 +3243,17 @@ approvals.onApprovalsChange(() => {
     managerEvents.record(card.actor, 'card requested', `${card.action} ${card.id}: ${card.summary}`);
   }
   settleCardStatus();
-  const msg = JSON.stringify({ type: 'approvals', approvals: approvals.all() });
-  const privateMsg = JSON.stringify({ type: 'approvals', approvals: approvals.all().map(agentCard) });
+  sendCards();
+});
+function sendCards() {
+  const msg = JSON.stringify({ type: 'approvals', approvals: cardList(true) });
+  const privateMsg = JSON.stringify({ type: 'approvals', approvals: cardList(false) });
   for (const c of eventClients) sendEvent(c, dashboardEventClients.has(c) ? msg : privateMsg);
+}
+peerCards.start(() => {
+  sendCards();
+  const lists = [pendingMessage(), JSON.stringify({ type: 'dismissed', entries: dismissedList() })];
+  for (const c of eventClients) lists.forEach(m => sendEvent(c, m));
 });
 approvals.onDecision(card => {
   // A dismissed refused-command card holds no decision: the task is not told (server/approvals.ts dismiss).
@@ -3280,12 +3301,12 @@ approvals.onReopen(card => {
 dismiss.load(TB_DIR);
 // a dismiss changes the dismissed field of the question cards: send both lists
 dismiss.onDismissChange(() => {
-  const msg = JSON.stringify({ type: 'dismissed', entries: dismiss.all() });
-  const items = JSON.stringify({ type: 'pending', items: pending.list(), answered: pending.answeredList() });
+  const msg = JSON.stringify({ type: 'dismissed', entries: dismissedList() });
+  const items = pendingMessage();
   for (const c of eventClients) { sendEvent(c, msg); sendEvent(c, items); }
 });
 pending.onPendingChange(() => {
-  const msg = JSON.stringify({ type: 'pending', items: pending.list(), answered: pending.answeredList() });
+  const msg = pendingMessage();
   for (const c of eventClients) sendEvent(c, msg);
 });
 accounts.onAccountsChange(() => { for (const c of eventClients) sendEvent(c, JSON.stringify({ type: 'accounts' })); });
