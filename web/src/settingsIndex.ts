@@ -17,7 +17,7 @@ export const SECTIONS: SectionDef[] = [
     { id: 'tasks', title: 'Managing tasks', settings: [
       { id: 'controllerManagesTasks', label: 'The controller may create and manage tasks without asking', words: 'tb new send park archive resume approval' },
       { id: 'agentsManageTasks', label: 'Other agents may start, type into, set aside and archive tasks without asking', words: 'tb approval' },
-      { id: 'allTaskCommunication', label: 'Tasks may send messages and outbox files to any other task without a card', words: 'cross group manager tb send tb doc send tb doc read named outbox file' },
+      { id: 'allTaskCommunication', label: 'Tasks may send messages and outbox files to any other task, and controllers may send messages to controllers of paired machines, without a card', words: 'cross group manager tb send tb doc send tb doc read named outbox file controller note paired machine' },
     ] },
     { id: 'controllerLinks', title: 'Controllers of other machines', settings: [
       { id: 'controllerNotes', label: 'Controllers of paired machines may send notes to each other without a card', words: 'tb send controller note relay machine message' },
