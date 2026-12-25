@@ -224,8 +224,7 @@ export function mount(app: express.Express, fail: Fail) {
   signinRoute('/api/browser-signins/send', async req => {
     const m = machines.get(String(req.body?.machine || ''));
     if (!m) throw new Error('Choose a linked machine.');
-    const url = new URL(m.url);
-    if (url.protocol !== 'https:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw new Error(`${m.name} has no HTTPS address. Sign-ins go only over HTTPS or to a machine on this computer.`);
+    if (!machines.secure(m)) throw new Error(`${m.name} has no HTTPS address. Sign-ins go only over HTTPS, the Tailscale link or to a machine on this computer.`);
     const cookies = await signins.exportSites(Array.isArray(req.body?.sites) ? req.body.sites.map(String) : []);
     const path = '/api/browser-signins/import';
     const r = transfer.signedRequest(path, { cookies });

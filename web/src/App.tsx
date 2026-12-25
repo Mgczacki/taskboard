@@ -128,7 +128,9 @@ export function App() {
     read(); const timer = setInterval(read, 60000); return () => clearInterval(timer);
   }, [connected]);
   // the controller agent is reached with ⌃⌥K and the sidebar; it is not one of the tasks on the board
-  const controller = allTasks.find(t => t.role === 'controller');
+  const controller = allTasks.find(t => t.role === 'controller' && !t.machine);
+  // the controllers of the paired machines open in the same panel as every task
+  const peerControllers = allTasks.filter(t => t.role === 'controller' && t.machine);
   const tasks = useMemo(() => allTasks.filter(t => t.role !== 'controller'), [allTasks]);
   // the machine filter (groupFilter.ts). visibleTasks: the tasks for the List, Board and Graph pages and the sidebar. Waiting,
   // "Needs you" and triage use all tasks, so a task of a hidden machine that waits for the user still shows.
@@ -317,6 +319,7 @@ export function App() {
         <div className="brand" title={machineName ? `Taskboard on ${machineName}` : undefined}><Logo />Taskboard<small>{connected ? (machineName || 'v0.2') : 'offline'}</small></div>
         <button className="newtask" onClick={() => setNewOpen(true)} title={`New task: ${keysText('newTask')}`}>＋ New task {keyLabel('newTask') && <kbd>{keyLabel('newTask')}</kbd>}</button>
         <div className="rail-item ctl-item" onClick={openController} title={`The controller agent manages the other agents. Shortcut: ${keysText('controller')}`}>{controller ? <Dot s={controller.status} /> : <span className="dot idle" />}<span className="t"><b>Controller</b>{controller ? <span className="sub"> · {AGENT_NAME[controller.agent]}</span> : ' · start'}</span>{controller?.remoteUrl && <a className="rc-link" href={controller.remoteUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} title="Remote Control is on: open the controller on claude.ai or the Claude mobile app">📱</a>}{keyLabel('controller') && <kbd>{keyLabel('controller')}</kbd>}</div>
+        {peerControllers.map(t => <div key={t.id} className="rail-item ctl-item" onClick={() => setOpenId(openId === t.id ? null : t.id)} title={`The controller of ${t.machine!.name}`}><Dot s={t.status} /><span className="t"><b>Controller</b><span className="sub"> · {t.machine!.name}</span></span></div>)}
         <button className="importbtn" onClick={() => setImportOpen(true)} title="Bring in Claude Code, Codex and Antigravity sessions you started outside Taskboard">⇪ Import sessions</button>
         <nav className="nav">
           {(['list', 'board', 'graph', 'canvas', 'waiting', 'inbox', 'permits', 'accounts', 'stats', 'settings'] as Page[]).map(p => <a key={p} href={p === 'canvas' ? `#canvas:${encodeURIComponent(view)}` : `#${p}`} className={page === p ? 'on' : ''} onClick={() => go(p)}>{p[0].toUpperCase() + p.slice(1)}{p === 'list' && <span className="n">{visibleTasks.filter(t => t.status !== 'archived').length}</span>}{p === 'waiting' && waitingCount > 0 && <span className="n needs" title={itemsText(waitingCount)}>{waitingCount}</span>}{p === 'inbox' && reviewCount > 0 && <span className="n" style={{ color: 'var(--st-review)' }}>{reviewCount}</span>}</a>)}
@@ -443,7 +446,7 @@ function AddMachine({ close }: { close: () => void }) {
         <header><h2>Add a machine</h2><button className="btn ghost icon" onClick={close}>✕</button></header>
         <div className="body">
           <div className="help" style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-            On the other machine: install Taskboard (<code>git clone … ~/taskboard && pnpm install && pnpm build && pnpm start</code>), then open its Settings → Machines and click <b>Publish for paired machines</b>. Its address is shown there (for example <code>https://studio.your-tailnet.ts.net</code>) and its token is in <code>~/.taskboard/token</code> on that machine. The machine sets its own name on its Settings page.
+            With Tailscale on both machines, use Settings → Machine link instead: it pairs them with a code. This form is for a machine without the link. On the other machine: install Taskboard (<code>git clone … ~/taskboard && pnpm install && pnpm build && pnpm start</code>), then publish it on your Tailscale network only with <code>tailscale serve --bg 4317</code>. Its address is shown by <code>tailscale serve status</code> (for example <code>https://studio.your-tailnet.ts.net</code>) and its token is in <code>~/.taskboard/token</code> on that machine. The machine sets its own name on its Settings page.
           </div>
           <div className="field"><label>Address</label><input type="text" autoFocus value={url} onChange={e => setUrl(e.target.value)} placeholder="https://studio.your-tailnet.ts.net" /></div>
           <div className="field"><label>Token</label><input type="text" value={token} onChange={e => setToken(e.target.value)} placeholder="contents of ~/.taskboard/token on that machine" /></div>

@@ -81,10 +81,11 @@ export const SECTIONS: SectionDef[] = [
       { id: 'phoneDevices', label: 'Paired phones', words: 'revoke device push notifications forget' },
     ] },
   ] },
-  { id: 'machines', title: 'Machines', help: 'Connect this Taskboard with Taskboard on your other machines through Tailscale.', groups: [
-    { id: 'machines', settings: [
-      { id: 'tailnetPublish', label: 'Publish this machine on my tailnet', words: 'tailscale serve https address pair machine' },
-      { id: 'machineLinks', label: 'Connection to each paired machine', words: 'tailscale online offline token pair again reach' },
+  { id: 'link', title: 'Machine link', help: 'Link the Taskboards of your machines through Tailscale, with a pairing code.', groups: [
+    { id: 'link', settings: [
+      { id: 'linkOn', label: 'Link machines over Tailscale', words: 'tailscale tailnet machine computer mac linux pair peer port 4318 network remote' },
+      { id: 'linkPair', label: 'Pair a machine', words: 'pair code machine add link' },
+      { id: 'linkMachines', label: 'Linked machines', words: 'remove unlink machine online offline' },
       { id: 'machinePages', label: 'Pages of other machines that are open here', words: 'localhost 127.0.0.1 port web page tunnel proxy close' },
     ] },
   ] },
@@ -126,6 +127,7 @@ export const SECTIONS: SectionDef[] = [
       { id: 'chromePath', label: 'Chrome program', words: 'path binary chromium executable' },
       { id: 'browserIdleStop', label: 'Stop an unused task browser after', words: 'idle memory minutes timeout close' },
       { id: 'browserSharp', label: 'Picture of the Browser tab', words: 'sharp blurry pixel ratio density scale resolution hidpi retina' },
+      { id: 'browserBackground', label: 'Use a normal Chrome in the Browser tab (macOS)', words: 'headless hidden background captcha cloudflare google sign-in login refused bot dock' },
       { id: 'browserAutoSwitch', label: 'Switch to new tabs and popups automatically', words: 'popup window open login oauth tab focus follow agent new tab' },
     ] },
     { id: 'template', title: 'Template profile', settings: [

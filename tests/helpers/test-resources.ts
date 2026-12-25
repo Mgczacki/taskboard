@@ -78,6 +78,7 @@ export class TestResources {
     const absolute = resolve(root);
     if (!absolute.startsWith(realpathSync(tmpdir()) + '/tb-')) throw new Error(`Unsafe test browser root: ${root}`);
     this.browserRoots.add(absolute);
+    process.env.TASKBOARD_BROWSER_HEADLESS = '1'; // no hidden Chrome with a Dock icon for each test
     process.env.TEST_BROWSER_CHILDREN_FILE = join(absolute, 'browser-children.jsonl');
   }
 

@@ -759,9 +759,9 @@ switch (cmd) {
     const t = await task(args[1]); const r = await call('POST', `/api/tasks/${t.id}/send`, { text, priority });
     if (r?.approved || r?.approval) break;
     // delivered: typed and Enter pressed. queued: not delivered yet, the reason says why (failed exits in call)
-    const rule = r?.allowedBy ? ` No card: the user's allow always rule ${r.allowedBy} covers messages from this task to #${t.num}.` : r?.allTaskCommunication ? ' No card: the all-task communication setting covers this message.' : r?.managerRule ? ` No card: the group manager rule of ${r.managerRule} covers messages from this task to its manager #${t.num}.` : '';
-    if (r?.state === 'queued') console.log(`Queued for #${t.num}, not delivered yet: ${r.reason} ${r.next || 'Taskboard types it when the input box is empty.'} The dashboard shows it on the task.${rule}`);
-    else console.log(`Delivered to #${t.num}: typed into its input box, and Enter was pressed.${r?.warning ? ` ${r.warning}` : ''}${rule}`);
+    const rule = r?.allowedBy ? ` No card: the user's allow always rule ${r.allowedBy} covers messages from this task to ${address(t)}.` : r?.allTaskCommunication ? ' No card: the all-task communication setting covers this message.' : r?.managerRule ? ` No card: the group manager rule of ${r.managerRule} covers messages from this task to its manager ${address(t)}.` : '';
+    if (r?.state === 'queued') console.log(`Queued for ${address(t)}, not delivered yet: ${r.reason} ${r.next || 'Taskboard types it when the input box is empty.'} The dashboard shows it on the task.${rule}`);
+    else console.log(`Delivered to ${address(t)}: typed into its input box, and Enter was pressed.${r?.warning ? ` ${r.warning}` : ''}${rule}`);
     break;
   }
   case 'relay': {
@@ -912,10 +912,11 @@ switch (cmd) {
     const from = await task(fromRef), to = await task(dst);
     const r = await call('POST', '/api/docs/send', { from: from.id, name, to: to.id });
     if (r?.approved || r?.approval) break;
-    if (r.allowedBy) console.log(`No card: the user's allow always rule ${r.allowedBy} covers documents from this task to #${to.num}.`);
+    if (r.allowedBy) console.log(`No card: the user's allow always rule ${r.allowedBy} covers documents from this task to ${address(to)}.`);
     if (r.allTaskCommunication) console.log('No card: the all-task communication setting covers this document.');
-    if (r.managerRule) console.log(`No card: the group manager rule of ${r.managerRule} covers documents from this task to its manager #${to.num}.`);
-    if (r.delivery === 'delivered') console.log(`Copied to ${r.path}. Delivered: ${address(to)} was told about the file.`);
+    if (r.managerRule) console.log(`No card: the group manager rule of ${r.managerRule} covers documents from this task to its manager ${address(to)}.`);
+    if (r.waits) console.log(`Not sent yet to ${address(to)}: ${r.reason} You get a file in your inbox when it is sent. Do not send it again.`);
+    else if (r.delivery === 'delivered') console.log(`Copied to ${r.path}. Delivered: ${address(to)} was told about the file.`);
     else if (r.delivery === 'queued') console.log(`Copied to ${r.path}. Queued: ${address(to)} was not told yet. ${r.reason} Taskboard keeps trying until it knows.`);
     else { console.error(`tb: copied to ${r.path}, but ${address(to)} was not told. Failed: ${r.reason}`); process.exit(1); }
     break;
@@ -924,7 +925,7 @@ switch (cmd) {
     if (rest[0] !== 'wait') { console.log(HELP); break; }
     const id = process.env.TASK_ID; if (!id) { console.error('tb inbox wait: TASK_ID is not set (run it inside a Taskboard task)'); process.exit(1); }
     const timeout = Number(flag('--timeout', '3600')) * 1000, start = Date.now();
-    const sender = f => !f ? 'unknown sender' : f.task === 'you' ? 'the user' : f.task === '__review' ? 'the user Inbox (the user\'s comments)' : f.num ? `task #${f.num} "${f.title}"` : `task ${f.task}`;
+    const sender = f => !f ? 'unknown sender' : f.task === 'you' ? 'the user' : f.task === '__review' ? 'the user Inbox (the user\'s comments)' : f.num ? `task ${f.ref || `#${f.num}`} "${f.title}"` : `task ${f.task}`;
     for (;;) {
       const { files } = await call('POST', `/api/tasks/${id}/inbox/take`);
       if (files.length) { console.log(files.map(f => `${f.path}  (from ${sender(f.from)})`).join('\n')); break; }

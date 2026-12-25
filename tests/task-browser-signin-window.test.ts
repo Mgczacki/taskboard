@@ -119,6 +119,8 @@ test('Firebase sign-in opens the app and copies browser site data after the wind
   const app = 'https://stage-api.sekai.chat/sekai-agent-ts/agent-eval/';
   const state = await signins.signinWindow('w2', app, true);
   assert.equal(state.profile, true);
+  // the stand-in writes its arguments after the start returns
+  await waitFor(() => existsSync(join(root, 'window-args')) && readFileSync(join(root, 'window-args'), 'utf8').trim().endsWith(app), { description: 'the arguments of the window', timeoutMs: 10000 });
   assert.equal(readFileSync(join(root, 'window-args'), 'utf8').trim().split(' ').at(-1), app);
   await waitFor(() => browser.readMeta('w2').signinWindow?.state === 'done', { timeoutMs: 120000 });
   const port = browser.readMeta('w2').port!;
@@ -144,6 +146,7 @@ test('after the sign-in window closes, the task browser that asked gets the cook
   assert.equal(r.state, 'open');
   assert.ok(browser.templateWindowOpen());
   assert.equal((await browser.status('w1')).signinWindow?.state, 'open');
+  await waitFor(() => readFileSync(join(root, 'window-args'), 'utf8').trim().endsWith('https://site-a.localhost/login'), { description: 'the arguments of the window', timeoutMs: 10000 });
   assert.equal(readFileSync(join(root, 'window-args'), 'utf8').trim(), `--user-data-dir=${browser.profileDir('template')} --no-first-run --no-default-browser-check --mute-audio https://site-a.localhost/login`);
   assert.equal((await browser.status('template')).soundState, 'muted', 'the sign-in window is muted by its start flag');
   await waitFor(() => browser.readMeta('w1').signinWindow?.state === 'done', { description: 'the copy after the window closed', timeoutMs: 120000 });

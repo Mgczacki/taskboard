@@ -227,7 +227,7 @@ function typedTexts(taskId: string | undefined): string[] {
 // the screen with its colors (tmux capture-pane -e): type-command.ts boxState tells a draft from a dim hint by them
 const realIO: DeliverIO = {
   tmux: tmux.tmux, capture: s => tmux.captureStyled(s), paste: (s, text) => tmux.paste(s, text, false), wait,
-  size: readSize, resize: async (s, cols, rows) => { await tmux.tmux('resize-window', '-t', '=' + s + ':', '-x', String(cols), '-y', String(rows)); },
+  size: readSize, resize: (s, cols, rows) => tmux.resizeWindow(s, cols, rows),
   lastKeyAt: terminalInput.lastKeyAt, hold: terminalInput.hold, saveDraft, now: Date.now,
   editor: async (t, op, file) => !!t.id && agyEditor.swap(store.taskDir(t.id), t.session, op, file, { tmux: tmux.tmux, wait, now: Date.now }),
   draftFile, typedTexts, marks: fileMarks,
@@ -286,7 +286,21 @@ export function paneView(text: string, now = Date.now()): PaneView {
   const selecting = client && !scrolled && selection === '1' && recent;
   return { copy, reading: scrolled || selecting, selection: selecting };
 }
-const readView = async (io: Pick<DeliverIO, 'tmux' | 'now'>, session: string) => paneView(await io.tmux('display-message', '-p', '-t', '=' + session + ':', PANE_VIEW), io.now());
+// Task 577: the #198 wait of 2026-12-22 left no record of the tmux values, so its cause could only be inferred. Now the
+// server log gets the values and the attached clients (with their sizes) when a message waits for a view, at most once
+// in VIEW_LOG_MS for each session.
+const VIEW_LOG_MS = 10 * 60_000;
+const viewLogged = new Map<string, number>();
+const readView = async (io: Pick<DeliverIO, 'tmux' | 'now'>, session: string) => {
+  const text = await io.tmux('display-message', '-p', '-t', '=' + session + ':', PANE_VIEW);
+  const view = paneView(text, io.now());
+  if (view.reading && io.now() - (viewLogged.get(session) ?? -Infinity) >= VIEW_LOG_MS) {
+    viewLogged.set(session, io.now());
+    const clients = await io.tmux('list-clients', '-t', '=' + session, '-F', '#{client_tty} #{client_width}x#{client_height} activity #{client_activity}').catch(() => '');
+    console.log(`${new Date(io.now()).toISOString()} ${session}: a message waits for the terminal view. ${PANE_VIEW} = ${text.trim()}; clients: ${clients.trim().split('\n').filter(Boolean).join(', ') || 'none'}`);
+  }
+  return view;
+};
 export const readingReason = (num: number, view?: PaneView) => view?.selection
   ? `A person selected text in the terminal of #${num}. Taskboard sends no key until the selection ends ("Back to live" or a click), or until ${SELECTION_IDLE_MS / 1000} s pass with no key or click in the terminal.`
   : `A person reads older output in the terminal of #${num} (scrolled back). Taskboard sends no key until the view is back at the newest output ("Back to live").`;

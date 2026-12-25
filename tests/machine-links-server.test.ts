@@ -1,8 +1,9 @@
 // Two real Taskboard servers, "alpha-laptop" and "beta-studio", paired with each other: files, local pages, controller
-// messages, short group names and the refusal of requests without a token.
+// messages, short group names and the refusal of requests without a token. The same checks run over the machine link
+// (machine-link.ts, with a fake `tailscale` program) and with an address and a token.
 import assert from 'node:assert/strict';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { createServer } from 'node:net';
@@ -23,7 +24,7 @@ async function until<T>(read: () => Promise<T | undefined | false>, what: string
 }
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
-test('files, pages and controller messages between two machines', { timeout: 150000 }, async t => {
+for (const linked of [true, false]) test(`files, pages and controller messages between two machines ${linked ? 'over the machine link' : 'with an address and a token'}`, { timeout: 150000 }, async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tb-links-')));
   const names = { alpha: 'Alpha-Laptop', beta: 'Beta-Studio' };
   type Name = keyof typeof names;
@@ -36,18 +37,17 @@ test('files, pages and controller messages between two machines', { timeout: 150
   const children: ChildProcess[] = [], output = { alpha: '', beta: '' };
   const transcript = (n: Name) => join(root, n, 'controller.jsonl');
   const taskFile = (n: Name, id: string, ...rest: string[]) => join(root, n, 'vault', 'tasks', id, ...rest);
+  // the link: each server listens on 127.0.0.1 as its Tailscale address, with its own link port
+  const linkPorts = { alpha: await freePort(), beta: await freePort() }, key = randomBytes(32).toString('hex');
   const fake = join(root, 'tailscale');
-  writeFileSync(fake, `#!/bin/sh
-echo "$@" >> ${join(root, 'tailscale.log')}
-case "$1 $2" in
-  "status --json") echo '{"BackendState":"Running","Self":{"DNSName":"alpha.example.ts.net."}}';;
-  "serve status") if [ -e ${join(root, 'served')} ]; then echo '{"Web":{"alpha.example.ts.net:8843":{"Handlers":{"/":{"Proxy":"${url.alpha}"}}}}}'; else echo '{}'; fi;;
-  "serve --bg") touch ${join(root, 'served')};;
-esac
+  writeFileSync(fake, `#!/usr/bin/env node
+const d = JSON.parse(require('fs').readFileSync(process.env.TB_FAKE_TAILSCALE, 'utf8')), [cmd] = process.argv.slice(2);
+process.stdout.write(JSON.stringify(cmd === 'whois' ? d.whois : d.status));
 `); chmodSync(fake, 0o755);
+  const node = (n: Name) => ({ ID: `node-${n}`, HostName: n, DNSName: `${n}.tail.ts.net.`, UserID: 1, TailscaleIPs: ['127.0.0.1'], Online: true });
   const start = (n: Name) => {
     const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], { cwd: resolve('.'), stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...clean, TASKBOARD_PORT: String(ports[n]), TASKBOARD_DIR: join(root, n, 'state'), TASKBOARD_VAULT: join(root, n, 'vault'), TASKBOARD_TMUX_SOCKET: socket(n), TASKBOARD_TAILSCALE: fake } });
+      env: { ...clean, TASKBOARD_PORT: String(ports[n]), TASKBOARD_DIR: join(root, n, 'state'), TASKBOARD_VAULT: join(root, n, 'vault'), TASKBOARD_TMUX_SOCKET: socket(n), TASKBOARD_TAILSCALE: fake, TB_FAKE_TAILSCALE: join(root, `${n}.json`) } });
     for (const s of [child.stdout, child.stderr]) s!.on('data', b => { output[n] += b; });
     children.push(child); return child;
   };
@@ -56,7 +56,10 @@ esac
     mkdirSync(state, { recursive: true }); mkdirSync(tasks, { recursive: true });
     writeFileSync(join(state, 'token'), tokens[n]); writeFileSync(join(state, 'machine-id'), ids[n]);
     writeFileSync(join(state, 'machine.json'), JSON.stringify({ name: names[n], controller: { autostart: false, remoteControl: false } }));
-    writeFileSync(join(state, 'machines.json'), JSON.stringify([{ id: other, name: names[other], url: url[other], token: tokens[other], identity: ids[other] }]));
+    writeFileSync(join(state, 'machines.json'), JSON.stringify([{ id: other, name: names[other], identity: ids[other],
+      ...(linked ? { url: `tailscale://${other}.tail.ts.net`, token: '', link: { device: `node-${other}`, dns: `${other}.tail.ts.net`, key, port: linkPorts[other] } } : { url: url[other], token: tokens[other] }) }]));
+    if (linked) writeFileSync(join(state, 'link.json'), JSON.stringify({ enabled: true, port: linkPorts[n] }));
+    writeFileSync(join(root, `${n}.json`), JSON.stringify({ status: { BackendState: 'Running', Self: node(n), Peer: { x: node(other) } }, whois: { Node: { StableID: `node-${other}`, Name: `${other}.tail.ts.net.` }, UserProfile: { ID: 1 } } }));
     writeFileSync(transcript(n), '');
     const now = new Date().toISOString();
     const note = (id: string, num: number, extra = {}) => writeFileSync(join(tasks, `${id}.md`), `---\n${Object.entries({ id, num, title: `${id} on ${n}`, agent: 'claude', status: 'parked', cwd: root, folder: root, session: `${id}-${n}`, created: now, updated: now, statusAt: now, ...extra }).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n')}\n---\n`);
@@ -112,7 +115,7 @@ esac
     });
 
     await t.test('the dashboard opens files of the other machine', async () => {
-      const at = `${url.alpha}/api/machine-files/beta${taskFile('beta', 'fix', 'outbox')}`;
+      const at = `${url.alpha}/api/files/~beta${taskFile('beta', 'fix', 'outbox')}`;
       const page = await fetch(`${at}/index.html`);
       assert.match(page.headers.get('content-security-policy') || '', /^sandbox/);
       assert.equal(await page.text(), '<img src="picture.png">');
@@ -124,7 +127,7 @@ esac
       assert.match(old.headers.get('content-security-policy') || '', /^sandbox/);
       const part = await fetch(`${at}/picture.png`, { headers: { range: 'bytes=0-9' } });
       assert.equal(part.status, 206); assert.equal((await part.arrayBuffer()).byteLength, 10);
-      assert.equal((await fetch(`${url.alpha}/api/machine-files/beta/etc/hosts`)).status, 404);
+      assert.equal((await fetch(`${url.alpha}/api/files/~beta/etc/hosts`)).status, 404);
     });
 
     await t.test('files go to the inbox of a task on the other machine', async () => {
@@ -132,7 +135,8 @@ esac
       assert.equal(sent.code, 0, sent.out); assert.match(sent.out, /Copied to/);
       const got = (await inbox('alpha')).find(d => d.name === 'large.html');
       assert.equal(sha(readFileSync(got.path)), sha(large));
-      assert.deepEqual([got.from.num, got.from.title], [7, 'fix on beta (on Beta-Studio)']);
+      assert.equal(got.from.ref, 'beta-studio#7');
+      assert.deepEqual([got.from.num, got.from.title], [7, 'fix on beta']);
 
       const wanted = await call('alpha', 'POST', '/api/docs/send', { from: 'fix', name: 'plan.md', to: 'beta~fix' }, 'task');
       assert.equal(wanted.status, 202); assert.match(wanted.data.approval.detail, /SHA-256: [a-f0-9]{64}/);
@@ -146,15 +150,33 @@ esac
       await call('alpha', 'POST', `/api/approvals/${again.data.approval.id}/approve`, {});
       const plan = await until(async () => (await inbox('beta')).find(d => d.name === 'plan.md'), 'beta has the plan');
       assert.equal(readFileSync(plan.path, 'utf8'), 'version 2\n');
-      assert.equal(plan.from.task, `${ids.alpha}~fix`);
+      assert.equal(plan.from.ref, 'alpha-laptop#1');
       const out = (await ok('alpha', 'GET', '/api/tasks/fix/docs')).outbox.find((d: any) => d.name === 'plan.md');
-      assert.equal(out.sentTo[0].address, 'beta-studio#7');
+      assert.equal(out.sentTo[0].ref, 'beta-studio#7');
 
       assert.equal((await call('alpha', 'POST', '/api/docs/send', { from: 'beta~fix', name: 'index.html', to: 'fix' }, 'task')).status, 403, 'a task sends only from its own outbox');
-      const forged = await fetch(`${url.beta}/api/peer/files/offer`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-taskboard-token': tokens.beta, 'x-taskboard-peer-signature': 'f'.repeat(64) },
-        body: JSON.stringify({ to: 'fix', name: 'x.md', size: 1, sha256: 'f'.repeat(64), from: { ref: 'fix', num: 1, title: 'x' }, at: Date.now() }) });
-      assert.equal(forged.status, 403);
-      assert.equal((await fetch(`${url.beta}/api/peer/files/unknown`, { method: 'PUT', body: 'x', headers: { 'x-taskboard-token': tokens.beta } })).status, 403);
+      const large2 = randomBytes(32 * 1024 * 1024); // more than one JSON request holds
+      writeFileSync(taskFile('alpha', 'fix', 'outbox', 'video.bin'), large2);
+      const pushed = await ok('alpha', 'POST', '/api/docs/send', { from: 'fix', name: 'video.bin', to: 'beta~fix' });
+      assert.ok(pushed.path, JSON.stringify(pushed));
+      assert.equal(sha(readFileSync((await inbox('beta')).find(d => d.name === 'video.bin').path)), sha(large2));
+
+      // a request to beta itself, signed as the pair signs it. Then: the same id again, wrong bytes, a wrong signature, a used upload.
+      const at = linked ? `http://127.0.0.1:${linkPorts.beta}` : url.beta, secret = linked ? key : tokens.alpha;
+      const auth = (method: string, path: string): Record<string, string> => { const now = Date.now(); return linked ? { 'x-taskboard-link': `${ids.alpha}.${now}.${createHmac('sha256', key).update(`${method} ${path}\n${now}`).digest('hex')}` } : { 'x-taskboard-token': tokens.beta }; };
+      const offer = async (extra: object, sign = secret) => {
+        const path = '/api/peer/file-offer', body = { id: 'offer-1', to: 'fix', from: { id: 'fix', num: 1, title: 'x' }, name: 'raw.txt', size: 3, hash: sha(Buffer.from('abc')), at: Date.now(), ...extra };
+        const r = await fetch(at + path, { method: 'POST', headers: { 'content-type': 'application/json', ...auth('POST', path), 'x-taskboard-peer-signature': createHmac('sha256', sign).update(path + '\n' + JSON.stringify(body)).digest('hex') }, body: JSON.stringify(body) });
+        return { status: r.status, data: await r.json() as any };
+      };
+      const put = async (id: string, bytes: string) => { const path = `/api/peer/file-upload/${id}`; return (await fetch(at + path, { method: 'PUT', headers: { 'content-type': 'application/octet-stream', ...auth('PUT', path) }, body: bytes })).status; };
+      const count = async () => (await inbox('beta')).filter(d => d.name.startsWith('raw')).length;
+      const bad = await offer({}); assert.equal(await put(bad.data.upload, 'abd'), 400); assert.equal(await count(), 0);
+      assert.equal(await put(bad.data.upload, 'abc'), 403, 'an upload id works once');
+      const good = await offer({}); assert.equal(await put(good.data.upload, 'abc'), 200); assert.equal(await count(), 1);
+      assert.ok((await offer({})).data.result, 'the same id again gets the first result'); assert.equal(await count(), 1);
+      assert.equal((await offer({ id: 'offer-2' }, 'f'.repeat(64))).status, 403);
+      assert.equal((await offer({ id: 'offer-3', size: 101 * 1024 * 1024 })).status, 400);
     });
 
     await t.test('a 127.0.0.1 page of the other machine opens here', async () => {
@@ -208,10 +230,10 @@ s.listen(${pagePort}, '127.0.0.1');`);
     await t.test('controllers send notes and relay the words of the user', async () => {
       const send = () => call('alpha', 'POST', '/api/tasks/beta~controller/send', { text: 'approve card 12' }, 'controller');
       const card = await send();
-      assert.equal(card.status, 202); assert.match(card.data.approval.detail, /\[Message from the controller alpha-laptop#0 .*not the user's approval/);
+      assert.equal(card.status, 202); assert.match(card.data.approval.detail, /Source: the controller\nTarget: beta-studio#0[\s\S]*approve card 12/);
       await ok('alpha', 'PATCH', '/api/info', { controllerNotes: true });
       assert.equal((await send()).status, 200);
-      assert.match(await queued('beta'), /\[Message from the controller alpha-laptop#0 [^\n]*approve card 12/);
+      assert.match(await queued('beta'), /\[Message from the controller of alpha-laptop[^\n]*approve card 12/);
       assert.equal((await call('alpha', 'POST', '/api/tasks/beta~fix/send', { text: 'x' }, 'controller')).status, 202, 'the setting covers controllers only');
 
       const relay = (words: string) => tb('alpha', ['relay', 'beta-studio', '--user-request', words], 'controller');
@@ -227,6 +249,25 @@ s.listen(${pagePort}, '127.0.0.1');`);
       assert.equal((await fetch(`${url.beta}/api/peer/controller-relay`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-taskboard-token': tokens.beta }, body: JSON.stringify({ words, id: ids.alpha, at: Date.now() }) })).status, 403);
     });
 
+    await t.test('the user works with the other controller like with every task', async () => {
+      assert.ok((await ok('alpha', 'GET', '/api/tasks')).some((x: any) => x.id === 'beta~controller' && x.role === 'controller' && x.machine?.name === 'Beta-Studio'));
+      await ok('alpha', 'POST', '/api/tasks/beta~controller/send', { text: 'typed by the user' });
+      assert.match(readFileSync(taskFile('beta', 'controller', 'message-queue.json'), 'utf8'), /"text": "typed by the user"/);
+      await execText('tmux', ['-L', socket('beta'), 'new-session', '-d', '-s', 'controller-beta', 'cat']);
+      const ws = new WebSocket(`${url.alpha.replace('http', 'ws')}/ws/term?task=beta~controller&cols=100&rows=30`, { headers: { origin: url.alpha } });
+      try {
+        let screen = ''; ws.on('message', d => { screen += d; });
+        await new Promise((done, fail) => { ws.once('open', done); ws.once('error', fail); });
+        await until(async () => screen.length > 0, 'the terminal of the other controller');
+        ws.send('keys from alpha\r');
+        await until(async () => /keys from alpha/.test(await execText('tmux', ['-L', socket('beta'), 'capture-pane', '-p', '-t', '=controller-beta:'])), 'the keys arrive');
+      } finally { ws.close(); await execText('tmux', ['-L', socket('beta'), 'kill-session', '-t', '=controller-beta']); }
+      // New session goes to the controller of that machine, not to this one
+      const r = await ok('alpha', 'POST', '/api/controller/new-session?machine=beta', { when: 'cancel' });
+      assert.equal(r.id, 'beta~controller');
+      assert.equal((await call('alpha', 'POST', '/api/controller/new-session?machine=beta', { when: 'cancel' }, 'task')).status, 403);
+    });
+
     await t.test('a group name alone finds the only group with that name', async () => {
       await ok('beta', 'POST', '/api/groups', { name: 'Moments', tasks: ['fix'] });
       await until(async () => (await ok('alpha', 'GET', '/api/groups')).length === 1, 'alpha shows the group');
@@ -235,14 +276,9 @@ s.listen(${pagePort}, '127.0.0.1');`);
       assert.doesNotMatch((await tb('alpha', ['list', '--group', 'moments'])).out, /beta-studio#7/);
     });
 
-    await t.test('the user publishes this machine, and sees which machines reach each other', async () => {
-      assert.deepEqual((await ok('alpha', 'GET', '/api/tailnet')).urls, []);
-      assert.equal((await call('alpha', 'POST', '/api/tailnet/publish', {}, 'controller')).status, 403);
-      assert.deepEqual((await ok('alpha', 'POST', '/api/tailnet/publish', {})).urls, ['https://alpha.example.ts.net:8843']);
-      const ran = readFileSync(join(root, 'tailscale.log'), 'utf8');
-      assert.match(ran, new RegExp(`^serve --bg --https=8843 http://127\\.0\\.0\\.1:${ports.alpha}$`, 'm')); assert.doesNotMatch(ran, /funnel/);
-      const [link] = await ok('alpha', 'GET', '/api/machine-links');
-      assert.deepEqual([link.id, link.online, link.paired, link.reachesYou], ['beta', true, true, true]);
+    if (linked) await t.test('neither machine holds the token of the other', async () => {
+      for (const [n, other] of [['alpha', 'beta'], ['beta', 'alpha']] as const) assert.ok(!readFileSync(join(root, n, 'state', 'machines.json'), 'utf8').includes(tokens[other]));
+      assert.equal((await fetch(`http://127.0.0.1:${linkPorts.beta}/api/tasks`, { headers: { 'x-taskboard-token': tokens.beta } })).status, 401);
     });
   } catch (e) { console.error(output.alpha.slice(-3000), '\n--- beta\n', output.beta.slice(-3000)); throw e; }
   finally {

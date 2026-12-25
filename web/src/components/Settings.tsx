@@ -21,8 +21,9 @@ import type { Account } from './Accounts';
 import type { KeyAction } from '../keys';
 import { ACTIONS, CTX_NAME, comboOf, fmtCombo, isCustom, keysOf, resetKeys, setKeys, setRecording, useKeymap } from '../keys';
 import { filterSettings, matcher, settingText } from '../settingsIndex';
-import { MachineSettings } from './MachineSettings';
+import { MachinePages } from './MachinePages';
 import { PhoneSettings } from './PhoneSettings';
+import { LinkSettings } from './LinkSettings';
 import { SettingGroup, SettingItem, SettingSection, SettingsFilterProvider, SettingsNav, hashSection, sectionAnchor } from './SettingsLayout';
 import { Processes } from './Processes';
 import { PermissionSettings } from './PermissionSettings';
@@ -262,8 +263,8 @@ export function SettingsPage({ tasks }: { tasks: Task[] }) {
               <SettingGroup section="phone" id="phone" help={<>Tailscale gives the phone an HTTPS address on your tailnet. Each phone also needs a pairing code from this page. You can revoke a phone at any time.</>}><PhoneSettings /></SettingGroup>
             </SettingSection>
 
-            <SettingSection id="machines">
-              <SettingGroup section="machines" id="machines"><MachineSettings /></SettingGroup>
+            <SettingSection id="link">
+              <SettingGroup section="link" id="link" help={<>Two Taskboards of one Tailscale user see each other's tasks, and send messages and files. Pair them once with a code. A linked machine has the rights of the user on this machine.</>}><LinkSettings /><MachinePages /></SettingGroup>
             </SettingSection>
 
             <SettingSection id="accounts">
@@ -488,7 +489,7 @@ const MODES: { value: BrowserMode; label: string }[] = [
   { value: 'only', label: 'Task browser only' },
   { value: 'off', label: 'Off: no task browser' },
 ];
-function TaskBrowserSettings({ info, busy, save }: { info: MachineInfo | null; busy: boolean; save: (p: { browserClaude?: BrowserMode; browserCodex?: BrowserMode; chromePath?: string; browserIdleStopMinutes?: number; browserSharp?: boolean; browserScale?: 'screen' | 'one' | 'two'; browserAutoSwitch?: boolean; claudeInChromeTasks?: boolean; claudeInChromeController?: boolean }) => Promise<void> }) {
+function TaskBrowserSettings({ info, busy, save }: { info: MachineInfo | null; busy: boolean; save: (p: { browserClaude?: BrowserMode; browserCodex?: BrowserMode; chromePath?: string; browserIdleStopMinutes?: number; browserSharp?: boolean; browserScale?: 'screen' | 'one' | 'two'; browserAutoSwitch?: boolean; browserBackground?: boolean; claudeInChromeTasks?: boolean; claudeInChromeController?: boolean }) => Promise<void> }) {
   const [tpl, setTpl] = useState<BrowserStatus | null>(null);
   const [chrome, setChrome] = useState('');
   const [idle, setIdle] = useState('');
@@ -529,6 +530,10 @@ function TaskBrowserSettings({ info, busy, save }: { info: MachineInfo | null; b
             <option value="two">Two pixels for each point</option>
           </select></div>
           <div className="sub">A task browser starts with this many pixels for each point. On a high-density screen, more pixels make text in the Browser tab sharp. The view then gets more data (about 2.4 times more at two pixels), and agent screenshots are larger and use more tokens. A browser that runs now changes at its next start: its More menu offers the restart. Default: match the screen.</div>
+        </SettingItem>
+        <SettingItem id="browserBackground">
+          <label className="opt"><input type="checkbox" disabled={busy} checked={b.background !== false} onChange={e => void save({ browserBackground: e.target.checked })} /> Use a normal Chrome in the Browser tab (macOS)</label>
+          <div className="sub">Google, Cloudflare checks and other sites can refuse headless Chrome. With this on, a task browser is a normal Chrome that stays hidden, and you use it in the Browser tab. Each running one has an icon in the Dock. A running browser changes at its next start.</div>
         </SettingItem>
         <SettingItem id="browserAutoSwitch">
           <label className="opt"><input type="checkbox" disabled={busy} checked={b.autoSwitch !== false} onChange={e => void save({ browserAutoSwitch: e.target.checked })} /> Switch to new tabs and popups automatically</label>

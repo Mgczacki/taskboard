@@ -1,15 +1,23 @@
-// Other machines running their own Taskboard server (for example over Tailscale: `tailscale serve --bg 4317`).
+// Other machines running their own Taskboard server. A machine is reached in one of two ways:
+// - link: paired over Tailscale with a code (server/machine-link.ts). Its address comes from Tailscale for each request,
+//   and each request carries a signature made with the key of the pair, never a token of the other machine.
+// - url and token: an address and the other server's token (for example `tailscale serve --bg 4317`).
 // This server polls each one, adds its tasks to the list with ids like "<machine>~<task id>", and forwards actions
 // and terminals for those tasks to that machine with its token. Each machine keeps its own vault and tmux sessions.
+import { createHmac } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TB_DIR, machineId } from './config.ts';
 import * as machine from './machine.ts';
 import * as store from './store.ts';
+import * as tailnet from './tailnet.ts';
 import { SEP, addressOf, fromOwner, isIdentity, slug, split, toLocal, type Fleet } from './addresses.ts';
 export { SEP, split };
 
-export interface Machine { id: string; name: string; url: string; token: string; identity?: string }
+// link.device: the stable Tailscale device ID. link.dns: its DNS name, to find a device that was added again.
+// link.key: the key of this pair (hex, 32 bytes). link.port: the link port of the other machine.
+export interface Link { device: string; dns: string; key: string; port: number }
+export interface Machine { id: string; name: string; url: string; token: string; identity?: string; link?: Link }
 export interface MachineState { online: boolean; latency?: number; lastSeen?: string; error?: string; tasks: any[]; groups: any[] }
 
 const FILE = join(TB_DIR, 'machines.json');
@@ -35,12 +43,12 @@ function checkIdentity(identity: string | undefined, except?: string) {
 }
 
 // name: what the machine reports. key: the start of its ids on this server, which stays when the name changes.
-export function add(name: string, url: string, token: string, identity?: string, key = name): Machine {
+export function add(name: string, url: string, token: string, identity?: string, key = name, link?: Link): Machine {
   checkIdentity(identity);
   // the id is the first part of an address (studio#12), so it is never the name of this machine
   const taken = (x: string) => x === 'local' || x === slug(machine.get().name) || machines.some(m => m.id === x);
   let id = slug(key), n = 2; while (taken(id)) id = `${slug(key)}-${n++}`;
-  const m: Machine = { id, name, url: url.replace(/\/+$/, ''), token: token.trim(), identity };
+  const m: Machine = { id, name, url: url.replace(/\/+$/, ''), token: token.trim(), identity, ...(link ? { link } : {}) };
   machines.push(m); save(); poll(m); return m;
 }
 // This machine sets its own name. A name that a paired machine has would make studio#12 mean two tasks.
@@ -55,12 +63,59 @@ export function rememberIdentity(id: string, identity: string) {
   if (m.identity && m.identity !== identity) throw new Error('The target machine identity changed.');
   if (!m.identity) { checkIdentity(identity, id); m.identity = identity; save(); }
 }
+// A machine paired over the link. A machine with the same identity that is paired already keeps its id and name and
+// changes to the link (this replaces an address and a token from before). Returns the machine.
+export function addLinked(name: string, identity: string, link: Link): Machine {
+  if (identity === machineId()) throw new Error('This is the identity of this machine.');
+  const known = machines.find(m => m.identity === identity);
+  if (known) { known.link = link; known.url = `tailscale://${link.dns || link.device}`; known.token = ''; save(); poll(known); return known; }
+  return add(name, `tailscale://${link.dns || link.device}`, '', identity, name, link);
+}
+export const linked = () => machines.filter(m => m.link);
+// The requests that came through the link listener, with the machine that the link checked. A WeakMap keyed by the
+// request object, so a request on the local port cannot claim a machine with a header.
+export const viaLink = new WeakMap<object, Machine>();
 export function remove(id: string) { machines = machines.filter(m => m.id !== id); state.delete(id); save(); tell({ changed: [], before: new Map(), groupsChanged: true }); }
 
+// The signature of a link request: the identity of this machine, the time and an HMAC of the method, the path and the time.
+// The body is not in it: Tailscale (WireGuard) protects the bytes between the two devices, and the receiver checks
+// the device with tailscale whois. Requests signed like a transfer (transfer.ts signedRequest) also cover the body.
+export const LINK_HEADER = 'x-taskboard-link';
+export const linkSignature = (key: string, method: string, path: string, at: number) => createHmac('sha256', key).update(`${method.toUpperCase()} ${path}\n${at}`).digest('hex');
+const linkValue = (m: Machine, method: string, path: string) => { const at = Date.now(); return `${machineId()}.${at}.${linkSignature(m.link!.key, method, path, at)}`; };
+const peerSignature = (key: string, path: string, body: unknown) => createHmac('sha256', key).update(path + '\n' + JSON.stringify(body)).digest('hex');
+
+// A paired machine that is reached by an address that is not on this computer must use HTTPS or the link.
+export const secure = (m: Machine) => {
+  if (m.link) return true;
+  try { const u = new URL(m.url); return u.protocol === 'https:' || u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname); } catch { return false; }
+};
+// Where a request to this machine goes now, and the headers that authenticate it. ws: a WebSocket address.
+export async function target(m: Machine, method: string, path: string, ws = false): Promise<{ url: string; headers: Record<string, string> }> {
+  // an older server reads the token of a socket from the address only
+  if (!m.link) return { url: (ws ? m.url.replace(/^http/, 'ws') : m.url) + path + (ws ? (path.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(m.token) : ''), headers: { 'x-taskboard-token': m.token } };
+  const ip = await tailnet.addressOf(m.link.device, m.link.dns);
+  if (!ip) throw new Error(`${m.name} is not on the tailnet now (Tailscale knows no address for it).`);
+  const host = ip.includes(':') ? `[${ip}]` : ip;
+  // sign the path as it goes on the wire (a space becomes %20), because the receiver checks the path that it gets
+  const u = new URL(path, 'http://link'), sent = u.pathname + u.search;
+  return { url: `${ws ? 'ws' : 'http'}://${host}:${m.link.port}${sent}`, headers: { [LINK_HEADER]: linkValue(m, method, sent) } };
+}
+
 export async function call(m: Machine, method: string, path: string, body?: unknown, headers: Record<string, string> = {}, timeoutMs = 8000) {
-  const r = await fetch(m.url + path, { method, headers: { 'content-type': 'application/json', 'x-taskboard-token': m.token, ...headers }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+  const t = await target(m, method, path);
+  const extra = { ...headers };
+  // a request signed like a transfer: over the link, the key of the pair signs it (transfer.ts peer checks it)
+  if (m.link && extra['x-taskboard-peer-signature']) extra['x-taskboard-peer-signature'] = peerSignature(m.link.key, path, body);
+  const r = await fetch(t.url, { method, headers: { 'content-type': 'application/json', ...t.headers, ...extra }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
   const text = await r.text(); let data: any; try { data = JSON.parse(text); } catch { data = text; }
   return { status: r.status, data, type: r.headers.get('content-type') || 'application/json' };
+}
+
+// The same request with the answer as a stream: a file keeps its bytes and its type.
+export async function open(m: Machine, path: string, timeoutMs = 120_000, init: RequestInit = {}) {
+  const t = await target(m, init.method || 'GET', path);
+  return fetch(t.url, { ...init, headers: { ...(init.headers as Record<string, string> || {}), ...t.headers }, signal: AbortSignal.timeout(timeoutMs) } as RequestInit);
 }
 
 // The machine of a task or a group, as the page and tb show it

@@ -100,13 +100,13 @@ test('tasks have machine addresses and groups belong to one machine', { timeout:
     assert.equal((await call('alpha', 'PATCH', '/api/groups/beta~release', { name: 'X' }, false)).status, 403);
     assert.equal((await call('alpha', 'PATCH', '/api/groups/release', { add: 'cccccccc-3333-4333-8333-333333333333~x' })).status, 400);
 
-    // an agent of alpha that writes to beta#1 waits for a card, and the text names the sender
+    // an agent of alpha that writes to beta#1 waits for a card that names both tasks
     const key = readFileSync(join(root, 'alpha', 'state', 'task-tokens', 'fix-1'), 'utf8').trim();
     const sent = await fetch(`${url.alpha}/api/tasks/beta~fix-1/send`, { method: 'POST', body: JSON.stringify({ text: 'hello' }),
       headers: { 'content-type': 'application/json', 'x-taskboard-token': tokens.alpha, 'x-tb-actor': 'fix-1', 'x-tb-task-token': key } });
     assert.equal(sent.status, 202);
     const card = (await sent.json()).approval;
-    assert.equal(card.actor, 'fix-1'); assert.match(card.detail, /Message from task alpha#1/);
+    assert.equal(card.actor, 'fix-1'); assert.match(card.detail, /Source: #1 Fix on alpha\nTarget: beta-host#1 Fix on beta/);
 
     // a move between groups of two machines, and back
     await ok('alpha', 'PATCH', '/api/groups/beta~release', { remove: 'fix-1' });
