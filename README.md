@@ -273,6 +273,11 @@ does not stop a task, and agents and `tb` do not read it.
   settings for each action. Every release needs your approval on its release card. A group manager can request a release only
   when Settings → Approvals → Group managers allows it (see Developing Taskboard inside Taskboard). Rolling back and
   stopping the server stay blocked for every agent.
+- **Settings by the controller:** ask in the controller chat, for example `turn on all-task communication`. The controller runs
+  `tb settings set <name> <value> --user-request "<your exact message>"`. The server accepts it when one whole message of yours names
+  the setting and the new value. This works for every setting of this machine. `tb settings list` shows the names. A setting of the app or
+  browser changes in every dashboard, in a closed one when it connects next. Each change, also yours on the dashboard, is a line in
+  `~/.taskboard/settings-changes.jsonl` and in Settings → Changes, with an Undo button. `tb settings undo` does the same in the chat.
 - **Permissions:** Settings has a table with one row for each permission type. Each row has a Manual / Auto-approve
   dropdown. Every type starts manual, and the user can set any type to Auto-approve. Existing direct permissions remain separate settings.
   Turning on a type applies to new requests. Existing cards stay pending, including cards updated or reopened later.

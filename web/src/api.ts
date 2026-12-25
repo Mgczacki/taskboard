@@ -264,6 +264,8 @@ function connect() {
       }
       return;
     }
+    if (m.type === 'browserSettings') { void import('./browserSettings').then(b => b.applyBrowserSettings(m.set)); return; }
+    if (m.type === 'settings') { void loadConfirmRisk(); dispatchEvent(new CustomEvent('taskboard:settings')); return; }
     if (m.type === 'tasks') tasks = m.tasks;
     // the minutes that tasks wait (index.ts, each minute): only a task whose number changed gets a new object
     if (m.type === 'waits') { const w = m.waits as Record<string, number>; if (!tasks.some(t => w[t.id] !== undefined && w[t.id] !== t.waitMin)) return; tasks = tasks.map(t => w[t.id] !== undefined && w[t.id] !== t.waitMin ? { ...t, waitMin: w[t.id] } : t); }

@@ -580,8 +580,8 @@ const PROGRAM_TEXT = /^\s*(\[(Message|Stopped by|Taskboard)\b|New files? in your
 export type UserRows = (text: string) => string;
 // How many user messages in the controller transcript are exactly these words. `same` prepares both texts for the
 // comparison (group-request.ts ignores quote marks around the whole message).
-export function userWroteCount(transcript: string | undefined, agent: string, words: string, same: UserRows = s => s.trim()): number {
-  if (!transcript || !words.trim() || words.length > 2000) return 0;
+export function userWroteCount(transcript: string | undefined, agent: string, words: string, same: UserRows = s => s.trim(), max = 2000): number {
+  if (!transcript || !words.trim() || words.length > max) return 0;
   let content = '';
   let count = 0;
   try { content = readFileSync(transcript, 'utf8').slice(-4 * 1024 * 1024); } catch { return 0; }

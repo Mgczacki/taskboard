@@ -25,6 +25,7 @@ import { MachinePages } from './MachinePages';
 import { PhoneSettings } from './PhoneSettings';
 import { LinkSettings } from './LinkSettings';
 import { SettingGroup, SettingItem, SettingSection, SettingsFilterProvider, SettingsNav, hashSection, sectionAnchor } from './SettingsLayout';
+import { SettingsChanges } from './SettingsChanges';
 import { Processes } from './Processes';
 import { PermissionSettings } from './PermissionSettings';
 import { PeerManagement } from './PeerManagement';
@@ -115,6 +116,13 @@ export function SettingsPage({ tasks }: { tasks: Task[] }) {
   const [protectedBranches, setProtectedBranches] = useState('');
   const [query, setQuery] = useState('');
   const pageRef = useRef<HTMLDivElement>(null);
+  // the controller or another window changed a setting: read the values again
+  useEffect(() => {
+    const server = () => { api.info().then(setInfo).catch(() => {}); };
+    const browser = () => { setReloadOn(autoReload()); setAskEnd(confirmEnd()); setNotifyCards(cardNotify()); setSoundCards(cardSound()); setWinSeeState(windowSee()); setInfoDef(infoDefault()); };
+    addEventListener('taskboard:settings', server); addEventListener('taskboard:browser-settings', browser);
+    return () => { removeEventListener('taskboard:settings', server); removeEventListener('taskboard:browser-settings', browser); };
+  }, []);
   const [scopeMax, setScopeMax] = useState('8');
   useEffect(() => { api.info().then(i => { setInfo(i); setRoutingRules(i.settings.routingRules || ''); setPermitFolders((i.settings.permitFolders || []).join('\n')); setScopeMax(String(i.settings.scopeLimit.max)); setTenMinuteLimit(String(i.settings.permitRequestLimits.tenMinutes)); setDayLimit(String(i.settings.permitRequestLimits.day)); setOwnRepositories((i.settings.pushes?.ownRepositories || []).join('\n')); setProtectedBranches((i.settings.pushes?.protectedBranches || []).join('\n')); }).catch(e => setErr(String(e.message || e))); loadAccounts().then(setAccts).catch(() => {}); api.pushes().then(setPushes).catch(() => {}); }, []);
   // #settings:<section> opens the page at that section
@@ -141,6 +149,7 @@ export function SettingsPage({ tasks }: { tasks: Task[] }) {
           <div className="set-body">
             {filter.total === 0 && <div className="ctl-box"><div className="sub">No setting matches “{query.trim()}”.</div><div><button className="btn" onClick={() => setQuery('')}>Show all settings</button></div></div>}
 
+            {!query.trim() && <SettingsChanges />}
             <SettingSection id="permissions"><PermissionSettings values={info?.settings.permissionAutoApprove} busy={busy} save={save} /></SettingSection>
             <SettingSection id="approvals">
               <SettingGroup section="approvals" id="tasks" title="Managing tasks" help={<>Starting tasks, typing into them, setting them aside and archiving them with <code>tb</code> can run at once or wait for your Approve / Deny card on the dashboard. Neither Claude Code, Codex nor Antigravity asks separately for <code>tb</code> commands of the controller; this is the one place that decides.</>}>
@@ -171,10 +180,10 @@ export function SettingsPage({ tasks }: { tasks: Task[] }) {
                   {confirmManagerRelease && <div className="banner" role="alert"><p>A group manager can ask you to release Taskboard. A release replaces the running server for every task.</p><div className="ap-a"><button className="btn primary" disabled={busy} onClick={() => { void save({ managerRelease: true, confirmLowerControl: true }); setConfirmManagerRelease(false); }}>Allow manager release requests</button><button className="btn" onClick={() => setConfirmManagerRelease(false)}>Cancel</button></div></div>}
                 </SettingItem>}
               </SettingGroup>
-              <SettingGroup section="approvals" id="allowRules" title="Allow always rules" help={<>You add a rule with Allow always on a card where one task asks to type into another task or to send it a document. Only you add or revoke rules, on this dashboard. <code>tb allow list</code> shows them to tasks and the controller.</>}>
+              <SettingGroup section="approvals" id="allowRules" title="Allow always rules" help={<>You add a rule with Allow always on a card where one task asks to type into another task or to send it a document. You add or revoke rules here, or ask the controller in its chat. <code>tb allow list</code> shows them to tasks and the controller.</>}>
                 <SettingItem id="allowRulesList"><AllowRules setErr={setErr} /></SettingItem>
               </SettingGroup>
-              <SettingGroup section="approvals" id="standingRules" title="Standing approvals" help="Only you add these rules. Each use is saved with its rule and target.">
+              <SettingGroup section="approvals" id="standingRules" title="Standing approvals" help="You add these rules here, or ask the controller in its chat. Each use is saved with its rule and target.">
                 <SettingItem id="standingRulesList"><StandingRules tasks={tasks} /></SettingItem>
               </SettingGroup>
               <SettingGroup section="approvals" id="scopes" title="Scope requests">
@@ -280,7 +289,7 @@ export function SettingsPage({ tasks }: { tasks: Task[] }) {
                       <button className="btn primary" disabled={busy} onClick={async () => { await save({ applyMaxParallelToAll: true }); setApplyAll(false); loadAccounts().then(setAccts).catch(() => {}); }}>Apply to all accounts</button>
                       <button className="btn" onClick={() => setApplyAll(false)}>Cancel</button>
                     </div>}
-                  <div className="sub">Only you can change these maximums, on this page and the Accounts page. <code>tb</code>, agents and the controller cannot.</div>
+                  <div className="sub">You change these maximums on this page and the Accounts page. The controller changes them only when you ask in its chat.</div>
                 </SettingItem>}
               </SettingGroup>
               <SettingGroup section="accounts" id="routing" title="Task routing">

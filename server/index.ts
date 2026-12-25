@@ -88,6 +88,8 @@ import * as mutedNotices from './muted-notices.ts';
 import { EVENT_LIMITS, TERMINAL_LIMITS, clientOrigin, sendChecked } from './slow-client.ts';
 import * as allowRules from './allow-rules.ts';
 import * as allTaskCommunication from './all-task-communication.ts';
+import * as browserSettings from './browser-settings.ts';
+import * as settingsControl from './settings-control.ts';
 import { controllerMailToken, human, isControllerToken } from './a2anotes/auth.ts';
 import * as tmux from './tmux.ts';
 import * as tmuxHealth from './tmux-health.ts';
@@ -291,6 +293,11 @@ app.use((req, res, next) => {
 const ALLOWED_ORIGINS = new Set([URL_BASE, `http://localhost:${PORT}`, 'http://localhost:5173', 'http://127.0.0.1:5173']);
 const originOk = (o?: string) => !o || ALLOWED_ORIGINS.has(o);
 const tokenOk = (req: express.Request) => req.get('x-taskboard-token') === TOKEN || !!taskToken.actorFor(req.get('x-taskboard-token'));
+// tb settings and the log of settings changes (server/settings-control.ts). It is before the routes that it watches.
+settingsControl.mount(app, {
+  isController: req => isController(req), fromDashboard: req => fromDashboard(req), controller: () => controllerTranscript(),
+  userWrote: w => { const t = controllerTranscript(); return permits.userWroteCount(t.path, t.agent, w, groupRequest.unquote, 60_000); },
+});
 
 // ---------- hooks (from agents) ----------
 // The PermissionRequest hook (server/hooks/claude-hook.mjs sends hold: true) waits here until the user answers the card
@@ -750,6 +757,13 @@ app.post('/api/approvals/:id/allow-always', async (req, res) => {
     const a = await approvals.decide(card.id, true, { by: 'user' }, origin);
     res.json({ rule: { ...rule, text: allowRules.describe(rule) }, approval: a });
   } catch (e) { fail(res, e); }
+});
+// A rule without a card, for tb settings add allowRulesList and for undo.
+app.post('/api/allow-rules', (req, res) => {
+  if (!fromDashboard(req)) return res.status(403).json({ error: 'Only the user adds allow always rules.' });
+  const to = store.get(String(req.body.to || '')), from = req.body.from ? store.get(String(req.body.from)) : store.all().find(t => t.id !== to?.id && t.role !== 'controller' && t.status !== 'archived');
+  if (!to || !from) return fail(res, 'Give the two tasks of the rule.');
+  try { res.json(allowRules.add(req.body.scope, from, to, 'settings', req.body.kind)); } catch (e) { fail(res, e); }
 });
 app.post('/api/allow-rules/revoke-all', (req, res) => {
   if (!fromDashboard(req)) return res.status(403).json({ error: 'Only the user revokes allow always rules, on the dashboard.' });
@@ -3155,6 +3169,7 @@ function onSocket(ws: import('ws').WebSocket, url: URL) {
       sendEvent(ws, pendingMessage(), true);
       sendEvent(ws, JSON.stringify({ type: 'dismissed', entries: dismissedList() }), true);
       sendEvent(ws, JSON.stringify({ type: 'runtime', counts: runtime.runtimeCounts() }), true);
+      sendEvent(ws, browserSettings.message(), true);
       const opened = new Set<string>();
       ws.on('message', m => {
         // the UI reports which tasks are open, so a finished turn in an open task goes straight to "idle"
@@ -3250,6 +3265,8 @@ function sendCards() {
   const privateMsg = JSON.stringify({ type: 'approvals', approvals: cardList(false) });
   for (const c of eventClients) sendEvent(c, dashboardEventClients.has(c) ? msg : privateMsg);
 }
+browserSettings.onSet(() => { for (const c of eventClients) sendEvent(c, browserSettings.message()); });
+settingsControl.onChange(() => { for (const c of eventClients) sendEvent(c, JSON.stringify({ type: 'settings' })); });
 peerCards.start(() => {
   sendCards();
   const lists = [pendingMessage(), JSON.stringify({ type: 'dismissed', entries: dismissedList() })];

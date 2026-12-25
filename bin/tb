@@ -193,6 +193,13 @@ const HELP = `tb — Taskboard command line
                                      group or task. Quote marks around the whole message do not matter.
   tb manager set <task> --group <group> [--preset watch|direct|create] --user-request "exact user message"
   tb manager remove --group <group> --user-request "exact user message"   controller only
+  tb settings list [<word>] [--json]  show the Taskboard settings: name, value now, the values that it takes
+  tb settings set <name> <value> --user-request "exact user message"   controller only
+  tb settings add|remove <name> <item> --user-request "exact user message"   controller only: one item of a list
+                                     The message is one whole user message in the controller chat. It names the setting (its name or
+                                     its label on the Settings page) and the new value. It works for this machine only.
+  tb settings log                    show the changes, by the user and by the controller
+  tb settings undo <change|name> --user-request "exact user message"   controller only: set the old value again
   tb manager cards --group <group>   list group cards with their versions and branch heads
   tb manager approve|deny <card> --group <group> --version <version> [--head <head>] --reason "text"
   tb manager archive <task> --group <group> --reason "text"   archive only finished work with a final result
@@ -880,9 +887,34 @@ switch (cmd) {
     console.log(`${g.name}: ${sub === 'add' ? 'added' : 'removed'} ${taskRefs.join(', ')}`);
     break;
   }
+  // the Taskboard settings (server/settings-control.ts). The controller changes one on the user's request.
+  case 'settings': {
+    const json = has('--json'), userRequest = flag('--user-request'), [sub, name, ...more] = args.slice(1);
+    if (sub === 'list' || !sub) {
+      const q = [name, ...more].filter(Boolean).join(' ').toLowerCase();
+      const all = (await call('GET', '/api/settings')).filter(s => !q || `${s.name} ${s.label}`.toLowerCase().includes(q));
+      if (json) { console.log(JSON.stringify(all, null, 2)); break; }
+      const takes = s => s.type === 'bool' ? 'on, off' : s.type === 'choice' ? s.choices.join(', ') : s.type === 'items' ? 'add, remove' : s.type;
+      console.log(all.map(s => { const v = s.shown.replace(/\s+/g, ' '); return `${s.name} = ${v.length > 100 ? `${v.slice(0, 100)}…` : v}\n    ${s.label} (${takes(s)}${s.note ? `; ${s.note}` : ''})`; }).join('\n') || `No setting matches ${q}.`);
+      break;
+    }
+    if (sub === 'log') {
+      const rows = await call('GET', '/api/settings/changes');
+      if (json) { console.log(JSON.stringify(rows, null, 2)); break; }
+      const cut = v => v.length > 80 ? `${v.slice(0, 80)}…` : v;
+      console.log(rows.map(c => `${c.id}  ${when(c.at)}  ${c.setting}: ${cut(c.oldShown)} -> ${cut(c.newShown)}  by the ${c.by}${c.undoOf ? `, undo of ${c.undoOf}` : ''}${c.userRequest ? `  "${cut(c.userRequest)}"` : ''}`).join('\n') || 'No changes yet.');
+      break;
+    }
+    const usage = 'tb settings list [<word>] | tb settings set <name> <value> | tb settings add|remove <name> <item> | tb settings log | tb settings undo <change>. The changes need --user-request "<exact user message>".';
+    if (!['set', 'add', 'remove', 'undo'].includes(sub) || !name || !userRequest || (sub !== 'undo' && !more.length)) { console.error(usage); process.exit(1); }
+    if (process.env.TASK_ID !== 'controller') { console.error(`tb settings ${sub}: controller only. Tell the user which setting you need.`); process.exit(1); }
+    const r = sub === 'undo' ? await call('POST', '/api/settings/undo', { change: name, userRequest }) : await call('POST', '/api/settings/set', { action: sub, name, value: more.join(' '), userRequest });
+    console.log(r.changes.length ? `${r.setting}: ${r.old} -> ${r.value}. Change ${r.changes.join(', ')}.${r.effect ? ` ${r.effect}` : ''} Undo: tb settings undo ${r.changes[0]}` : `${r.setting} is ${r.old} already. Nothing changed.`);
+    break;
+  }
   // the allow always rules (server/allow-rules.ts). Read only: tasks and the controller cannot add or revoke a rule.
   case 'allow': {
-    if (rest[0] !== 'list') { console.error('tb allow list [--json]. Only the user adds or revokes a rule, on the dashboard.'); process.exit(1); }
+    if (rest[0] !== 'list') { console.error('tb allow list [--json]. The user adds or revokes a rule on the dashboard, or asks the controller (tb settings add|remove allowRulesList).'); process.exit(1); }
     const json = has('--json');
     const r = await call('GET', '/api/allow-rules');
     if (json) { console.log(JSON.stringify(r.rules, null, 2)); break; }
