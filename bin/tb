@@ -193,6 +193,7 @@ const HELP = `tb — Taskboard command line
                                      group or task. Quote marks around the whole message do not matter.
   tb manager set <task> --group <group> [--preset watch|direct|create] --user-request "exact user message"
   tb manager remove --group <group> --user-request "exact user message"   controller only
+                                     For a group of a paired machine, the message names the task with its machine: studio#12
   tb settings list [<word>] [--json]  show the Taskboard settings: name, value now, the values that it takes
   tb settings set <name> <value> --user-request "exact user message"   controller only
   tb settings add|remove <name> <item> --user-request "exact user message"   controller only: one item of a list

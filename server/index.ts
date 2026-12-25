@@ -1608,34 +1608,6 @@ app.post('/api/scope/:id/controller-approve', async (req, res) => {
     userRequest: words, named, controller: { agent: t.agent, sessionId: t.sessionId, account: t.account }, state: decided.state, result: decided.result || '' });
   res.json(decided);
 });
-// ---------- urgent mode (server/urgent.ts) ----------
-// Only the user on the dashboard (fromDashboard) or the controller (isController: its own token) turns urgent mode on or
-// off. A request with a task token or a task x-tb-actor is neither, so a task cannot change it, also not for itself.
-// The controller turns it on only with the user's exact chat message (urgent.checkUserRequest).
-app.post('/api/tasks/:id/urgent', (req, res) => {
-  const by = fromDashboard(req) ? 'user' as const : isController(req) ? 'controller' as const : undefined;
-  if (!by) return res.status(403).json({ error: 'Only the user on the dashboard or the controller turns urgent mode on or off. A task cannot change it.' });
-  const t = store.get(req.params.id); if (!t) return res.status(404).json({ error: 'No such task.' });
-  try {
-    if (req.body?.on === true) {
-      let words: string | undefined;
-      if (by === 'controller') {
-        const tr = controllerTranscript();
-        words = urgent.checkUserRequest(String(req.body.userRequest || ''), t.num, w => permits.userWroteCount(tr.path, tr.agent, w));
-      }
-      return res.json({ urgent: urgent.turnOn(t, by, String(req.body.reason || ''), words) });
-    }
-    if (req.body?.on === false) return res.json({ off: urgent.turnOff(t, by, String(req.body.reason || '')) });
-    res.status(400).json({ error: 'Give on: true or on: false.' });
-  } catch (e) { res.status(by === 'controller' ? 403 : 400).json({ error: e instanceof Error ? e.message : String(e) }); }
-});
-// The record and the audit lines. A task reads only its own record.
-app.get('/api/tasks/:id/urgent', (req, res) => {
-  const actor = req.get('x-tb-actor');
-  if (actor && actor !== 'controller' && actor !== req.params.id) return res.status(403).json({ error: 'A task reads only its own urgent mode.' });
-  if (!store.get(req.params.id)) return res.status(404).json({ error: 'No such task.' });
-  res.json({ urgent: urgent.get(req.params.id) || null, kept: urgent.KEPT, audit: urgent.auditRows(req.params.id).slice(-100) });
-});
 // The agent reads a notice in its inbox, the task log gets a line, and the dashboard gets the task with its urgent field.
 urgent.onChange(id => {
   const t = store.get(id); if (!t) return;
@@ -1707,6 +1679,9 @@ function managementRoute(method: string, path: string) {
 }
 // the manager of one group: read (GET) and set (POST). The machine that keeps the group file checks and saves the role.
 const managerPath = /^\/api\/manager\/[^/]+$/;
+// what only a dashboard does with one task: its message queue, auto-continue, urgent mode, and removing the task
+const dashboardTaskAction = (method: string, path: string) => method === 'DELETE' ? /^\/api\/tasks\/[^/]+$/.test(path)
+  : method === 'POST' && /^\/api\/tasks\/[^/]+\/(?:queue\/[^/]+\/[^/]+|auto-continue|urgent)$/.test(path);
 const groupView = (g: groups.Group) => { const f = machines.fleet(); return { ...g, tasks: g.tasks.map(t => addresses.toLocal(t, f)) }; };
 // another Taskboard server gets the ids of the group file and turns them into its own ids (machines.ts viewGroup)
 const groupOut = (req: express.Request) => req.body?.peerDashboardMethod ? (g: groups.Group) => g : groupView;
@@ -1747,6 +1722,31 @@ function groupBodyFor(m: machines.Machine, body: any) {
   for (const k of ['id', 'fromId', 'toId']) if (out[k]) out[k] = group(out[k]);
   return out;
 }
+// The controller sets the manager of a group on another machine. That machine cannot read the chat here, so this server
+// checks the user's words and signs the request, and the other machine checks the task and the group.
+function remoteManagerWords(m: machines.Machine, path: string, body: any): string {
+  const id = m.id + machines.SEP + decodeURIComponent(path.slice('/api/manager/'.length)), all = groupViews(), g = all.find(x => x.id === id);
+  if (!g) throw new Error(`${m.name} has no such group.`);
+  const task = body?.task ? machines.remoteTasks().find(t => t.id === body.task && t.machine.id === m.id) : undefined;
+  if (body?.task && !task) throw new Error(`A manager must be a task of the machine that holds the group. Name a task of ${m.name}, for example ${machines.tagOf(m).address}#12.`);
+  const text = String(body?.userRequest || ''), preset = body?.preset && managerRole.PRESETS[body.preset as managerRole.ManagerPreset];
+  if (preset && !text.toLowerCase().includes(preset.name.toLowerCase())) throw new Error('The user message must name the preset.');
+  const names = [machines.tagOf(m).address, m.id, m.name], fold = groupRequest.foldName, others = all.filter(x => x.id !== id);
+  // two machines can have a group with this name. The address of the task says which one, or else the words name the machine.
+  if (!task && others.some(x => fold(x.name) === fold(g.name)) && !names.some(n => fold(text).includes(fold(n)))) throw new Error(`Another machine also has a group "${g.name}". The user message must name ${m.name}.`);
+  const current = g.manager && machines.remoteTasks().find(t => t.id === g.manager)?.num;
+  return checkGroupRequest(text, { change: task ? 'set-manager' : 'remove-manager', group: g.name, tasks: task ? [task.num] : [], machine: names,
+    mayName: !task && current !== undefined ? [current] : [], otherGroups: others.map(x => x.name).filter(n => fold(n) !== fold(g.name)) },
+  w => managerRole.actions(id).filter(x => x.userRequest && groupRequest.unquote(x.userRequest) === w).length);
+}
+// A signed dashboard request to the machine that owns a group
+async function groupCall(m: machines.Machine, method: string, path: string, body: object) {
+  if (!machines.secure(m)) throw new Error('Peer management requires HTTPS, a local machine address or the Tailscale link.');
+  const signed = transfer.signedRequest(path, { ...groupBodyFor(m, body), peerDashboardMethod: method });
+  const r = await machines.call(m, method, path, signed.payload, signed.headers);
+  if (r.status >= 400) throw new Error(`${m.name}: ${r.data?.error || r.status}`);
+  return r.data;
+}
 // Adds a task to a group or removes it, on this machine or on the machine that owns the group (the move route)
 async function changeMember(groupId: string, taskId: string, change: 'add' | 'remove') {
   const s = machines.split(groupId);
@@ -1756,18 +1756,15 @@ async function changeMember(groupId: string, taskId: string, change: 'add' | 're
     return groupView(groups.update(g.id, { tasks: change === 'add' ? [...g.tasks, stored] : g.tasks.filter(t => t !== stored) })!);
   }
   const m = machines.get(s.machine); if (!m) throw new Error(`Unknown machine ${s.machine}`);
-  if (!machines.secure(m)) throw new Error('Peer management requires HTTPS, a local machine address or the Tailscale link.');
-  const path = `/api/groups/${encodeURIComponent(s.id)}`, signed = transfer.signedRequest(path, { ...groupBodyFor(m, { [change]: taskId }), peerDashboardMethod: 'PATCH' });
-  const r = await machines.call(m, 'PATCH', path, signed.payload, signed.headers);
-  if (r.status >= 400) throw new Error(`${m.name}: ${r.data?.error || r.status}`);
+  const data = await groupCall(m, 'PATCH', `/api/groups/${encodeURIComponent(s.id)}`, { [change]: taskId });
   await machines.poll(m);
-  return machines.viewGroup(m, r.data);
+  return machines.viewGroup(m, data);
 }
 function fromDashboardOrManagementPeer(req: express.Request) {
   if (fromDashboard(req)) return true;
   if (req.get('x-tb-actor') || req.body?.peerDashboardMethod !== req.method) return false;
   const path = req.originalUrl.split('?')[0];
-  if (!managementRoute(req.method, path) && !(req.method === 'POST' && (scopeRemovalPath.test(path) || managerPath.test(path)))) return false;
+  if (!managementRoute(req.method, path) && !dashboardTaskAction(req.method, path) && !(req.method === 'POST' && (scopeRemovalPath.test(path) || managerPath.test(path)))) return false;
   try { transfer.peer(req); return true; } catch { return false; }
 }
 // ---------- messages and files between machines (peer-mail.ts) ----------
@@ -1941,13 +1938,19 @@ app.use('/api', async (req, res, next) => {
   // machine accepts it only from a machine that it is paired with (runtime-routes.ts dashboardOnly).
   const fromDashboard = dashboardComputerUseGrant(req.get('origin'), req.get('x-tb-actor'), req.get('x-taskboard-token'));
   const browserAction = fromDashboard && /^\/api\/tasks\/[^/]+\/browser\/(sound|reset|upload|signins\/[a-z-]+)$/.test(target.path);
+  const taskAction = dashboardTaskAction(req.method, target.path);
   const managerAction = req.method === 'POST' && managerPath.test(target.path);
-  const managementAction = managementRoute(req.method, target.path) || managerAction || (req.method === 'POST' && scopeRemovalPath.test(target.path));
+  const managementAction = managementRoute(req.method, target.path) || managerAction || taskAction || (req.method === 'POST' && scopeRemovalPath.test(target.path));
   const managementRead = req.method === 'GET' && originOk(req.get('origin')) && !req.get('x-tb-actor');
   if (managementAction && !machines.secure(mc)) {
     return res.status(400).json({ error: 'Peer management requires HTTPS or a local machine address.' });
   }
-  if (managementAction && !fromDashboard && !managementRead) {
+  let controllerWords: string | undefined;
+  if (managerAction && isController(req)) {
+    try { controllerWords = remoteManagerWords(mc, target.path, req.body); } catch (e) { return res.status(403).json({ error: (e as Error).message }); }
+    body = { ...body, userRequest: controllerWords, byController: true };
+  }
+  if (managementAction && !fromDashboard && !managementRead && controllerWords === undefined) {
     return res.status(403).json({ error: remoteGroup ? `This group belongs to ${mc.name}. Only a dashboard or that machine changes it.` : 'Use the dashboard to manage a paired machine.' });
   }
   const computerUseLaunch = fromDashboard && target.path === '/api/tasks' && body?.computerUse === true;
@@ -1965,11 +1968,12 @@ app.use('/api', async (req, res, next) => {
       return res.status(202).json({ approval: a });
     }
     // typing can resume the task first, which takes longer than other requests
-    const r = await machines.call(mc, req.method, path, relay?.payload || body, relay?.headers, /\/(send|resume|inbox\/tell)$/.test(target.path) ? 60_000 : undefined);
-    if (managementAction && (managerAction || target.path.startsWith('/api/groups')) && req.method !== 'GET' && r.status < 400) await machines.poll(mc);
-    // this server sent a signed dashboard request, so this answer comes from a Taskboard that does not read the signature here
-    if (managerAction && r.status === 403 && r.data?.error === MANAGER_USER_ONLY)
-      return res.status(502).json({ error: `Update Taskboard on ${mc.name} to set the manager of its groups here. Nothing changed.` });
+    const r = await machines.call(mc, req.method, path, relay?.payload || body, relay?.headers, /\/(send|resume|inbox\/tell|queue\/[^/]+\/type)$/.test(target.path) || taskAction && req.method === 'DELETE' ? 60_000 : undefined);
+    if (managementAction && (managerAction || taskAction || target.path.startsWith('/api/groups')) && req.method !== 'GET' && r.status < 400) await machines.poll(mc);
+    // this server sent a signed dashboard request, so a 403 comes from a Taskboard that does not read the signature on this route
+    if ((managerAction || taskAction) && r.status === 403)
+      return res.status(502).json({ error: `Update Taskboard on ${mc.name} to do this here. Nothing changed.` });
+    if (controllerWords !== undefined && r.status < 400) managerRole.setElsewhere(mc.id + machines.SEP + decodeURIComponent(target.path.slice('/api/manager/'.length)), req.body.task || '', controllerWords);
     if (managerPath.test(target.path) && r.status < 400 && r.type.includes('json')) return res.status(r.status).json(machines.viewManager(mc, r.data));
     if (remoteGroup && r.status < 400 && r.type.includes('json')) {
       const shown = (g: any) => g?.id && Array.isArray(g.tasks) ? machines.viewGroup(mc, g) : g;
@@ -2383,6 +2387,39 @@ app.post('/api/groups/move', async (req, res) => {
     }
   } catch (e) { fail(res, e); }
 });
+// Moves a group to another machine: a new group there with the same name, color and tasks, then this one is deleted.
+// The manager, its delegation and autonomous work belong to the old machine, so they end. No task moves.
+app.post('/api/groups/:id/move-machine', async (req, res) => {
+  if (!fromDashboard(req)) return res.status(403).json({ error: 'Only the dashboard moves a group to another machine.' });
+  const to = String(req.body?.machine || ''), at = machines.split(req.params.id);
+  const source = at && machines.get(at.machine), target = to === 'local' ? undefined : machines.get(to);
+  if (at && !source || to !== 'local' && !target) return fail(res, 'Choose a paired machine.');
+  if ((at?.machine || 'local') === to) return fail(res, 'The group is on this machine already.');
+  try {
+    for (const m of [source, target]) if (m) { await machines.poll(m); if (!machines.stateOf(m.id)?.online) throw new Error(`${m.name} is not reachable. Nothing changed.`); }
+    const g = groupViews().find(x => x.id === req.params.id);
+    if (!g) return res.status(404).json({ error: 'The group no longer exists.' });
+    if (groupViews().some(x => (x.machine?.id || 'local') === to && groupRequest.foldName(x.name) === groupRequest.foldName(g.name)))
+      return res.status(409).json({ error: `${target?.name || 'This machine'} already has a group "${g.name}". Rename one of them first.` });
+    const path = (id: string) => `/api/groups/${encodeURIComponent(id)}`;
+    const made = target ? await groupCall(target, 'POST', '/api/groups', { name: g.name, tasks: g.tasks }) : groups.create(g.name, groupMembers(g.tasks));
+    const drop = () => target ? groupCall(target, 'DELETE', path(made.id), {}) : groups.remove(made.id);
+    let moved = made;
+    try {
+      moved = target ? await groupCall(target, 'PATCH', path(made.id), { color: g.color }) : groups.update(made.id, { color: g.color })!;
+      if (source) await groupCall(source, 'DELETE', path(at!.id), {}); else groups.remove(g.id);
+    } catch (e) {
+      // The answer to the delete can be lost after the delete. Remove the new group only when the old one surely exists.
+      if (source) await machines.poll(source);
+      if (source && !machines.stateOf(source.id)?.online) throw new Error(`The new group exists. ${source.name} did not confirm that the old one is deleted. Look there and delete it if it is still there. ${(e as Error).message}`);
+      if (groupViews().some(x => x.id === g.id)) {
+        try { await drop(); } catch { throw new Error(`The group is on both machines now. Delete one of them. ${(e as Error).message}`); }
+        throw e;
+      }
+    } finally { await Promise.all([source, target].map(m => m && machines.poll(m))); }
+    res.json(target ? machines.viewGroup(target, moved) : groupView(moved));
+  } catch (e) { fail(res, e); }
+});
 app.post('/api/groups/order', (req, res) => {
   if (!fromDashboardOrManagementPeer(req)) return res.status(403).json({ error: 'Only the dashboard orders groups.' });
   const { ids } = req.body;
@@ -2408,7 +2445,6 @@ app.post('/api/canvas/order', (req, res) => {
   try { canvasOrder.set(view, ids); res.json(canvasOrder.all()); } catch (e) { fail(res, e); }
 });
 // These two routes come after the middleware that sends a request to the machine that owns the group (groupTarget).
-const MANAGER_USER_ONLY = 'Only the dashboard or controller on the user request sets a manager.';
 app.get('/api/manager/:group', (req, res) => {
   const g = groups.all().find(x => x.id === req.params.group || x.name === req.params.group);
   if (!g) return res.status(404).end();
@@ -2423,7 +2459,7 @@ app.post('/api/manager/:group', (req, res) => {
   if (req.body.task && !task) return res.status(404).json({ error: 'The manager task does not exist.' });
   const dashboard = fromDashboardOrManagementPeer(req);
   const controller = isController(req);
-  if (!dashboard && !controller) return res.status(403).json({ error: MANAGER_USER_ONLY });
+  if (!dashboard && !controller) return res.status(403).json({ error: 'Only the dashboard or controller on the user request sets a manager.' });
   let words = String(req.body.userRequest || '').trim();
   const preset = req.body.preset ? String(req.body.preset) as managerRole.ManagerPreset : undefined;
   if (preset && !(preset in managerRole.PRESETS)) return res.status(400).json({ error: 'Choose the preset watch, direct or create.' });
@@ -2437,7 +2473,9 @@ app.post('/api/manager/:group', (req, res) => {
       w => managerRole.actions(g.id).filter(x => x.userRequest && groupRequest.unquote(x.userRequest) === w).length);
     } catch (e) { return res.status(403).json({ error: (e as Error).message }); }
   }
-  try { res.json({ group: managerRole.set(g, task, dashboard ? 'user' : 'controller', controller ? words : undefined, preset) }); }
+  // the controller of a paired machine: that server checked the user's words (remoteManagerWords) and signed the request
+  const elsewhere = dashboard && !fromDashboard(req) && req.body.byController === true;
+  try { res.json({ group: managerRole.set(g, task, dashboard && !elsewhere ? 'user' : 'controller', controller || elsewhere ? words : undefined, preset) }); }
   catch (e) { fail(res, e); }
 });
 app.patch('/api/groups/:id', (req, res) => {
@@ -2513,8 +2551,36 @@ app.post('/api/tasks/:id/agent-error/dismiss', (req, res) => {
 });
 autonomyRoutes.mount(app, { dashboard: fromDashboard, view });
 // auto-continue for one task: on, off, or default (the account setting, then Settings)
+// ---------- urgent mode (server/urgent.ts) ----------
+// Only the user on the dashboard (fromDashboard) or the controller (isController: its own token) turns urgent mode on or
+// off. A request with a task token or a task x-tb-actor is neither, so a task cannot change it, also not for itself.
+// The controller turns it on only with the user's exact chat message (urgent.checkUserRequest).
+app.post('/api/tasks/:id/urgent', (req, res) => {
+  const by = fromDashboardOrManagementPeer(req) ? 'user' as const : isController(req) ? 'controller' as const : undefined;
+  if (!by) return res.status(403).json({ error: 'Only the user on the dashboard or the controller turns urgent mode on or off. A task cannot change it.' });
+  const t = store.get(req.params.id); if (!t) return res.status(404).json({ error: 'No such task.' });
+  try {
+    if (req.body?.on === true) {
+      let words: string | undefined;
+      if (by === 'controller') {
+        const tr = controllerTranscript();
+        words = urgent.checkUserRequest(String(req.body.userRequest || ''), t.num, w => permits.userWroteCount(tr.path, tr.agent, w));
+      }
+      return res.json({ urgent: urgent.turnOn(t, by, String(req.body.reason || ''), words) });
+    }
+    if (req.body?.on === false) return res.json({ off: urgent.turnOff(t, by, String(req.body.reason || '')) });
+    res.status(400).json({ error: 'Give on: true or on: false.' });
+  } catch (e) { res.status(by === 'controller' ? 403 : 400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+// The record and the audit lines. A task reads only its own record.
+app.get('/api/tasks/:id/urgent', (req, res) => {
+  const actor = req.get('x-tb-actor');
+  if (actor && actor !== 'controller' && actor !== req.params.id) return res.status(403).json({ error: 'A task reads only its own urgent mode.' });
+  if (!store.get(req.params.id)) return res.status(404).json({ error: 'No such task.' });
+  res.json({ urgent: urgent.get(req.params.id) || null, kept: urgent.KEPT, audit: urgent.auditRows(req.params.id).slice(-100) });
+});
 app.post('/api/tasks/:id/auto-continue', (req, res) => {
-  if (!req.get('origin') || req.get('x-tb-actor')) return res.status(403).json({ error: 'Auto-continue is changed on the dashboard.' });
+  if (!fromDashboardOrManagementPeer(req)) return res.status(403).json({ error: 'Auto-continue is changed on the dashboard.' });
   const t = store.get(req.params.id); if (!t) return res.status(404).end();
   const v = req.body?.value;
   if (!['on', 'off', 'default'].includes(v)) return res.status(400).json({ error: 'Give on, off or default.' });
@@ -2652,7 +2718,7 @@ app.post('/api/tasks/:id/send', async (req, res) => {
 });
 // Queued and failed messages on a task (message-queue.ts). Only the dashboard types a failed message again or removes one.
 app.post('/api/tasks/:id/queue/:qid/:action', async (req, res) => {
-  if (!req.get('origin') || !originOk(req.get('origin')!) || req.get('x-taskboard-token') || req.get('x-tb-actor')) return res.status(403).json({ error: 'Only the dashboard changes the message queue of a task.' });
+  if (!fromDashboardOrManagementPeer(req)) return res.status(403).json({ error: 'Only the dashboard changes the message queue of a task.' });
   const t = store.get(req.params.id); if (!t) return res.status(404).end();
   if (req.params.action === 'retry') { const q = messageQueue.retry(t.id, req.params.qid); return q ? res.json(q) : res.status(404).end(); }
   if (req.params.action === 'remove') return messageQueue.remove(t.id, req.params.qid) ? res.json({}) : res.status(404).end();
@@ -2740,7 +2806,7 @@ app.post('/api/tasks/:id/kill', async (req, res) => {
 // Remove a task from Taskboard (dashboard only). Ends its tmux session unless it runs in another terminal; the note
 // and folder go to ~/.taskboard/trash, and the conversation files of Claude Code / Codex stay where they are.
 app.delete('/api/tasks/:id', async (req, res) => {
-  if (!req.get('origin')) return res.status(403).json({ error: 'Tasks are removed on the dashboard.' });
+  if (!req.get('origin') && !fromDashboardOrManagementPeer(req)) return res.status(403).json({ error: 'Tasks are removed on the dashboard.' });
   const t = store.get(req.params.id); if (!t) return res.status(404).end();
   if (t.role === 'controller') return fail(res, 'The controller cannot be removed.');
   try {
@@ -3342,8 +3408,8 @@ pending.onPendingChange(() => {
   for (const c of eventClients) sendEvent(c, msg);
 });
 accounts.onAccountsChange(() => { for (const c of eventClients) sendEvent(c, JSON.stringify({ type: 'accounts' })); });
-machines.onRemoteChange(({ changed, before, groupsChanged }) => {
-  const msgs = changed.map(t => JSON.stringify({ type: 'task', task: t }));
+machines.onRemoteChange(({ changed, before, groupsChanged, removed = [] }) => {
+  const msgs = [...changed.map(t => JSON.stringify({ type: 'task', task: t })), ...removed.map(id => JSON.stringify({ type: 'removed', id }))];
   if (groupsChanged) msgs.push(JSON.stringify({ type: 'groups', groups: groupViews() }));
   // a manager of this machine hears about the tasks of other machines in its group
   for (const t of changed) if (before.has(t.id) && before.get(t.id) !== t.status)

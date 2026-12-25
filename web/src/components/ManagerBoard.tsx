@@ -171,7 +171,7 @@ export function ManagerScope({ group, tasks }: { group: string; tasks: (TaskRef 
     <label style={{ color: 'var(--dim)', margin: '8px 0 2px' }}>◆ Manager <select value={manager} onChange={e => change({ task: e.target.value || null })}>
       <option value="">None</option>{list.map(t => <option key={t.id} value={t.id}>{taskRef(t)} {t.title}</option>)}
     </select></label>
-    {elsewhere > 0 && <div className="sub">This group is saved on {owner?.name || 'this machine'}, so its manager must be a task of that machine. {elsewhere} {elsewhere === 1 ? 'task' : 'tasks'} of another machine {elsewhere === 1 ? 'is' : 'are'} not in the list.</div>}
+    {elsewhere > 0 && <div className="sub">This group is saved on {owner?.name || 'this machine'}, so its manager must be a task of that machine. {elsewhere} {elsewhere === 1 ? 'task' : 'tasks'} of another machine {elsewhere === 1 ? 'is' : 'are'} not in the list. To choose one, move the group to its machine below.</div>}
     {preset && <>
       <label style={{ color: 'var(--dim)' }}>Preset <select value={key} disabled={!manager} title={manager ? 'What the manager may do without a card' : 'Choose a manager first. A new manager gets this default preset.'}
         onChange={e => change({ task: manager, preset: e.target.value as PresetKey })}>

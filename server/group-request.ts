@@ -11,6 +11,7 @@ export interface GroupRequest {
   tasks: number[]; // the tasks that the message must name
   mayName?: number[]; // tasks that the message may also name (the current manager in remove-manager)
   otherGroups: string[]; // the names of all other groups
+  machine?: string[]; // names of the other machine that has the group and its tasks: the message says studio#12
 }
 
 const QUOTES: [string, string][] = [['"', '"'], ["'", "'"], ['`', '`'], ['“', '”'], ['‘', '’'], ['«', '»']];
@@ -47,10 +48,10 @@ const INTENT: Record<GroupChange, { yes: RegExp; no?: RegExp; say: string; examp
   'set-manager': { yes: /\b(set|make|appoint|assign|change)\b/i, say: 'set the manager', example: 'make' },
   'remove-manager': { yes: /\b(revoke|remove|unset|stop)\b/i, say: 'remove the manager', example: 'remove' },
 };
-const list = (nums: number[]) => nums.map(n => `#${n}`).join(', ');
+const list = (nums: number[], r?: GroupRequest) => nums.map(n => `${r?.machine?.[0] || ''}#${n}`).join(', ');
 
 export function example(r: GroupRequest): string {
-  const tasks = list(r.tasks);
+  const tasks = list(r.tasks, r);
   switch (r.change) {
     case 'create': return `create the group ${r.group}${tasks ? ` with ${tasks}` : ''}`;
     case 'add': return `add ${tasks} to the ${r.group} group`;
@@ -85,10 +86,14 @@ export function problems(words: string, r: GroupRequest): string[] {
 
   // 529 and #529 name a task. A time, a date, a range, a version or a part of a word does not.
   const nums = new Set([...rest.matchAll(/(?<![\w#~]|\d[.:\p{Pd}])#?(\d+)(?!\w|[.:\p{Pd}]\d)/gu)].map(m => Number(m[1])));
-  const missing = r.tasks.filter(n => !nums.has(n));
-  const extra = [...nums].filter(n => !r.tasks.includes(n) && !r.mayName?.includes(n)).map(n => `#${n}`);
-  extra.push(...[...rest.matchAll(/[\w-]+[#~]\d+/g)].map(m => m[0])); // a task of another machine (studio#12)
-  if (missing.length) out.push(`it does not name ${list(missing)}`);
+  const allowed = (n: number) => r.tasks.includes(n) || !!r.mayName?.includes(n);
+  const extra = [...nums].filter(n => r.machine || !allowed(n)).map(n => `#${n}`); // a number alone is a task of this machine
+  const there = new Set<number>();
+  for (const m of rest.matchAll(/([\w-]+)[#~](\d+)/g)) { // a task of another machine (studio#12)
+    if (r.machine?.some(x => foldName(x) === foldName(m[1])) && allowed(Number(m[2]))) there.add(Number(m[2])); else extra.push(m[0]);
+  }
+  const missing = r.tasks.filter(n => !(r.machine ? there : nums).has(n));
+  if (missing.length) out.push(`it does not name ${list(missing, r)}`);
   if (extra.length) out.push(`it also names ${extra.join(', ')}, which this command does not change`);
   return out;
 }
@@ -98,7 +103,7 @@ export function problems(words: string, r: GroupRequest): string[] {
 // `used` is the number of earlier changes with these words, when one message permits one change.
 export function check(text: string, r: GroupRequest, count: (words: string, same: UserRows) => number, used?: (words: string) => number): string {
   const words = unquote(text);
-  const expects = `Group: "${r.group}".${r.tasks.length ? ` Tasks: ${list(r.tasks)}.` : ''} Example of a user message that passes: ${example(r)}`;
+  const expects = `Group: "${r.group}".${r.tasks.length ? ` Tasks: ${list(r.tasks, r)}.` : ''} Example of a user message that passes: ${example(r)}`;
   if (!words) throw new Error(`Give the user's chat message with --user-request. ${expects}`);
   if (words.length > 2000) throw new Error(`Keep the user request under 2000 characters. ${expects}`);
   const wrong = problems(words, r);

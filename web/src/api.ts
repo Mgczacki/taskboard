@@ -455,6 +455,8 @@ export const api = {
   newControllerSession: (when: 'now' | 'after-turn' | 'cancel', machine?: string) => call<Task>('POST', `/api/controller/new-session${machine ? `?machine=${encodeURIComponent(machine)}` : ''}`, { when }),
   createGroup: (name: string, tasks: string[] = []) => call<Group>('POST', '/api/groups', { name, tasks }),
   updateGroup: (id: string, patch: { name?: string; color?: string; tasks?: string[]; add?: string | string[]; remove?: string | string[] }) => call<Group>('PATCH', `/api/groups/${encodeURIComponent(id)}`, patch),
+  // a new group on that machine with the same name, color and tasks, in place of this one
+  moveGroupToMachine: (id: string, machine: string) => call<Group>('POST', `/api/groups/${encodeURIComponent(id)}/move-machine`, { machine }),
   reorderGroups: (ids: string[]) => call<Group[]>('POST', '/api/groups/order', { ids }),
   reorderGroupTasks: (id: string, ids: string[]) => call<Group>('POST', `/api/groups/${encodeURIComponent(id)}/order`, { ids }),
   setCanvasOrder: (view: string, ids: string[]) => call<Record<string, string[]>>('POST', '/api/canvas/order', { view, ids }),

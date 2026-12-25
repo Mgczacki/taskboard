@@ -24,8 +24,8 @@ const FILE = join(TB_DIR, 'machines.json');
 let machines: Machine[] = existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : [];
 const state = new Map<string, MachineState>();
 const save = () => writeFileSync(FILE, JSON.stringify(machines, null, 2), { mode: 0o600 });
-// changed: the tasks that changed. before: their status in the last poll, by id. groupsChanged: the groups of the machine changed.
-export interface RemoteChange { changed: any[]; before: Map<string, string>; groupsChanged: boolean }
+// changed: the tasks that changed. before: their status in the last poll, by id. groupsChanged: the groups of the machine changed. removed: the tasks that are gone.
+export interface RemoteChange { changed: any[]; before: Map<string, string>; groupsChanged: boolean; removed?: string[] }
 const listeners = new Set<(c: RemoteChange) => void>();
 export const onRemoteChange = (fn: (c: RemoteChange) => void) => { listeners.add(fn); };
 const tell = (c: RemoteChange) => listeners.forEach(f => f(c));
@@ -166,7 +166,8 @@ export async function poll(m: Machine) {
     const before = new Map<string, string>((prev?.tasks || []).map(t => [t.id, t.status]));
     if (!machines.includes(m)) return; // removed while this poll ran
     state.set(m.id, { online: true, latency: Date.now() - start, lastSeen: new Date().toISOString(), tasks: tagged, groups: owned });
-    if (changed.length || groupsChanged) tell({ changed, before, groupsChanged });
+    const removed = (prev?.tasks || []).filter(o => !tagged.some(t => t.id === o.id)).map(o => o.id);
+    if (changed.length || groupsChanged || removed.length) tell({ changed, before, groupsChanged, removed });
   } catch (e) {
     state.set(m.id, { online: false, lastSeen: prev?.lastSeen, error: e instanceof Error ? e.message : String(e), tasks: prev?.tasks || [], groups: prev?.groups || [] });
     if (prev?.online !== false) tell({ changed: [], before: new Map(), groupsChanged: false });

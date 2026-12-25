@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import WebSocket from 'ws';
 
 const delay = (ms: number) => new Promise(r => setTimeout(r, ms));
 async function freePort() {
@@ -30,6 +31,8 @@ test('the dashboard sets the manager of a group of a paired machine over the mac
   const url = { alpha: `http://127.0.0.1:${ports.alpha}`, beta: `http://127.0.0.1:${ports.beta}` };
   const socket = (n: Name) => `tb-peer-manager-${ports[n]}`, key = randomBytes(32).toString('hex');
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(TASK_|TB_|TASKBOARD_)/.test(k)));
+  const chat = (n: Name) => join(root, n, 'controller.jsonl');
+  const userSays = (n: Name, words: string) => appendFileSync(chat(n), JSON.stringify({ type: 'user', message: { content: words } }) + '\n');
   const children: ChildProcess[] = [], output = { alpha: '', beta: '' };
   const fake = join(root, 'tailscale');
   writeFileSync(fake, `#!/usr/bin/env node
@@ -53,9 +56,10 @@ process.stdout.write(JSON.stringify(cmd === 'whois' ? d.whois : d.status));
       link: { device: `node-${other}`, dns: `${other}.tail.ts.net`, key, port: linkPorts[other] } }]));
     writeFileSync(join(state, 'link.json'), JSON.stringify({ enabled: true, port: linkPorts[n] }));
     writeFileSync(join(root, `${n}.json`), JSON.stringify({ status: { BackendState: 'Running', Self: node(n), Peer: { x: node(other) } }, whois: { Node: { StableID: `node-${other}`, Name: `${other}.tail.ts.net.` }, UserProfile: { ID: 1 } } }));
-    for (const [id, num, status] of [['lead', n === 'alpha' ? 1 : 7, 'idle'], ['worker', 8, 'idle'], ['aside', 9, 'parked'], ['outside', 10, 'idle']] as const)
-      writeFileSync(join(tasks, `${id}.md`), `---\n${Object.entries({ id, num, title: `${id} on ${n}`, agent: 'claude', status, cwd: root, folder: root, session: `${id}-${n}`, created: now, updated: now, statusAt: now }).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n')}\n---\n# ${id}\n`);
+    for (const [id, num, status] of [['lead', n === 'alpha' ? 1 : 7, 'idle'], ['worker', 8, 'idle'], ['aside', 9, 'parked'], ['outside', 10, 'idle'], ['spare', 11, 'idle'], ['controller', 0, 'idle']] as const)
+      writeFileSync(join(tasks, `${id}.md`), `---\n${Object.entries({ id, num, title: `${id} on ${n}`, agent: 'claude', status, cwd: root, folder: root, session: `${id}-${n}`, created: now, updated: now, statusAt: now, ...(id === 'controller' ? { role: 'controller', transcript: chat(n) } : {}) }).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n')}\n---\n# ${id}\n`);
   }
+  for (const n of ['alpha', 'beta'] as const) writeFileSync(chat(n), '');
   type Who = 'user' | 'task' | 'controller' | 'token';
   const secret = (n: Name, ...p: string[]) => readFileSync(join(root, n, 'state', ...p), 'utf8').trim();
   const headers = (n: Name, who: Who): Record<string, string> => who === 'user' ? { origin: url[n] } : { 'x-taskboard-token': tokens[n],
@@ -119,15 +123,81 @@ process.stdout.write(JSON.stringify(cmd === 'whois' ? d.whois : d.status));
       assert.equal(r.status, 400); assert.match(r.data.error, /must be a task of the machine that holds the group/);
     });
 
-    await t.test('only a dashboard changes it: no task, controller, token or unsigned request', async () => {
-      for (const who of ['task', 'controller', 'token'] as const) await refused({ task: 'beta~lead' }, /This group belongs to Beta-Studio/, who);
+    await t.test('only a dashboard changes it: no task, token or unsigned request', async () => {
+      for (const who of ['task', 'token'] as const) await refused({ task: 'beta~lead' }, /This group belongs to Beta-Studio/, who);
       // a caller with the token of beta that claims to be a dashboard, without the signature of a paired machine
       const r = await call('beta', 'POST', '/api/manager/moments', { task: 'lead', peerDashboardMethod: 'POST' }, 'token');
       assert.equal(r.status, 403); assert.equal((await saved()).manager, 'worker');
-      const cli = await tb('alpha', 'manager', 'set', 'beta#7', '--group', 'Moments', '--user-request', 'Make beta#7 the manager of Moments.');
-      assert.equal(cli.code, 1); assert.match(cli.out, /This group belongs to Beta-Studio/);
       const none = await tb('alpha', 'manager', 'remove', '--group', 'Nope', '--user-request', 'x');
       assert.equal(none.code, 1); assert.match(none.out, /no group Nope/);
+    });
+
+    await t.test('the controller of alpha sets it with the words of the user', async () => {
+      const run = (words: string, ...args: string[]) => tb('alpha', 'manager', ...args, '--group', 'Moments', '--user-request', words);
+      const words = 'Make beta-studio#7 the manager of Moments.', set = ['set', 'beta-studio#7'];
+      const before = await saved(), no = async (r: Promise<{ code: number; out: string }>, why: RegExp) => { const x = await r; assert.equal(x.code, 1); assert.match(x.out, why); assert.deepEqual(await saved(), before); };
+      await no(run(words, ...set), /not one whole user message in the controller chat/);
+      userSays('alpha', words); userSays('alpha', 'Make #7 the manager of Moments.');
+      await no(run('Make #7 the manager of Moments.', ...set), /does not name beta-studio#7/);
+      await no(run(words, 'set', 'beta-studio#8'), /does not name beta-studio#8/);
+      await no(run(words, 'set', '1'), /must be a task of the machine that holds the group/);
+      await no(run(words, ...set, '--preset', 'create'), /must name the preset/);
+      const done = await run(words, ...set); assert.equal(done.code, 0, done.out);
+      assert.equal((await saved()).manager, 'lead');
+      const [line] = (await ok('beta', 'GET', '/api/manager/moments')).actions;
+      assert.deepEqual([line.actor, line.action, line.target, line.userRequest], ['controller', 'set-role', 'lead', words]);
+      const again = await run(words, ...set); assert.equal(again.code, 1); assert.match(again.out, /already permitted one change/);
+      // two machines have a group with this name, so the words must name the machine
+      await ok('beta', 'POST', '/api/groups', { name: 'Mixed', tasks: ['lead'] }); await ok('beta', 'POST', '/api/manager/mixed', { task: 'lead' });
+      await until(async () => (await ok('alpha', 'GET', '/api/groups')).some((g: any) => g.id === 'beta~mixed' && g.manager), 'alpha shows the second Mixed');
+      const off = (w: string) => { userSays('alpha', w); return tb('alpha', 'manager', 'remove', '--group', 'beta~mixed', '--user-request', w); };
+      assert.match((await off('Remove the manager of Mixed.')).out, /must name Beta-Studio/);
+      const gone = await off('Remove the manager of Mixed on Beta-Studio.'); assert.equal(gone.code, 0, gone.out);
+      assert.equal((await ok('beta', 'GET', '/api/groups?own=1')).find((g: any) => g.id === 'mixed').manager, undefined);
+    });
+
+    await t.test('a group moves to the other machine and back', async () => {
+      const own = async (n: Name) => (await ok(n, 'GET', '/api/groups?own=1')).map((g: any) => g.id).sort();
+      const move = (id: string, machine: string, who: Who = 'user') => call('alpha', 'POST', `/api/groups/${id}/move-machine`, { machine }, who);
+      assert.match((await move('mixed', 'beta')).data.error, /already has a group "Mixed"/);
+      for (const who of ['task', 'controller', 'token'] as const) assert.equal((await move('mixed', 'beta', who)).status, 403);
+      assert.equal((await move('mixed', 'nope')).status, 400); assert.equal((await move('mixed', 'local')).status, 400);
+      await ok('alpha', 'POST', '/api/groups', { name: 'Agent helm', tasks: ['beta~lead', 'beta~worker', 'lead'] });
+      await ok('alpha', 'PATCH', '/api/groups/agent-helm', { color: '#123456' });
+      const r = await move('agent-helm', 'beta');
+      assert.equal(r.status, 200, JSON.stringify(r.data));
+      assert.deepEqual([r.data.id, r.data.machine.id, r.data.color, r.data.tasks], ['beta~agent-helm', 'beta', '#123456', ['beta~lead', 'beta~worker', 'lead']]);
+      assert.deepEqual(await own('alpha'), ['mixed']); assert.deepEqual(await own('beta'), ['agent-helm', 'mixed', 'moments']);
+      assert.deepEqual((await ok('beta', 'GET', '/api/groups?own=1')).find((g: any) => g.id === 'agent-helm').tasks, ['lead', 'worker', `${ids.alpha}~lead`]);
+      await ok('alpha', 'POST', '/api/manager/beta~agent-helm', { task: 'beta~lead' }); // the reason for the move
+      const back = await move('beta~agent-helm', 'local');
+      assert.deepEqual([back.data.id, back.data.machine, back.data.manager, back.data.tasks], ['agent-helm', undefined, undefined, ['beta~lead', 'beta~worker', 'lead']]);
+      assert.deepEqual(await own('beta'), ['mixed', 'moments']);
+      // beta does not know the machine of one task, so it refuses the group, and alpha keeps it
+      const file = join(root, 'alpha', 'vault', 'groups', 'agent-helm.md'), strange = 'cccccccc-3333-4333-8333-333333333333~x';
+      await ok('alpha', 'DELETE', '/api/groups/agent-helm');
+      await ok('alpha', 'POST', '/api/groups/restore', { id: 'agent-helm', name: 'Agent helm', color: '#123456', created: new Date().toISOString(), tasks: ['lead', strange] });
+      const refusedMove = await move('agent-helm', 'beta');
+      assert.equal(refusedMove.status, 400); assert.match(refusedMove.data.error, /not paired/);
+      assert.ok(existsSync(file)); assert.deepEqual(await own('beta'), ['mixed', 'moments']);
+    });
+
+    await t.test('the dashboard of alpha changes the queue, auto-continue and urgent mode of a task of beta, and removes it', async () => {
+      const path = '/api/tasks/beta~spare', task = async () => (await ok('beta', 'GET', '/api/tasks')).find((x: any) => x.id === 'spare');
+      assert.equal((await call('alpha', 'POST', `${path}/queue/none/remove`, {})).status, 404, 'beta looked for the message');
+      await ok('alpha', 'POST', `${path}/auto-continue`, { value: 'off' }); assert.equal((await task()).autoContinue, 'off');
+      await ok('beta', 'POST', '/api/tasks/spare/urgent', { on: true, reason: 'test' });
+      await ok('alpha', 'POST', `${path}/urgent`, { on: false, reason: 'test' }); assert.equal((await ok('beta', 'GET', '/api/tasks/spare/urgent')).urgent, null);
+      for (const who of ['task', 'controller', 'token'] as const) {
+        for (const [m, p, b] of [['POST', '/queue/none/remove', {}], ['POST', '/auto-continue', { value: 'on' }], ['POST', '/urgent', { on: true, reason: 'x' }], ['DELETE', '', undefined]] as const)
+          assert.equal((await call('alpha', m, path + p, b, who)).status, 403, `${who} ${m} ${p}`);
+      }
+      // without the signature of a paired machine
+      assert.equal((await call('beta', 'DELETE', '/api/tasks/spare', { peerDashboardMethod: 'DELETE' }, 'token')).status, 403);
+      const removed = new Promise<any>((done, fail) => { const ws = new WebSocket(`ws://127.0.0.1:${ports.alpha}/ws/events`, { origin: url.alpha }); ws.on('error', fail);
+        ws.on('open', () => void ok('alpha', 'DELETE', path).catch(fail)); ws.on('message', m => { const x = JSON.parse(String(m)); if (x.type === 'removed') { ws.close(); done(x.id); } }); });
+      assert.equal(await removed, 'beta~spare', 'an open page of alpha drops the task');
+      assert.equal(await task(), undefined);
     });
 
     await t.test('alpha removes the manager, and reports a machine that is off', async () => {

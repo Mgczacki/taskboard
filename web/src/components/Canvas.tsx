@@ -590,7 +590,7 @@ export function Canvas({ tasks, groups: saved, shown: listed, off: offMachines, 
         </PopMenu>}
       </div>
       {menu === 'new' && <NewGroupMenu tasks={tasks} onScreen={ids} selected={[...selected].filter(id => tasks.some(t => t.id === id))} close={() => setMenu(null)} done={g => { clearSel(); setMenu(null); setView('g:' + g.id); toast(`Group “${g.name}” created`); }} />}
-      {menu && typeof menu === 'object' && <GroupMenu tasks={tasks} onHide={g => { setMenu(null); hideGroup(g); }} g={groups.find(x => x.id === menu.group)!} archiveCount={(g => g ? archivePlan(g, groups, tasks).targets.length : 0)(groups.find(x => x.id === menu.group))} onArchiveAll={(g, deleteGroup) => { setMenu(null); setArchiving({ group: { ...g, tasks: [...g.tasks] }, deleteGroup }); }} close={() => setMenu(null)} onDeleted={g => { if (view === 'g:' + g.id) setView('live'); toast(`Deleted “${g.name}”. Its tasks keep running.`, { label: 'Undo', fn: () => { api.restoreGroup(g); setView('g:' + g.id); } }); }} />}
+      {menu && typeof menu === 'object' && <GroupMenu onMoved={g => { setMenu(null); setView('g:' + g.id); toast(`Group “${g.name}” is on ${g.machine?.name || 'this machine'} now`); }} tasks={tasks} onHide={g => { setMenu(null); hideGroup(g); }} g={groups.find(x => x.id === menu.group)!} archiveCount={(g => g ? archivePlan(g, groups, tasks).targets.length : 0)(groups.find(x => x.id === menu.group))} onArchiveAll={(g, deleteGroup) => { setMenu(null); setArchiving({ group: { ...g, tasks: [...g.tasks] }, deleteGroup }); }} close={() => setMenu(null)} onDeleted={g => { if (view === 'g:' + g.id) setView('live'); toast(`Deleted “${g.name}”. Its tasks keep running.`, { label: 'Undo', fn: () => { api.restoreGroup(g); setView('g:' + g.id); } }); }} />}
       {archiving && <ArchiveAllPanel g={archiving.group} deleteGroup={archiving.deleteGroup} groups={groups} tasks={tasks} close={() => setArchiving(null)} onDeleted={() => { if (view === 'g:' + archiving.group.id) setView('live'); }} onRestored={() => setView('g:' + archiving.group.id)} onEnded={ids => { if (panelTaskId && ids.includes(panelTaskId)) openPanel(null); }} toast={toast} />}
       {runtimeOpen && <GroupRuntime tasks={runtimeTasks} group={group} onOpen={(id, tab) => openPanel(id, tab)} />}
       <div className="stage-grid" ref={stage} style={style}>
@@ -699,7 +699,26 @@ function NewGroupMenu({ tasks, onScreen, selected, close, done }: { tasks: Task[
   );
 }
 
-function GroupMenu({ g, tasks, onHide, archiveCount, onArchiveAll, close, onDeleted }: { g: Group; tasks: Task[]; onHide: (g: Group) => void; archiveCount: number; onArchiveAll: (g: Group, deleteGroup: boolean) => void; close: () => void; onDeleted: (g: Group) => void }) {
+// Another machine takes the group. Its tasks stay where they run, and a manager must be a task of the machine of the group.
+function MoveGroup({ g, onMoved }: { g: Group; onMoved: (g: Group) => void }) {
+  const others = useStore().machines.filter(m => m.id !== (g.machine?.id || 'local'));
+  const [to, setTo] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  if (!others.length) return null;
+  const name = others.find(m => m.id === to)?.name;
+  const move = async () => { setBusy(true); setError(''); try { onMoved(await api.moveGroupToMachine(g.id, to)); } catch (e) { setError(String((e as Error).message || e)); setBusy(false); } };
+  return <div style={{ margin: '8px 0' }}>
+    <label style={{ color: 'var(--dim)' }}>Move this group to <select value={to} disabled={busy} onChange={e => { setTo(e.target.value); setError(''); }}>
+      <option value="">Choose a machine</option>{others.map(m => <option key={m.id} value={m.id} disabled={!m.online}>{m.name}{m.online ? '' : ' (offline)'}</option>)}
+    </select></label>
+    {name && <><div className="sub">{name} keeps the group from now on. Its tasks stay on their machines.{g.manager ? ' The present manager loses the role.' : ''} Delegation and autonomous work of the group are off after the move.</div>
+      <button className="btn" disabled={busy} onClick={() => void move()}>{busy ? 'Moving…' : 'Move group'}</button></>}
+    {error && <div className="sel-warn" role="alert">{error}</div>}
+  </div>;
+}
+
+function GroupMenu({ g, tasks, onHide, archiveCount, onArchiveAll, close, onDeleted, onMoved }: { onMoved: (g: Group) => void; g: Group; tasks: Task[]; onHide: (g: Group) => void; archiveCount: number; onArchiveAll: (g: Group, deleteGroup: boolean) => void; close: () => void; onDeleted: (g: Group) => void }) {
   const [name, setName] = useState(g?.name || '');
   if (!g) return null;
   return (
@@ -710,6 +729,7 @@ function GroupMenu({ g, tasks, onHide, archiveCount, onArchiveAll, close, onDele
       <div style={{ color: 'var(--dim)', margin: '8px 0 2px' }}>Colour</div>
       <div className="colors">{GCOLORS.map(c => <i key={c} className={c === g.color ? 'on' : ''} style={{ background: c }} onClick={() => api.updateGroup(g.id, { color: c })} />)}</div>
       <ManagerScope group={g.id} tasks={tasks} />
+      <MoveGroup key={g.id} g={g} onMoved={onMoved} />
       <div className="mi" onClick={() => { openInWindow('g:' + g.id); close(); }}>↗ Open in its own window</div>
       <div className="mi" onClick={() => onHide(g)}>Hide group <span style={{ color: 'var(--dim)' }}>(tasks are not affected)</span></div>
       {!g.machine && <div className="mi" title="The state of every set of linked tasks that holds a task of this group" onClick={() => { showLinkedWork({ group: g.id }); close(); }}>Show linked work</div>}

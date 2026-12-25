@@ -157,6 +157,9 @@ export function used(actor: string, group: groups.Group, action: ManagerAction, 
 // approval time, or the archive.
 export const archiveAudit = (actor: string, group: groups.Group, target: string, result: string) =>
   audit({ actor, group: group.id, action: 'archive-request', target, result });
+// A change that the controller made on another machine. The line here keeps one user message to one change.
+export const setElsewhere = (group: string, task: string, userRequest: string) =>
+  audit({ actor: 'controller', group, action: task ? 'set-role' : 'revoke-role', target: task, result: 'done on the machine of the group', userRequest });
 export function set(group: groups.Group, task: store.Task | undefined, by: 'user' | 'controller', userRequest?: string, preset?: ManagerPreset) {
   if (task && (task.id === 'controller' || task.status === 'archived' || !group.tasks.includes(task.id)))
     throw new Error('Choose a live task in this group. The controller cannot manage a group.');
