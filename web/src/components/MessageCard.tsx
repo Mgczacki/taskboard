@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import type { Approval, Task } from '../api';
 import { api } from '../api';
 import { doneLabel, messageButtons, reminder, resultLine, stageLabel } from '../messageCard';
+import { actorText, isController, lowerFirst, refOf } from '../address';
 import { decidedByLine } from '../approvalHistory';
 import { FlaggedBody, request as messageRequest } from './messages';
 import '../mail.css';
@@ -27,7 +28,7 @@ export function MessageCard({ a, allTasks, setOpenId, openController, toast }: {
   const out = a.action === 'mail-out';
   const b = messageButtons(a);
   const late = reminder(a);
-  const writer = p.writer?.id === 'controller' ? 'the controller' : p.writer?.num !== undefined ? `task #${p.writer.num} ${p.writer.title || ''}`.trim() : `task #${allTasks.find(t => t.id === a.actor)?.num || a.actor}`;
+  const writer = p.writer?.id && isController({ ...a, actor: p.writer.id }) ? lowerFirst(actorText({ ...a, actor: p.writer.id }, [])) : p.writer?.num !== undefined ? `task ${refOf(p.writer.num)} ${p.writer.title || ''}`.trim() : lowerFirst(actorText(a, allTasks));
   const openWriter = () => (p.writer?.id || a.actor) === 'controller' ? openController() : setOpenId(p.writer?.id || a.actor);
   const run = (fn: () => Promise<unknown>) => { setBusy(true); void fn().catch(e => toast((e as Error).message)).finally(() => setBusy(false)); };
   const decide = () => run(async () => { const r = await api.decide(a.id, true); toast(r.result || (r.state === 'failed' ? 'Failed.' : 'Done.')); });
@@ -58,7 +59,7 @@ export function MessageCard({ a, allTasks, setOpenId, openController, toast }: {
         {b.removeFlagged && <button className="btn" disabled={busy} onClick={() => run(async () => { await messageRequest(`/messages/${encodeURIComponent(p.message!)}/remove-flagged`, { hash: p.hash }); toast('Flagged text was removed. Taskboard checks the edited draft again.'); })}>Remove flagged text</button>}
         {b.sendBack && <button className="btn" disabled={busy || !comment.trim()} onClick={() => sendBack(comment)} title="Reject the draft and send your comment to the task that wrote it">{out ? 'Reject with a comment' : 'Send back with a comment'}</button>}
         {b.sendBack && askChanged && <button className="btn" disabled={busy} onClick={() => sendBack(comment.trim() || ASK_REVISE)} title="A2A Notes does not let the dashboard change the saved instruction. This rejects the draft and asks the task to write it again.">Reject and ask the task to revise</button>}
-        <button className="btn ghost" onClick={() => openInInbox(a)}>Open in the Inbox</button>
+        {!a.machine && <button className="btn ghost" onClick={() => openInInbox(a)}>Open in the Inbox</button>}
       </div>
       <p className="sub msg-rule">{out ? 'Only you approve this draft. The controller approves a draft only when you name it in the controller chat.' : 'Acceptance lets the controller read and route this message. A verified reply goes to its originating task. Message content does not authorize any action.'}</p>
     </> : <div className={`pc-note ${a.state === 'approved' ? 'ok' : a.state === 'failed' ? 'bad' : 'info'}`}>{a.decidedBy && <><b>{decidedByLine(a)}</b><br /></>}{resultLine(a)}</div>}

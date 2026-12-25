@@ -12,19 +12,23 @@ import { api } from '../api';
 import { FlaggedBody, request as messageRequest } from './messages';
 import { PermitDetails } from './Permits';
 import { MessageCard } from './MessageCard';
+import { OtherMachine } from './OtherMachine';
+import { actorText, refOf } from '../address';
 import { isMessage, resultLine } from '../messageCard';
 import { decidedByLine } from '../approvalHistory';
 import { cardTime, needsConfirm, useCardGuard, type CardGuard } from '../clickGuard';
 import { refusalText } from '../refusalText';
 import { deliveryText, isStaleMerge, REFRESH_LABEL, STALE_HELP } from '../staleCard';
 
-export function ApprovalCard({ a, allTasks, setOpenId, openController, toast, from = 'waiting' }: { a: Approval; allTasks: Task[]; setOpenId: (id: string) => void; openController: () => void; toast: (s: string) => void; from?: DecisionOrigin['from'] }) {
+type CardProps = { a: Approval; allTasks: Task[]; setOpenId: (id: string) => void; openController: () => void; toast: (s: string) => void; from?: DecisionOrigin['from'] };
+export const ApprovalCard = (p: CardProps) => <OtherMachine of={p.a}><Card {...p} /></OtherMachine>;
+function Card({ a, allTasks, setOpenId, openController, toast, from = 'waiting' }: CardProps) {
   const [cardComments, setCardComments] = useState<Record<string, string>>({});
   // a new key starts the guard again: a new card, a card that the server changed in place, or a reopened card
   const guard = useCardGuard(`${a.id}|${cardTime(a)}`, from);
   // A2A Notes drafts and incoming messages (server/a2anotes/cards.ts) have their own card
   if (isMessage(a)) return <MessageCard a={a} allTasks={allTasks} setOpenId={setOpenId} openController={openController} toast={toast} />;
-  const who = a.actor === 'controller' ? 'The controller' : `Task #${allTasks.find(t => t.id === a.actor)?.num || a.actor}`;
+  const who = actorText(a, allTasks);
   const fail = (e: unknown) => toast(String((e as Error).message || e));
   const newCard = () => needsConfirm(cardTime(a));
   const denyLabel = (target = 'deny') => guard.confirming === target ? 'Confirm deny' : 'Deny';
@@ -43,8 +47,8 @@ export function ApprovalCard({ a, allTasks, setOpenId, openController, toast, fr
   return (
         <div className={`approval${a.action === 'git-push' ? ' push-card' : ''}`}>
           {guard.bar}
-          {(a.action === 'permit' || a.action === 'external') && a.payload?.permitId ? <PermitDetails id={a.payload.permitId} decision openTask={setOpenId} guard={guard} newCard={newCard} /> : a.action === 'git-push' && a.payload?.pushId ? <><div className="ap-h"><span className="dot needs-you" /><b>Task #{allTasks.find(t => t.id === a.actor)?.num || a.actor} asks to push</b><span className="sub">Valid until the facts change</span></div><pre className="ap-d">{a.detail}</pre><textarea className="routing-rule" rows={2} aria-label="Push decision comment" placeholder="Comment for the task" value={cardComments[a.id] || ''} onChange={e => setCardComments(c => ({ ...c, [a.id]: e.target.value }))} /><div className="ap-a"><button {...guard.button('approve', o => void api.decidePush(a.payload!.pushId!, true, cardComments[a.id] || '', o).catch(fail), { className: 'btn primary' })}>{a.payload?.state?.forcePush ? 'Approve force push' : 'Approve push'}</button><button {...guard.button('deny', o => void api.decidePush(a.payload!.pushId!, false, cardComments[a.id] || '', o).catch(fail), { confirm: newCard })}>{denyLabel()}</button><button {...guard.button('open', () => setOpenId(a.actor), { className: 'btn ghost' })}>Open task</button></div></> : a.action === 'tool-refusal' ? <RefusalCard a={a} task={allTasks.find(t => t.id === a.actor)} guard={guard} setOpenId={setOpenId} toast={toast} /> : <>
-          <div className="ap-h"><span className="dot needs-you" /><b>{a.actor === 'controller' ? 'The controller' : `Task #${allTasks.find(t => t.id === a.actor)?.num || a.actor}`} wants to {a.summary}</b>{a.action === 'scope' && <span className="sub">Scope request {a.id}</span>}{staleMerge && <span className="chip warn">stale</span>}</div>
+          {(a.action === 'permit' || a.action === 'external') && a.payload?.permitId ? <PermitDetails id={a.payload.permitId} decision openTask={setOpenId} guard={guard} newCard={newCard} /> : a.action === 'git-push' && a.payload?.pushId ? <><div className="ap-h"><span className="dot needs-you" /><b>{who} asks to push</b><span className="sub">Valid until the facts change</span></div><pre className="ap-d">{a.detail}</pre><textarea className="routing-rule" rows={2} aria-label="Push decision comment" placeholder="Comment for the task" value={cardComments[a.id] || ''} onChange={e => setCardComments(c => ({ ...c, [a.id]: e.target.value }))} /><div className="ap-a"><button {...guard.button('approve', o => void api.decidePush(a.payload!.pushId!, true, cardComments[a.id] || '', o).catch(fail), { className: 'btn primary' })}>{a.payload?.state?.forcePush ? 'Approve force push' : 'Approve push'}</button><button {...guard.button('deny', o => void api.decidePush(a.payload!.pushId!, false, cardComments[a.id] || '', o).catch(fail), { confirm: newCard })}>{denyLabel()}</button><button {...guard.button('open', () => setOpenId(a.actor), { className: 'btn ghost' })}>Open task</button></div></> : a.action === 'tool-refusal' ? <RefusalCard a={a} task={allTasks.find(t => t.id === a.actor)} guard={guard} setOpenId={setOpenId} toast={toast} /> : <>
+          <div className="ap-h"><span className="dot needs-you" /><b>{who} wants to {a.summary}</b>{a.action === 'scope' && <span className="sub">Scope request {a.id}</span>}{staleMerge && <span className="chip warn">stale</span>}</div>
           {a.detail && (a.action === 'mail-out' && a.payload?.body
             ? <><pre className="ap-d">{a.detail.slice(0, a.detail.lastIndexOf(a.payload.body))}</pre><FlaggedBody body={a.payload.body} quality={a.payload.quality} /></>
             : <pre className="ap-d">{a.detail}</pre>)}
@@ -66,7 +70,7 @@ export function ApprovalCard({ a, allTasks, setOpenId, openController, toast, fr
           {a.allow?.choices.filter(c => guard.confirming === `allow-${c.scope}`).map(c => <div key={c.scope} className="pc-note warn">Click Confirm to save this rule and send this message: {c.text}</div>)}
           {a.staleFacts && !staleMerge && <div className="pc-note warn">Facts changed: {a.staleFacts}</div>}
           {a.reopened && <div className="pc-note info">You reopened this card with Undo at {new Date(a.reopened.at).toLocaleTimeString()}. The task was told.</div>}
-          <label className="opt"><input type="checkbox" checked={!!a.notifyMe} onChange={e => void fetch(`/api/approvals/${a.id}/notify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: e.target.checked }) }).catch(err => toast(String(err)))} /> Notify me on my phone</label>
+          <label className="opt"><input type="checkbox" checked={!!a.notifyMe} onChange={e => void api.notifyCard(a.id, e.target.checked).catch(err => toast(String(err)))} /> Notify me on my phone</label>
         </div>
   );
 }
@@ -78,7 +82,7 @@ function RefusalCard({ a, task, guard, setOpenId, toast }: { a: Approval; task?:
   const r = refusalText(a, task?.agent);
   const fail = (e: unknown) => toast(String((e as Error).message || e));
   return <>
-    <div className="ap-h"><span className="dot needs-you" /><b>Task #{task?.num || a.actor} had a tool call refused</b></div>
+    <div className="ap-h"><span className="dot needs-you" /><b>{actorText(a, task ? [task] : [])} had a tool call refused</b></div>
     <pre className="ap-d">{a.detail}</pre>
     <div className="pc-note info refusal-help"><b>{r.who}</b><br />{r.todo}<br /><span className="sub">{r.where}</span></div>
     <div className="ap-a">
@@ -109,7 +113,7 @@ export function UndoLine({ a, toast, from }: { a: Approval; toast: (s: string) =
 // direction. The first click on a button asks for a second click. The second click saves the rule and approves this
 // card, so this message is sent one time. AllowChoices shows each rule in plain words above the buttons.
 const numbers = (a: Approval, allTasks: Task[]) => {
-  const num = (id: string, n?: number) => `#${n ?? allTasks.find(t => t.id === id)?.num ?? id}`;
+  const num = (id: string, n?: number | string) => refOf(n ?? allTasks.find(t => t.id === id)?.num ?? id);
   return { from: num(a.allow!.from, a.allow!.fromNum), to: num(a.allow!.to, a.allow!.toNum) };
 };
 // one way: "#12 → #15". both ways: "#12 ↔ #15". any sender: "any task → #15".

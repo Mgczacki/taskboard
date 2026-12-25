@@ -470,6 +470,11 @@ does not stop a task, and agents and `tb` do not read it.
   you see an error.
 - **Controllers of paired machines:** the sidebar lists each one under Controller. It opens in the same panel as every task, and you type in its terminal as on
   that machine. **New session…** there restarts the controller of that machine.
+- **Cards across machines:** the Waiting page, the notification stack, the task panel, the Permits page and the Inbox show the cards,
+  questions, message drafts and document reviews of every paired machine, with the machine name on each. You answer them on either
+  dashboard. The answer counts as a click on the dashboard of the machine that has the card. If the card changed after you read it,
+  nothing runs and you read it again. `tb approvals list` and `tb pending list` show these cards too, but the controller cannot answer them.
+  Both machines need a Taskboard version with this function.
 - **Groups across machines:** one machine owns each group and keeps its file, order, manager and rules. Every paired machine shows the
   group with the name of its owner, for example `Release · Studio`. Two machines can each own a group named `Release`. A
   group can hold tasks of any machine that its owner is paired with. The dashboard sends a change to the owner, so the owner must be online.

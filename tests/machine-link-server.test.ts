@@ -119,6 +119,17 @@ test('two machines pair over Tailscale with a code and reach each other with the
     assert.equal(back.status, 200, JSON.stringify(back.data));
     assert.equal(readFileSync(join(root, 'b', 'vault', 'tasks', 'fix-1', 'inbox', 'plan.md'), 'utf8'), '# plan a');
 
+    // a card of A shows on B, and a click on the dashboard of B answers it over the link (peer-cards.ts)
+    const reading = realpathSync(mkdtempSync(join(tmpdir(), 'tb-link-reading-')));
+    const task = { 'content-type': 'application/json', 'x-taskboard-token': token.a, 'x-tb-actor': 'fix-1', 'x-tb-task-token': readFileSync(join(root, 'a', 'state', 'task-tokens', 'fix-1'), 'utf8').trim() };
+    const asked = await send('a', 'POST', '/api/scope/request', { kind: 'read', path: reading, reason: 'Read the notes' }, task);
+    assert.ok(asked.data.approval?.id, JSON.stringify(asked.data));
+    const card = await until(async () => (await send('b', 'GET', '/api/approvals')).data.find((x: any) => x.id === `host-a~${asked.data.approval.id}`), 'b shows the card of a');
+    const approved = await send('b', 'POST', `/api/approvals/${card.id}/approve`, { seen: { card: asked.data.approval.id, version: card.seen } });
+    assert.equal(approved.status, 200, JSON.stringify(approved.data));
+    assert.equal((await send('a', 'GET', `/api/approvals/${asked.data.approval.id}`)).data.state, 'approved');
+    rmSync(reading, { recursive: true });
+
     // a signed request by hand: right, old, wrong key, and a route that stays closed
     const key = onA.link.key;
     const signed = (method: string, path: string, at = Date.now(), k = key) => ({ 'x-taskboard-link': `${identity('b')}.${at}.${createHmac('sha256', k).update(`${method} ${path}\n${at}`).digest('hex')}` });

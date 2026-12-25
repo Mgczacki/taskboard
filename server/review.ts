@@ -2,7 +2,7 @@
 // paragraphs or diagrams, then "Send feedback" writes the comments into the agent's inbox and tells the agent.
 // When the agent runs `tb review` again on the same file, that becomes the next version.
 // State: ~/.taskboard/reviews.json. Each requested version is copied to ~/.taskboard/reviews/<id>/v<N><ext>.
-import type { Express } from 'express';
+import type { Express, Request } from 'express';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
@@ -83,7 +83,8 @@ export async function sendFeedback(id: string): Promise<{ status: number; body: 
   return { status: 200, body: { path: target, version: x.version, comments: open.length, resumed: !!delivery.resumed, delivery: delivery.state, ...(delivery.reason ? { reason: delivery.reason } : {}) } };
 }
 
-export function mountReview(app: Express) {
+// others: the review items of the paired machines (peer-cards.ts)
+export function mountReview(app: Express, others: (req: Request, path: string) => Promise<any[]> = async () => []) {
   app.post('/api/review/request', (req, res) => {
     const path = docs.safePath(String(req.body.path || ''));
     if (!path) return res.status(400).json({ error: 'The file must exist inside the vault (~/AgentVault), usually in your outbox.' });
@@ -109,11 +110,12 @@ export function mountReview(app: Express) {
     res.json(item);
   });
 
-  app.get('/api/review', (req, res) => {
-    const items = Object.values(load()).filter(x => req.query.dismissed === '1' ? !!x.dismissedAt : !x.dismissedAt).map(x => {
+  app.get('/api/review', async (req, res) => {
+    const items: any[] = Object.values(load()).filter(x => req.query.dismissed === '1' ? !!x.dismissedAt : !x.dismissedAt).map(x => {
       const t = store.get(x.task);
       return { ...x, taskNum: t?.num, taskTitle: t?.title, agent: t?.agent, taskStatus: t?.status };
     });
+    items.push(...await others(req, `/api/review${req.query.dismissed === '1' ? '?dismissed=1' : ''}`));
     items.sort((a, b) => {
       const pa = a.state === 'pending' ? 0 : 1, pb = b.state === 'pending' ? 0 : 1;
       if (pa !== pb) return pa - pb;

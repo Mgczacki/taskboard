@@ -5,6 +5,7 @@ import { marked } from 'marked';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Task } from '../api';
 import { fmtWait } from '../api';
+import { refOf } from '../address';
 import { documentWindowUrl, fileUrl, inDocumentWindow } from './Docs';
 import { ManagerBadge } from './ManagerBoard';
 import { AgentChip, Kbd } from './ui';
@@ -20,7 +21,7 @@ interface Comment { id: string; v: number; block: number; quote: string; text: s
 interface Item {
   id: string; path: string; name: string; task: string; state: 'pending' | 'changes' | 'accepted'; version: number;
   versions: { v: number; at: string }[]; comments: Comment[]; requestedAt: string; updated: string; dismissedAt?: string;
-  taskNum?: number; taskTitle?: string; agent?: Task['agent']; taskStatus?: string;
+  machine?: { id: string; name: string; address?: string }; taskNum?: number | string; taskTitle?: string; agent?: Task['agent']; taskStatus?: string;
 }
 interface Block { raw: string; html: string; mermaid?: string }
 
@@ -103,10 +104,11 @@ export function InboxPage({ tasks, open, documentLink }: { tasks: Task[]; open: 
   useEffect(() => { load(); }, [tasks, load]);
 
   const item = items?.find(i => i.id === sel);
+  const at = item?.machine?.id || ''; // the paired machine that has the document
   useEffect(() => {
     setText(null); setPrevText(null); setCompare(false); setSelBtn(null);
     if (!item) return;
-    fetch(`/api/review/${item.id}/v/${item.version}`).then(r => r.ok ? r.text() : fetch(fileUrl(item.path)).then(x => x.text())).then(setText);
+    fetch(`/api/review/${item.id}/v/${item.version}`).then(r => r.ok ? r.text() : fetch(fileUrl(item.path, at)).then(x => x.text())).then(setText);
     if (item.version > 1) fetch(`/api/review/${item.id}/v/${item.version - 1}`).then(r => r.ok ? r.text() : null).then(setPrevText);
   }, [item?.id, item?.version]);
 
@@ -122,7 +124,7 @@ export function InboxPage({ tasks, open, documentLink }: { tasks: Task[]; open: 
   useEffect(() => {
     const root = docRef.current?.querySelector<HTMLElement>('.rv-md');
     if (!root || !item) return;
-    return decorateDocument(root, item.path);
+    return decorateDocument(root, item.path, at);
   }, [shown, item?.path]);
   const current = item ? item.comments.filter(c => c.v === item.version) : [];
   const unsent = current.filter(c => !c.sent);
@@ -231,7 +233,7 @@ export function InboxPage({ tasks, open, documentLink }: { tasks: Task[]; open: 
             <div key={i.id} className={`rv-qi ${i.id === sel ? 'on' : ''}`} onClick={() => setSel(i.id)}>
               <div className="rv-qt">{i.name}</div>
               <button className="btn ghost" onClick={e => { e.stopPropagation(); act(send('POST', `/api/review/${i.id}/${dismissed ? 'restore' : 'dismiss'}`)); }}>{dismissed ? 'Restore' : 'Dismiss'}</button>
-              <div className="rv-qs"><span>#{i.taskNum ?? '?'}</span><span className="chip">v{i.version}</span>{i.state === 'pending' && <span className="rv-wait">waiting {ago(i.requestedAt)}</span>}{i.state !== 'pending' && <span>{ago(i.updated)} ago</span>}</div>
+              <div className="rv-qs"><span>{refOf(i.taskNum ?? '?')}</span><span className="chip">v{i.version}</span>{i.state === 'pending' && <span className="rv-wait">waiting {ago(i.requestedAt)}</span>}{i.state !== 'pending' && <span>{ago(i.updated)} ago</span>}</div>
             </div>
           ))}
         </div>)}
@@ -241,16 +243,16 @@ export function InboxPage({ tasks, open, documentLink }: { tasks: Task[]; open: 
       {item && <section className="rv-main">
         <header className="rv-head">
           <div className="rv-title"><h2>{item.name}</h2><span className="chip">version {item.version}</span>{item.agent && <AgentChip a={item.agent} />}<ManagerBadge id={item.task} /></div>
-          <div className="rv-sub">From #{item.taskNum} {item.taskTitle} · <code>{item.path.replace(/^\/Users\/[^/]+/, '~')}</code></div>
+          <div className="rv-sub">From {refOf(item.taskNum ?? '?')} {item.taskTitle} · <code>{item.path.replace(/^\/Users\/[^/]+/, '~')}</code></div>
           <div className="rv-actions">
             <button className="btn" onClick={() => open(item.task, 'terminal')} disabled={!task}>Open agent terminal</button>
-            <a className="btn" href={inDocumentWindow(item.name) ? documentWindowUrl(item.path, item.name) : fileUrl(item.path)} target="_blank" rel="noreferrer" title="Open the file at full size in its own browser tab, with the comment and BTW controls. HTML runs in a sandbox without access to Taskboard.">Open in new tab ↗</a>
+            <a className="btn" href={inDocumentWindow(item.name) ? documentWindowUrl(item.path, item.name, at) : fileUrl(item.path, at)} target="_blank" rel="noreferrer" title="Open the file at full size in its own browser tab, with the comment and BTW controls. HTML runs in a sandbox without access to Taskboard.">Open in new tab ↗</a>
             {item.version > 1 && !isHtml(item.name) && <button className={`btn ${compare ? 'on' : ''}`} onClick={() => setCompare(c => !c)}>{compare ? `Show v${item.version} only` : `Compare v${item.version - 1} → v${item.version}`}</button>}
             <span style={{ flex: 1 }} />
             {item.dismissedAt ? <button className="btn" onClick={() => act(send('POST', `/api/review/${item.id}/restore`))}>Restore to inbox</button> : item.state === 'accepted'
               ? <button className="btn" onClick={() => act(send('POST', `/api/review/${item.id}/reopen`))}>Reopen</button>
               : <><button className="btn" disabled={hasPendingComments || sending} onClick={accept}>Accept <Kbd id="reviewAccept" /></button>
-                <button className="btn primary" disabled={!hasPendingComments || sending} onClick={sendFeedback}>{sending ? 'Sending…' : `Send comment to agent #${item.taskNum}`} <Kbd id="reviewSend" /></button></>}
+                <button className="btn primary" disabled={!hasPendingComments || sending} onClick={sendFeedback}>{sending ? 'Sending…' : `Send comment to agent ${refOf(item.taskNum ?? '?')}`} <Kbd id="reviewSend" /></button></>}
           </div>
           {item.state === 'changes' && <div className="banner">You sent comments on version {item.version}. The agent is revising; the next version appears here when it runs <code>tb review</code> again.</div>}
           {item.state === 'accepted' && <div className="banner">Accepted.</div>}
@@ -273,7 +275,7 @@ export function InboxPage({ tasks, open, documentLink }: { tasks: Task[]; open: 
         <div className={`rv-body ${isHtml(item.name) ? 'html' : ''}`}>
           <div className="rv-doc" ref={docRef} onMouseUp={onMouseUp}>
             {text === null && <div className="empty">Loading the document…</div>}
-            {text !== null && isHtml(item.name) && <iframe className="rv-frame" sandbox="allow-scripts allow-popups" src={fileUrl(item.path)} title={item.name} />}
+            {text !== null && isHtml(item.name) && <iframe className="rv-frame" sandbox="allow-scripts allow-popups" src={fileUrl(item.path, at)} title={item.name} />}
             {text !== null && !isHtml(item.name) && <div className="md doc rv-md">
               {shown.map((s, i) => {
                 const idx = blocks.indexOf(s.block); const cs = idx >= 0 ? commentsFor(idx) : [];

@@ -4,6 +4,7 @@
 // that starts to need the user. The Mac app (desktop/main.cjs) shows these notifications as macOS notifications. Its
 // Dock badge and menu-bar item count tasks, not cards, so they do not change here.
 import { useEffect, useRef } from 'react';
+import { refOf } from './address';
 import type { Approval, PendingItem } from './api';
 import { arrivals, liveApprovals, seenCards, stackEntries, type Seen, type StackEntry } from './stack';
 
@@ -18,7 +19,7 @@ export const setCardSound = (on: boolean) => write(SOUND_KEY, on);
 // the title and text of the notification for the arrived cards
 export function alertText(arrived: StackEntry[]): { title: string; body: string } {
   const first = arrived[0];
-  const what = first.approval ? first.approval.summary : first.item ? `#${first.item.taskNum} ${first.item.taskTitle}: ${first.item.question}` : '';
+  const what = first.approval ? first.approval.summary : first.item ? `${refOf(first.item.taskNum)} ${first.item.taskTitle}: ${first.item.question}` : '';
   const title = arrived.length === 1 ? (first.approval ? 'A card waits on you' : 'A question waits on you') : `${arrived.length} cards wait on you`;
   return { title, body: what.slice(0, 180) };
 }

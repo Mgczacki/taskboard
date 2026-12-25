@@ -10,7 +10,7 @@
 // rowMatches in waitingSummary.ts), for example only the tasks to review. The filter shows as a chip with Show all.
 // Dismissed lists the items that the user dismissed (server/dismiss.ts), with Bring back. A dismissed item is not in
 // the other views until its signature changes. Approval and Message cards have no Dismiss: they carry their own decision.
-import { taskRef } from '../address';
+import { actorText, isController, refOf, taskRef } from '../address';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Agent, Approval, Dismissal, PendingItem, QueuedMessage, Task } from '../api';
 import { ATTN, AGENT_NAME, api, fmtWait, useStore } from '../api';
@@ -45,8 +45,8 @@ export function waitingRows(tasks: Task[], approvals: Approval[], pending: Pendi
   const live = liveApprovals(approvals);
   const numOf = (id: string) => tasks.find(t => t.id === id);
   const rows: Row[] = [
-    ...pending.map(i => ({ id: `p:${i.id}`, at: i.createdAt, taskId: i.taskId, agent: i.agent, title: `#${i.taskNum} ${i.taskTitle}`, question: i.question, kind: KIND_LABEL[i.kind], risky: i.options.some(o => o.risk), screen: i.source === 'screen', item: i })),
-    ...live.map(a => { const t = numOf(a.actor); return { id: `a:${a.id}`, at: sortTime(a), taskId: t?.id, agent: t?.agent, title: a.actor === 'controller' ? 'The controller' : t ? `${taskRef(t)} ${t.title}` : a.actor, question: a.summary, kind: isMessage(a) ? 'Message' : KIND_OF_ACTION[a.action] || 'Approval', late: !!reminder(a), approval: a }; }),
+    ...pending.map(i => ({ id: `p:${i.id}`, at: i.createdAt, taskId: i.taskId, agent: i.agent, title: `${refOf(i.taskNum)} ${i.taskTitle}`, question: i.question, kind: KIND_LABEL[i.kind], risky: i.options.some(o => o.risk), screen: i.source === 'screen', item: i })),
+    ...live.map(a => { const t = numOf(a.actor); return { id: `a:${a.id}`, at: sortTime(a), taskId: t?.id, agent: t?.agent, title: isController(a) ? actorText(a, []) : t ? `${taskRef(t)} ${t.title}` : a.actor, question: a.summary, kind: isMessage(a) ? 'Message' : KIND_OF_ACTION[a.action] || 'Approval', late: !!reminder(a), approval: a }; }),
   ];
   for (const { t, q } of lateMessages(withController))
     rows.push({ id: `q:${t.id}:${q.id}`, at: q.queued, taskId: t.id, agent: t.agent, title: t.role === 'controller' ? 'The controller' : `${taskRef(t)} ${t.title}`, question: `${queueLabel(q)}. ${q.state === 'failed' ? 'The agent did not read it.' : q.seen || q.reason}`, kind: LATE_KIND, late: true, queued: { t, q } });
@@ -59,7 +59,7 @@ export function waitingRows(tasks: Task[], approvals: Approval[], pending: Pendi
 // the Dismissed view: newest dismiss first, with the card or task when it still waits (dismissRules.ts)
 export function dismissedRows(dismissals: Dismissal[], hidden: PendingItem[], tasks: Task[]): Row[] {
   return dismissedList(dismissals, hidden, tasks).map(({ dismissal: d, item, task, owner }) =>
-    ({ id: `d:${d.sig}`, at: d.at, taskId: d.taskId, agent: item?.agent || owner?.agent, title: `#${d.taskNum} ${d.title}`, question: d.question, kind: d.label, item, task, dismissal: d, done: true }));
+    ({ id: `d:${d.sig}`, at: d.at, taskId: d.taskId, agent: item?.agent || owner?.agent, title: `${refOf(d.taskNum)} ${d.title}`, question: d.question, kind: d.label, item, task, dismissal: d, done: true }));
 }
 
 export function WaitingPage({ tasks, allTasks, openTask, openController, toast }: { tasks: Task[]; allTasks: Task[]; openTask: (id: string) => void; openController: () => void; toast: Toast }) {
@@ -88,10 +88,10 @@ export function WaitingPage({ tasks, allTasks, openTask, openController, toast }
     window.addEventListener(SHOW_EVENT, on);
     return () => window.removeEventListener(SHOW_EVENT, on);
   }, []);
-  const done: Row[] = [...answered.map(i => ({ id: `p:${i.id}`, at: i.answer?.at || i.createdAt, taskId: i.taskId, agent: i.agent, title: `#${i.taskNum} ${i.taskTitle}`, question: i.question, kind: KIND_LABEL[i.kind], item: i, done: true })),
+  const done: Row[] = [...answered.map(i => ({ id: `p:${i.id}`, at: i.answer?.at || i.createdAt, taskId: i.taskId, agent: i.agent, title: `${refOf(i.taskNum)} ${i.taskTitle}`, question: i.question, kind: KIND_LABEL[i.kind], item: i, done: true })),
     // decided Message cards, with their result: sent, failed with the reason, rejected, or sent back
     // a refused-command card shows here when you dismissed it (or denied it, before Dismiss existed)
-    ...approvals.filter(a => (isMessage(a) || a.action !== 'tool-refusal' || ['dismissed', 'denied'].includes(a.state)) && ['approved', 'failed', 'denied', 'returned', 'dismissed', 'stale', ...(isMessage(a) ? [] : ['expired', 'unknown'])].includes(a.state)).map(a => { const t = tasks.find(x => x.id === a.actor); return { id: `a:${a.id}`, at: a.decidedBy?.at || a.created, taskId: t?.id, agent: t?.agent, title: a.actor === 'controller' ? 'The controller' : t ? `${taskRef(t)} ${t.title}` : a.actor, question: a.summary, kind: isMessage(a) ? 'Message' : KIND_OF_ACTION[a.action] || 'Approval', approval: a, done: true }; })]
+    ...approvals.filter(a => (isMessage(a) || a.action !== 'tool-refusal' || ['dismissed', 'denied'].includes(a.state)) && ['approved', 'failed', 'denied', 'returned', 'dismissed', 'stale', ...(isMessage(a) ? [] : ['expired', 'unknown'])].includes(a.state)).map(a => { const t = tasks.find(x => x.id === a.actor); return { id: `a:${a.id}`, at: a.decidedBy?.at || a.created, taskId: t?.id, agent: t?.agent, title: isController(a) ? actorText(a, []) : t ? `${taskRef(t)} ${t.title}` : a.actor, question: a.summary, kind: isMessage(a) ? 'Message' : KIND_OF_ACTION[a.action] || 'Approval', approval: a, done: true }; })]
     .sort((x, y) => y.at.localeCompare(x.at));
   const test: Record<View, (r: Row) => boolean> = {
     all: () => true, questions: r => !!r.item, answered: () => true, messages: r => r.kind === 'Message' || r.kind === LATE_KIND,
@@ -141,8 +141,8 @@ export function WaitingPage({ tasks, allTasks, openTask, openController, toast }
           <div className="pc-note info">{cur.dismissal.until ? <>The agent still waits on this answer. The card was not answered. {backAt(cur.dismissal)}</> : <>Hidden until something new happens for this item. The task status is not changed.</>}{!cur.item && !cur.task && ' The item no longer waits. Taskboard removes this entry soon.'}</div>
           <div className="pc-row"><button className="btn primary" onClick={() => void bringBack(cur.dismissal!.sig, toast)} title="Show this item again in the lists">Bring back</button><button className="btn" onClick={() => openTask(cur.dismissal!.taskId)}>Open task panel</button></div></div>}
         {cur.item && !cur.done && <PendingCard key={cur.id} item={cur.item} openTask={openTask} toast={toast} />}
-        {cur.item && cur.done && !cur.dismissal && <div className={`pcard ${cur.item.state}`}><div className="pc-h"><b>#{cur.item.taskNum} {cur.item.taskTitle}</b><AgentChip a={cur.item.agent} /><span className="chip">{KIND_LABEL[cur.item.kind]}</span></div><p className="pc-q">{cur.item.question}</p>
-          <div className={`pc-note ${cur.item.state === 'answered' ? 'ok' : 'info'}`}>{cur.item.answer ? <><b>Answered:</b> {cur.item.answer.label} · by {cur.item.answer.by === 'permissions' ? 'Settings > Permissions (auto-approved)' : cur.item.answer.by === 'controller' ? `the controller (${cur.item.answer.rule})` : 'you'} · {new Date(cur.item.answer.at).toLocaleTimeString()}{cur.item.answer.tasks ? ` · one answer for ${cur.item.answer.tasks.map(n => '#' + n).join(', ')}` : ''}<br />{cur.item.result}</> : cur.item.result}</div><UnknownReplyResult item={cur.item} /></div>}
+        {cur.item && cur.done && !cur.dismissal && <div className={`pcard ${cur.item.state}`}><div className="pc-h"><b>{refOf(cur.item.taskNum)} {cur.item.taskTitle}</b><AgentChip a={cur.item.agent} /><span className="chip">{KIND_LABEL[cur.item.kind]}</span></div><p className="pc-q">{cur.item.question}</p>
+          <div className={`pc-note ${cur.item.state === 'answered' ? 'ok' : 'info'}`}>{cur.item.answer ? <><b>Answered:</b> {cur.item.answer.label} · by {cur.item.answer.by === 'permissions' ? 'Settings > Permissions (auto-approved)' : cur.item.answer.by === 'controller' ? `the controller (${cur.item.answer.rule})` : 'you'} · {new Date(cur.item.answer.at).toLocaleTimeString()}{cur.item.answer.tasks ? ` · one answer for ${cur.item.answer.tasks.map(refOf).join(', ')}` : ''}<br />{cur.item.result}</> : cur.item.result}</div><UnknownReplyResult item={cur.item} /></div>}
         {cur.queued && <QueuedCard t={cur.queued.t} q={cur.queued.q} openTask={openTask} openController={openController} toast={toast} />}
         {cur.approval && <ApprovalCard key={cur.id} a={cur.approval} allTasks={allTasks} setOpenId={openTask} openController={openController} toast={toast} />}
         {cur.task && !cur.dismissal && <div className="pcard"><div className="pc-h"><Dot s={cur.task.status} /><b>{taskRef(cur.task)} {cur.task.title}</b><StatusLabel s={cur.task.status} /><AgentChip a={cur.task.agent} /><span className="pc-sp" /><span className="pc-age">waiting {fmtWait(cur.task.waitMin)}</span></div>
