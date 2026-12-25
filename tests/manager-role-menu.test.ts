@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { isValidElement, type ReactElement, type ReactNode } from 'react';
+import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 // The web modules need a few browser objects when they load: api.ts opens the events socket, keys.ts reads
@@ -15,7 +15,7 @@ Object.assign(g, {
 });
 g.window = g;
 const { ManagerRoleView, doneText } = await import('../web/src/components/ManagerBoard.tsx');
-const { NO_GROUP_HINT, groupManager, managerGroupsOf, managerMenu, scopeOf, setManager, setManagerGroups } = await import('../web/src/managerBoard.ts');
+const { NO_GROUP_HINT, OTHER_MACHINE_HINT, loadScope, managerCandidates, groupManager, managerGroupsOf, managerMenu, scopeOf, setManager, setManagerGroups } = await import('../web/src/managerBoard.ts');
 type Scope = NonNullable<ReturnType<typeof scopeOf>>;
 type Menu = Exclude<ReturnType<typeof managerMenu>, { hidden: true }>;
 type Choice = Menu['choices'][number];
@@ -230,4 +230,44 @@ test('the canvas header, its narrow menu and the task panel show the item, and t
   const board = readFileSync(new URL('../web/src/components/ManagerBoard.tsx', import.meta.url), 'utf8');
   assert.match(board, /scope\.group\.tasks\.includes\(t\.id\) && \(t\.id === manager \|\| canManage\(t\)\)/);
   assert.match(board, /t\.status !== 'archived' && t\.status !== 'parked'/);
+});
+
+// task 10: a group of a paired machine has its manager on that machine
+const studio = { id: 'studio', name: 'Studio', address: 'studio' };
+test('the manager list of a group holds the tasks of the machine that owns the group', () => {
+  const far = { ...task('studio~a', 1), machine: studio }, aside = { ...task('studio~b', 2, 'parked'), machine: studio }, near = task('a', 1);
+  const list = (g: Parameters<typeof managerCandidates>[0]) => managerCandidates(g, [far, aside, near]).map(t => t.id);
+  const tasks = ['studio~a', 'studio~b', 'a'];
+  assert.deepEqual(list({ machine: studio, tasks }), ['studio~a']);
+  assert.deepEqual(list({ machine: studio, tasks, manager: 'studio~b' }), ['studio~a', 'studio~b'], 'the present manager stays in the list');
+  assert.deepEqual(list({ tasks }), ['a']);
+  assert.deepEqual(list({ machine: { id: 'mini', name: 'Mini' }, tasks }), []);
+});
+
+test('a task of a paired machine gets the manager item for the groups of its machine only', () => {
+  const t = { ...task('studio~a', 7), machine: studio }, other = { ...task('studio~b', 8), machine: studio };
+  const far = { ...group('studio~g', 'Moments', ['studio~a', 'studio~b']), machine: studio }, near = group('g', 'Local', ['studio~a']);
+  const menu = (g: typeof near[]) => { setManagerGroups(g); return managerMenu(t, g, [t, other]) as Menu; };
+  assert.deepEqual(menu([far, near]).choices.map(c => [c.kind, c.label]), [['make', 'Make manager of Moments · Studio']]);
+  assert.equal(menu([{ ...far, manager: 'studio~b' }]).label, 'Replace studio#8 as manager of Moments · Studio');
+  assert.equal(menu([near]).hint, OTHER_MACHINE_HINT);
+  assert.equal(menu([]).hint, NO_GROUP_HINT);
+});
+
+test('the group menu lists the tasks of a paired machine for its group, and says why a list is empty', async () => {
+  const { ManagerScope } = await import('../web/src/components/ManagerBoard.tsx');
+  const far = { ...task('studio~a', 7), machine: studio }, list = [far, task('a', 1)];
+  const html = async (g: object) => {
+    await loadScope('studio~g', async () => ({ json: async () => ({ ...scope(), group: { id: 'studio~g', name: 'Moments', ...g } }) }));
+    return renderToStaticMarkup(createElement(ManagerScope, { group: 'studio~g', tasks: list }));
+  };
+  const own = await html({ machine: studio, tasks: ['studio~a'] });
+  assert.match(own, /<option value="studio~a">studio#7 Task 7<\/option>/);
+  assert.doesNotMatch(own, /not in the list/);
+  const mixed = await html({ machine: studio, tasks: ['studio~a', 'a'] });
+  assert.doesNotMatch(mixed, /<option value="a">/);
+  assert.match(mixed, /saved on Studio, so its manager must be a task of that machine\. 1 task of another machine is not in the list/);
+  // the machine of the group is off, and this page never read the group
+  await loadScope('studio~off', async () => ({ json: async () => ({ error: 'Studio is not reachable. Nothing was sent.' }) }));
+  assert.match(renderToStaticMarkup(createElement(ManagerScope, { group: 'studio~off', tasks: list })), /Studio is not reachable/);
 });

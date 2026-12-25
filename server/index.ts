@@ -557,36 +557,6 @@ app.get('/api/board', (req, res) => {
 // Each group that has a live manager task, with its caps and their use, for the Manager badge on the dashboard
 app.get('/api/managers', (_req, res) => res.json(groups.all().filter(g => g.manager && managerRole.role(g.manager)?.id === g.id)
   .map(g => ({ group: g.id, name: g.name, manager: g.manager, num: store.get(g.manager!)?.num, caps: managerRole.DEFAULT_CAPS, usage: managerRole.usage(g) }))));
-app.get('/api/manager/:group', (req, res) => {
-  const g = groups.all().find(x => x.id === req.params.group || x.name === req.params.group);
-  if (!g) return res.status(404).end();
-  res.json({ group: g, manager: g.manager ? store.get(g.manager) : null, caps: managerRole.DEFAULT_CAPS, actions: managerRole.actions(g.id),
-    preset: g.manager ? managerRole.presetOf(g) : null, defaultPreset: managerRole.DEFAULT_PRESET, presets: managerRole.PRESETS, never: managerRole.NEVER, rule: managerRole.RULE_TEXT, ruleLimits: managerRole.RULE_LIMIT_TEXT });
-});
-app.post('/api/manager/:group', (req, res) => {
-  const g = groups.all().find(x => x.id === req.params.group || x.name === req.params.group);
-  if (!g) return res.status(404).end();
-  const task = req.body.task ? store.all().find(x => x.id === String(req.body.task) || String(x.num) === String(req.body.task).replace(/^#/, '')) : undefined;
-  if (req.body.task && !task) return res.status(404).json({ error: 'The manager task does not exist.' });
-  const dashboard = fromDashboard(req);
-  const controller = isController(req);
-  if (!dashboard && !controller) return res.status(403).json({ error: 'Only the dashboard or controller on the user request sets a manager.' });
-  let words = String(req.body.userRequest || '').trim();
-  const preset = req.body.preset ? String(req.body.preset) as managerRole.ManagerPreset : undefined;
-  if (preset && !(preset in managerRole.PRESETS)) return res.status(400).json({ error: 'Choose the preset watch, direct or create.' });
-  if (preset && !task) return res.status(400).json({ error: 'A preset needs a manager task.' });
-  if (controller && preset && !words.toLowerCase().includes(managerRole.PRESETS[preset].name.toLowerCase())) return res.status(403).json({ error: 'The user message must name the preset.' });
-  if (controller) {
-    const current = g.manager ? store.get(g.manager)?.num : undefined;
-    try {
-      words = checkGroupRequest(words, { change: task ? 'set-manager' : 'remove-manager', group: g.name, tasks: task ? [task.num] : [],
-        mayName: !task && current !== undefined ? [current] : [], otherGroups: otherGroupNames(g.id) },
-      w => managerRole.actions(g.id).filter(x => x.userRequest && groupRequest.unquote(x.userRequest) === w).length);
-    } catch (e) { return res.status(403).json({ error: (e as Error).message }); }
-  }
-  try { res.json({ group: managerRole.set(g, task, dashboard ? 'user' : 'controller', controller ? words : undefined, preset) }); }
-  catch (e) { fail(res, e); }
-});
 app.get('/api/standing-approvals', (_req, res) => res.json(standing.all()));
 app.post('/api/standing-approvals', (req, res) => {
   if (!fromDashboard(req)) return res.status(403).json({ error: 'Only the dashboard sets standing approvals.' });
@@ -1735,6 +1705,8 @@ function managementRoute(method: string, path: string) {
   if (method === 'POST') return /^\/api\/groups\/(?:move|order|restore|[^/]+\/order)$/.test(path);
   return (method === 'PATCH' || method === 'DELETE') && /^\/api\/groups\/[^/]+$/.test(path);
 }
+// the manager of one group: read (GET) and set (POST). The machine that keeps the group file checks and saves the role.
+const managerPath = /^\/api\/manager\/[^/]+$/;
 const groupView = (g: groups.Group) => { const f = machines.fleet(); return { ...g, tasks: g.tasks.map(t => addresses.toLocal(t, f)) }; };
 // another Taskboard server gets the ids of the group file and turns them into its own ids (machines.ts viewGroup)
 const groupOut = (req: express.Request) => req.body?.peerDashboardMethod ? (g: groups.Group) => g : groupView;
@@ -1752,8 +1724,13 @@ function groupMembers(ids: unknown): string[] {
 }
 // The machine and path for a request about a group of another machine, or null
 function groupTarget(req: express.Request): { machine: string; path: string } | null {
-  if (req.method === 'GET') return null;
   const at = (id: unknown) => typeof id === 'string' ? machines.split(id) : null;
+  if (managerPath.test('/api' + req.path)) {
+    const ref = decodeURIComponent(req.path.slice('/manager/'.length)), s = at(ref);
+    // this route also takes a group name, and a name of this machine can hold "~"
+    return s && !groups.all().some(g => g.name === ref) ? { machine: s.machine, path: `/api/manager/${encodeURIComponent(s.id)}` } : null;
+  }
+  if (req.method === 'GET') return null;
   if (req.path === '/groups/restore') { const s = at(req.body?.id); return s && { machine: s.machine, path: '/api/groups/restore' }; }
   // a move between groups of two machines is one add and one remove (the move route)
   if (req.path === '/groups/move') { const from = at(req.body?.fromId), to = at(req.body?.toId); return from && from.machine === to?.machine ? { machine: from.machine, path: '/api/groups/move' } : null; }
@@ -1766,7 +1743,7 @@ function groupBodyFor(m: machines.Machine, body: any) {
   const f = machines.fleet(), task = (id: unknown) => addresses.toOwner(String(id), m, f), group = (id: string) => machines.split(id)?.id ?? id;
   const out = { ...body }; delete out.machine;
   for (const k of ['tasks', 'add', 'remove', 'ids']) if (out[k] !== undefined) out[k] = Array.isArray(out[k]) ? out[k].map(task) : task(out[k]);
-  for (const k of ['taskId', 'manager']) if (out[k]) out[k] = task(out[k]);
+  for (const k of ['taskId', 'manager', 'task']) if (out[k]) out[k] = task(out[k]);
   for (const k of ['id', 'fromId', 'toId']) if (out[k]) out[k] = group(out[k]);
   return out;
 }
@@ -1790,7 +1767,7 @@ function fromDashboardOrManagementPeer(req: express.Request) {
   if (fromDashboard(req)) return true;
   if (req.get('x-tb-actor') || req.body?.peerDashboardMethod !== req.method) return false;
   const path = req.originalUrl.split('?')[0];
-  if (!managementRoute(req.method, path) && !(req.method === 'POST' && scopeRemovalPath.test(path))) return false;
+  if (!managementRoute(req.method, path) && !(req.method === 'POST' && (scopeRemovalPath.test(path) || managerPath.test(path)))) return false;
   try { transfer.peer(req); return true; } catch { return false; }
 }
 // ---------- messages and files between machines (peer-mail.ts) ----------
@@ -1958,13 +1935,14 @@ app.use('/api', async (req, res, next) => {
     try { return await sendToPeerTask(req, res, caller, decodeURIComponent(m[1])); } catch (e) { return fail(res, e); }
   }
   let body = req.method === 'GET' ? undefined : { ...req.body, ...(target.path === '/api/tasks' ? { machine: undefined } : {}) };
-  if (remoteGroup) try { body = groupBodyFor(mc, body); } catch (e) { return fail(res, e); }
+  if (remoteGroup && body) try { body = groupBodyFor(mc, body); } catch (e) { return fail(res, e); }
   const transferAction = /\/transfer\/(move|recover)$/.test(target.path);
   // A browser action that only the dashboard may take (sound, reset, a file upload, sign-ins) goes signed, like a transfer: the other
   // machine accepts it only from a machine that it is paired with (runtime-routes.ts dashboardOnly).
   const fromDashboard = dashboardComputerUseGrant(req.get('origin'), req.get('x-tb-actor'), req.get('x-taskboard-token'));
   const browserAction = fromDashboard && /^\/api\/tasks\/[^/]+\/browser\/(sound|reset|upload|signins\/[a-z-]+)$/.test(target.path);
-  const managementAction = managementRoute(req.method, target.path) || (req.method === 'POST' && scopeRemovalPath.test(target.path));
+  const managerAction = req.method === 'POST' && managerPath.test(target.path);
+  const managementAction = managementRoute(req.method, target.path) || managerAction || (req.method === 'POST' && scopeRemovalPath.test(target.path));
   const managementRead = req.method === 'GET' && originOk(req.get('origin')) && !req.get('x-tb-actor');
   if (managementAction && !machines.secure(mc)) {
     return res.status(400).json({ error: 'Peer management requires HTTPS or a local machine address.' });
@@ -1988,7 +1966,11 @@ app.use('/api', async (req, res, next) => {
     }
     // typing can resume the task first, which takes longer than other requests
     const r = await machines.call(mc, req.method, path, relay?.payload || body, relay?.headers, /\/(send|resume|inbox\/tell)$/.test(target.path) ? 60_000 : undefined);
-    if (managementAction && target.path.startsWith('/api/groups') && req.method !== 'GET' && r.status < 400) await machines.poll(mc);
+    if (managementAction && (managerAction || target.path.startsWith('/api/groups')) && req.method !== 'GET' && r.status < 400) await machines.poll(mc);
+    // this server sent a signed dashboard request, so this answer comes from a Taskboard that does not read the signature here
+    if (managerAction && r.status === 403 && r.data?.error === MANAGER_USER_ONLY)
+      return res.status(502).json({ error: `Update Taskboard on ${mc.name} to set the manager of its groups here. Nothing changed.` });
+    if (managerPath.test(target.path) && r.status < 400 && r.type.includes('json')) return res.status(r.status).json(machines.viewManager(mc, r.data));
     if (remoteGroup && r.status < 400 && r.type.includes('json')) {
       const shown = (g: any) => g?.id && Array.isArray(g.tasks) ? machines.viewGroup(mc, g) : g;
       return res.status(r.status).json(Array.isArray(r.data) ? r.data.map(shown) : shown(r.data));
@@ -2424,6 +2406,39 @@ app.post('/api/canvas/order', (req, res) => {
   if (typeof view !== 'string' || !canvasOrder.validKey(view)) return fail(res, 'view must be ungrouped, needs, live or t:<task ids>');
   if (!Array.isArray(ids) || !ids.every(x => typeof x === 'string' && x)) return fail(res, 'ids must be a list of task ids');
   try { canvasOrder.set(view, ids); res.json(canvasOrder.all()); } catch (e) { fail(res, e); }
+});
+// These two routes come after the middleware that sends a request to the machine that owns the group (groupTarget).
+const MANAGER_USER_ONLY = 'Only the dashboard or controller on the user request sets a manager.';
+app.get('/api/manager/:group', (req, res) => {
+  const g = groups.all().find(x => x.id === req.params.group || x.name === req.params.group);
+  if (!g) return res.status(404).end();
+  res.json({ group: g, manager: g.manager ? store.get(g.manager) : null, caps: managerRole.DEFAULT_CAPS, actions: managerRole.actions(g.id),
+    preset: g.manager ? managerRole.presetOf(g) : null, defaultPreset: managerRole.DEFAULT_PRESET, presets: managerRole.PRESETS, never: managerRole.NEVER, rule: managerRole.RULE_TEXT, ruleLimits: managerRole.RULE_LIMIT_TEXT });
+});
+app.post('/api/manager/:group', (req, res) => {
+  const g = groups.all().find(x => x.id === req.params.group || x.name === req.params.group);
+  if (!g) return res.status(404).end();
+  const task = req.body.task ? store.all().find(x => x.id === String(req.body.task) || String(x.num) === String(req.body.task).replace(/^#/, '')) : undefined;
+  if (req.body.task && addresses.split(String(req.body.task))) return res.status(400).json({ error: 'A manager must be a task of the machine that holds the group.' });
+  if (req.body.task && !task) return res.status(404).json({ error: 'The manager task does not exist.' });
+  const dashboard = fromDashboardOrManagementPeer(req);
+  const controller = isController(req);
+  if (!dashboard && !controller) return res.status(403).json({ error: MANAGER_USER_ONLY });
+  let words = String(req.body.userRequest || '').trim();
+  const preset = req.body.preset ? String(req.body.preset) as managerRole.ManagerPreset : undefined;
+  if (preset && !(preset in managerRole.PRESETS)) return res.status(400).json({ error: 'Choose the preset watch, direct or create.' });
+  if (preset && !task) return res.status(400).json({ error: 'A preset needs a manager task.' });
+  if (controller && preset && !words.toLowerCase().includes(managerRole.PRESETS[preset].name.toLowerCase())) return res.status(403).json({ error: 'The user message must name the preset.' });
+  if (controller) {
+    const current = g.manager ? store.get(g.manager)?.num : undefined;
+    try {
+      words = checkGroupRequest(words, { change: task ? 'set-manager' : 'remove-manager', group: g.name, tasks: task ? [task.num] : [],
+        mayName: !task && current !== undefined ? [current] : [], otherGroups: otherGroupNames(g.id) },
+      w => managerRole.actions(g.id).filter(x => x.userRequest && groupRequest.unquote(x.userRequest) === w).length);
+    } catch (e) { return res.status(403).json({ error: (e as Error).message }); }
+  }
+  try { res.json({ group: managerRole.set(g, task, dashboard ? 'user' : 'controller', controller ? words : undefined, preset) }); }
+  catch (e) { fail(res, e); }
 });
 app.patch('/api/groups/:id', (req, res) => {
   const { name, color, tasks, add, remove } = req.body; const g = groups.get(req.params.id); if (!g) return res.status(404).end();

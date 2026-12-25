@@ -125,6 +125,14 @@ const tag = (m: Machine, t: any) => ({ ...t, id: m.id + SEP + t.id, machine: tag
 // The groups that a machine owns, as this server shows them: the group id and the tasks have ids of this server.
 export const viewGroup = (m: Machine, g: any) => ({ ...g, id: m.id + SEP + g.id, machine: tagOf(m),
   tasks: (g.tasks || []).map((t: string) => fromOwner(t, m, fleet())), manager: g.manager ? fromOwner(g.manager, m, fleet()) : undefined });
+// The answer of GET or POST /api/manager/<group> on the machine that owns the group, with ids of this server.
+// An audit line can name something that is not a task (user, controller), so only an id of a known task changes.
+export function viewManager(m: Machine, d: any) {
+  const task = (id: unknown) => typeof id !== 'string' ? id : split(id) ? toLocal(id, fleet()) : state.get(m.id)?.tasks.some(t => t.id === m.id + SEP + id) ? m.id + SEP + id : id;
+  const line = (a: any) => ({ ...a, group: m.id + SEP + a.group, actor: task(a.actor), target: task(a.target) });
+  return { ...d, ...(d.group ? { group: Array.isArray(d.group.tasks) ? viewGroup(m, d.group) : line(d.group) } : {}),
+    ...(d.manager ? { manager: tag(m, d.manager) } : {}), ...(Array.isArray(d.actions) ? { actions: d.actions.map(line) } : {}) };
+}
 export const remoteGroups = () => machines.flatMap(m => (state.get(m.id)?.groups || []).map(g => viewGroup(m, g)));
 
 // The server at this address can change. A machine that comes online reports its identity before its data is used.

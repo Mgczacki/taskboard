@@ -670,8 +670,10 @@ switch (cmd) {
     if (args[1] === 'remove' && (args[2] || preset)) { console.error('tb manager remove takes only --group and --user-request.'); process.exit(1); }
     if (args[1] === 'set' && !args[2]) { console.error('Give a task to manage the group. Use tb manager remove to remove the role.'); process.exit(1); }
     if (args[2] === 'none' && preset) { console.error('A preset needs a manager task.'); process.exit(1); }
+    const gs = await call('GET', '/api/groups'), g = groupNamed(gs, group);
+    if (!g) noGroup(gs, group);
     const taskRef = args[1] === 'remove' || args[2] === 'none' ? null : (await task(args[2])).id;
-    console.log(JSON.stringify(await call('POST', `/api/manager/${encodeURIComponent(group)}`, { task: taskRef, userRequest, ...(preset ? { preset } : {}) }), null, 2));
+    console.log(JSON.stringify(await call('POST', `/api/manager/${encodeURIComponent(g.id)}`, { task: taskRef, userRequest, ...(preset ? { preset } : {}) }), null, 2));
     break;
   }
   case 'delegation': {

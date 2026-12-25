@@ -705,11 +705,11 @@ function GroupMenu({ g, tasks, onHide, archiveCount, onArchiveAll, close, onDele
   return (
     <div className="gmenu" style={{ left: 12, top: 44 }} onKeyDown={e => { if (e.key === 'Escape') close(); }}>
       <h4>Group</h4>
-      {g.machine && <div style={{ color: 'var(--dim)', margin: '0 0 8px' }}>This group belongs to {g.machine.name}. Your changes are saved there. Set its manager on that machine.</div>}
+      {g.machine && <div style={{ color: 'var(--dim)', margin: '0 0 8px' }}>This group belongs to {g.machine.name}. Your changes are saved there. Set its delegation and autonomous work on that machine.</div>}
       <input type="text" value={name} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { api.updateGroup(g.id, { name }); close(); } }} />
       <div style={{ color: 'var(--dim)', margin: '8px 0 2px' }}>Colour</div>
       <div className="colors">{GCOLORS.map(c => <i key={c} className={c === g.color ? 'on' : ''} style={{ background: c }} onClick={() => api.updateGroup(g.id, { color: c })} />)}</div>
-      {!g.machine && <ManagerScope group={g.id} tasks={tasks} />}
+      <ManagerScope group={g.id} tasks={tasks} />
       <div className="mi" onClick={() => { openInWindow('g:' + g.id); close(); }}>↗ Open in its own window</div>
       <div className="mi" onClick={() => onHide(g)}>Hide group <span style={{ color: 'var(--dim)' }}>(tasks are not affected)</span></div>
       {!g.machine && <div className="mi" title="The state of every set of linked tasks that holds a task of this group" onClick={() => { showLinkedWork({ group: g.id }); close(); }}>Show linked work</div>}

@@ -3,7 +3,7 @@ import { isStaleMerge, REFRESH_LABEL } from '../staleCard';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { api, useStore, useStoreValue } from '../api';
 import { CONFIRM_MS, cardTime, needsConfirm } from '../clickGuard';
-import { badgeTitle, boardOf, loadBoards, boardSummary, fmtAge, loadScope, managerGroupsOf, managerMenu, managersVersion, needAction, refreshManagerDetails, rowOf, scopeOf, setManager, subscribeManagers, waitLabel, watchBoards, type Audit, type BoardRow, type FindCard, type ManagerReport, type ManagerChoice, type ManagerMenu, type PresetKey, type Scope } from '../managerBoard';
+import { badgeTitle, boardOf, loadBoards, boardSummary, fmtAge, loadScope, managerCandidates, managerGroupsOf, managerMenu, managersVersion, needAction, refreshManagerDetails, rowOf, scopeError, scopeOf, setManager, subscribeManagers, waitLabel, watchBoards, type Audit, type BoardRow, type FindCard, type ManagerReport, type ManagerChoice, type ManagerMenu, type PresetKey, type Scope } from '../managerBoard';
 import { PopMenu } from './PopMenu';
 import { DelegationSettings } from './DelegationSettings';
 import { GroupAutonomy } from './AutonomySettings';
@@ -11,7 +11,7 @@ import { GroupAutonomy } from './AutonomySettings';
 type TaskRef = { id: string; num: number; title: string; machine?: { id: string; name: string } };
 type RoleTask = TaskRef & { status: string; role?: string };
 
-const useManagers = () => useSyncExternalStore(subscribeManagers, managersVersion);
+const useManagers = () => useSyncExternalStore(subscribeManagers, managersVersion, managersVersion);
 // The shared manager scope of a group (managerBoard.ts scopeOf), read again when the view opens
 function useScope(group: string) {
   useManagers();
@@ -159,14 +159,19 @@ export function ManagerScope({ group, tasks }: { group: string; tasks: (TaskRef 
   const scope = useScope(group);
   const [error, setError] = useState('');
   const change = (body: { task: string | null; preset?: PresetKey }) => { setError(''); setManager(group, body).catch(e => setError(String((e as Error).message || e))); };
-  if (!scope) return <div className="manager-scope sub">Loading the manager…</div>;
+  const unread = scopeError(group);
+  if (!scope) return <div className={`manager-scope ${unread ? 'sel-warn' : 'sub'}`}>{unread || 'Loading the manager…'}</div>;
   const manager = scope.group.manager || '';
   const key = scope.preset || scope.defaultPreset;
   const preset = scope.presets?.[key];
+  const list = managerCandidates(scope.group, tasks), owner = scope.group.machine;
+  // tasks of the group that are on another machine than the group: they cannot manage it, so the list leaves them out
+  const elsewhere = tasks.filter(t => scope.group.tasks.includes(t.id) && t.status !== 'archived' && t.machine?.id !== owner?.id).length;
   return <div className="manager-scope">
     <label style={{ color: 'var(--dim)', margin: '8px 0 2px' }}>◆ Manager <select value={manager} onChange={e => change({ task: e.target.value || null })}>
-      <option value="">None</option>{tasks.filter(t => !t.machine && scope.group.tasks.includes(t.id) && (t.id === manager || canManage(t))).map(t => <option key={t.id} value={t.id}>{taskRef(t)} {t.title}</option>)}
+      <option value="">None</option>{list.map(t => <option key={t.id} value={t.id}>{taskRef(t)} {t.title}</option>)}
     </select></label>
+    {elsewhere > 0 && <div className="sub">This group is saved on {owner?.name || 'this machine'}, so its manager must be a task of that machine. {elsewhere} {elsewhere === 1 ? 'task' : 'tasks'} of another machine {elsewhere === 1 ? 'is' : 'are'} not in the list.</div>}
     {preset && <>
       <label style={{ color: 'var(--dim)' }}>Preset <select value={key} disabled={!manager} title={manager ? 'What the manager may do without a card' : 'Choose a manager first. A new manager gets this default preset.'}
         onChange={e => change({ task: manager, preset: e.target.value as PresetKey })}>
@@ -174,16 +179,11 @@ export function ManagerScope({ group, tasks }: { group: string; tasks: (TaskRef 
       </select></label>
       <PresetText scope={scope} preset={key} />
     </>}
-    <DelegationSettings group={group} />
-    <GroupAutonomy key={group} group={group} />
+    {!owner && <><DelegationSettings group={group} /><GroupAutonomy key={group} group={group} /></>}
     {error && <div className="sel-warn">{error}</div>}
     <div className="sub">Limits: {Object.entries(scope.caps).map(([key, value]) => `${key} ${value}`).join(' · ')}</div>
   </div>;
 }
-
-// The server refuses the controller, an archived task and a task that is set aside (server/manager-role.ts set()),
-// so the Manager drop-down of the group menu lists only the other tasks of the group, and the current manager.
-const canManage = (t: { id: string; status?: string; role?: string }) => t.role !== 'controller' && t.id !== 'controller' && t.status !== 'archived' && t.status !== 'parked';
 
 // What a preset allows, with the group manager rule. The group menu and the confirm panel of a task menu show the same text.
 function PresetText({ scope, preset, who = 'the manager', rule = true }: { scope: Scope; preset: PresetKey; who?: string; rule?: boolean }) {
@@ -247,10 +247,12 @@ function ManagerRole({ t, menu, close, toast, listFirst }: { t: RoleTask; menu: 
     pick={c => { setStep(c); setPicked(null); setError(''); }} setPreset={setPicked} confirm={() => void confirm()} cancel={() => { if (step && !only) { setStep(null); setError(''); } else close(); }} />;
 }
 
+// The present manager is on the machine of the group, as t is
+const currentRef = (t: TaskRef, c: ManagerChoice) => c.current?.num ? taskRef({ num: c.current.num, machine: t.machine }) : c.current?.id;
 export function doneText(t: TaskRef, c: ManagerChoice, presetName: string) {
   if (c.kind === 'stop') return `${taskRef(t)} no longer manages ${c.group.name}.`;
   if (c.kind === 'preset') return `${taskRef(t)} manages ${c.group.name} with the preset ${presetName} now.`;
-  if (c.kind === 'replace') return `${taskRef(t)} now manages ${c.group.name} in place of ${c.current?.num ? `#${c.current.num}` : c.current?.id}, with the preset ${presetName}.`;
+  if (c.kind === 'replace') return `${taskRef(t)} now manages ${c.group.name} in place of ${currentRef(t, c)}, with the preset ${presetName}.`;
   return `${taskRef(t)} now manages ${c.group.name} with the preset ${presetName}.`;
 }
 
@@ -274,7 +276,7 @@ export function ManagerRoleView({ t, menu, step, scope, preset, busy, error, pic
     </div>)}
   </div>;
   const g = step.group.name;
-  const cur = step.current?.num ? `#${step.current.num}` : step.current?.id;
+  const cur = currentRef(t, step);
   const head = step.kind === 'stop' ? `Stop managing ${g}?` : step.kind === 'preset' ? `Change the preset of ${taskRef(t)} in ${g}`
     : step.kind === 'replace' ? `Replace ${cur} as manager of ${g}?` : `Make ${taskRef(t)} manager of ${g}?`;
   const action = step.kind === 'stop' ? 'Stop managing' : step.kind === 'preset' ? 'Change preset' : step.kind === 'replace' ? 'Replace manager' : 'Make manager';
