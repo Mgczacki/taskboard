@@ -127,11 +127,29 @@ export async function forward(req: Request, res: Response, next: NextFunction) {
   const own = (x: unknown) => { const r = remote(x); return r?.m === m ? r.id : x; };
   for (const k of ['item', 'task', 'sig']) if (dismiss && body[k]) body[k] = own(body[k]);
   if (Array.isArray(body.group)) body.group = body.group.map(own);
+  // Only discard the cached Codex screen that the user dismissed. A fresh list
+  // from the owner can restore it if the question really is still open.
+  const removeCached = () => {
+    if (path !== '/api/dismiss' || body.item !== target.id) return false;
+    const cache = got.get(m.id);
+    const item = cache?.cards.items.find(i => i.id === target.id);
+    if (!cache || item?.agent !== 'codex' || item.source !== 'screen') return false;
+    cache.cards.items = cache.cards.items.filter(i => i !== item);
+    cache.rev = '';
+    changed();
+    return true;
+  };
   try {
     const r = await send(m, req.method, path, req.method === 'GET' ? undefined : body, seen);
+    if (path === '/api/dismiss' && (r.data?.removed || r.status === 404 && r.data?.error === 'This card does not wait any more.')) {
+      removeCached();
+      void read(m);
+      return res.json({ removed: true });
+    }
     if (req.method !== 'GET') void read(m);
     if (r.type.includes('json')) res.status(r.status).json(r.data); else res.status(r.status).type(r.type).send(r.data);
   } catch (e) {
+    if (removeCached()) return res.json({ removed: true, localOnly: true });
     res.status(502).json({ error: req.method === 'GET' ? `${m.name}: ${(e as Error).message}` : `No answer from ${m.name} (${(e as Error).message}). The action can still have happened. Read the card again before you repeat it.` });
   }
 }

@@ -15,6 +15,7 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { codexPromptTitle } from './external.ts';
 import { TB_DIR } from './config.ts';
 import { parsePrompt, type Risk, type ScreenPrompt } from './screen-prompts.ts';
 import type { Task } from './store.ts';
@@ -208,7 +209,8 @@ function screenItem(t: Task, p: ScreenPrompt) {
     return { key: `o${i}`, label: o.label, description: o.description, send, ...(o.risk ? { risk: o.risk } : {}), ...(i === p.selected ? { selected: true } : {}) };
   });
   const kind: PendingKind = p.kind;
-  add(t, { kind, source: 'screen', name: p.name, question: p.question,
+  const title = p.inspect ? codexPromptTitle(p, t.transcript) : p.question;
+  add(t, { kind, source: 'screen', name: p.name, question: title,
     options: p.answerable ? options.filter(o => !isCodexQuestion(p.name) || Number(o.key.slice(1)) !== p.textOption) : [], answerable: p.answerable,
     reason: p.reason, inspect: p.inspect,
     ...(p.answerable && p.textAnswer ? { text: { mode: 'answer' as const, placeholder: 'Type your exact answer.', send: 'Your text in the Codex answer field, then Enter' } } : {}),
@@ -219,7 +221,10 @@ export async function inspect(id: string): Promise<PendingItem> {
   const l = live.get(id);
   if (!l || l.item.state !== 'pending' || !l.item.inspect) throw new AnswerError('This card no longer has a collapsed question.');
   const t = io.getTask(l.item.taskId);
-  if (!t || t.openElsewhere || t.status !== 'needs-you') throw new AnswerError('The task no longer waits here. Open terminal to check it.');
+  if (!t || t.openElsewhere || t.status !== 'needs-you') {
+    close(l, 'gone', 'The task no longer waits here.');
+    throw new OutOfDate('The task no longer waits here. Taskboard removed the card.');
+  }
   l.item.state = 'sending'; emit();
   try {
     const run = async () => {
@@ -316,8 +321,10 @@ async function typeKeys(t: Task, l: Live, index: number, expect?: string): Promi
   await io.cancelCopyMode(t.session);
   const read = async () => parsePrompt(t.agent, (await io.capture(t.session)).split('\n').slice(-45).join('\n'));
   const p = await read();
-  if (!p || (expect ? p.name !== expect : p.hash !== l.item.screen?.hash))
-    throw new AnswerError('The prompt on the screen is not the one on this card any more. Taskboard typed nothing.', 409, isCodexQuestion(l.item.name));
+  if (!p || (expect ? p.name !== expect : p.hash !== l.item.screen?.hash)) {
+    const message = 'The prompt on the screen is not the one on this card any more. Taskboard typed nothing.';
+    throw isCodexQuestion(l.item.name) ? new OutOfDate(message) : new AnswerError(message);
+  }
   if (submittedScreens.get(t.id) === p.hash) throw new AnswerError('Taskboard already attempted this answer. Open terminal to check it.', 409, true);
   if (!p.answerable || !p.options[index]) throw new AnswerError('Taskboard cannot answer this prompt. Taskboard typed nothing.', 409, true);
   const opt = p.options[index];

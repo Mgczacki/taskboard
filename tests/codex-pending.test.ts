@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -76,6 +76,7 @@ test('changed question before a click or between arrow keys refuses Enter', asyn
   screens.set('stale', choice.replace('May I start', 'May I cancel'));
   await assert.rejects(pending.answer(item.id, { option: 'o0', by: 'user' }), /not the one/);
   assert.deepEqual(keys('stale'), []);
+  assert.equal(pending.get(item.id)?.state, 'gone');
   const moved = task('changed');
   intercept.set('changed', key => { if (key === 'Down') { screens.set('changed', choice.replace('yourself.', 'later.')); return true; } return false; });
   await assert.rejects(pending.answer(moved.id, { option: 'o1', by: 'user' }), /prompt changed/);
@@ -181,4 +182,36 @@ test('collapsed async question is replaced by its verified composer', async () =
   const opened = await pending.inspect(item.id);
   assert.equal(opened.name, 'codex-async-question');
   assert.equal(opened.answerable, true);
+});
+
+test('Codex #408 keeps the same card across progress updates and drops it when the queue clears', () => {
+  const item = task('progress', collapsed);
+  assert.match(item.question, /^May I start/);
+  const t = tasks.get('progress')!;
+  pending.scan(t, '• Still working\n' + collapsed.replace('18s', '20s'));
+  assert.equal(pending.list().find(i => i.taskId === t.id)?.id, item.id);
+  pending.scan(t, '› Ask Codex');
+  assert.equal(pending.hasOpen(t.id), false);
+  assert.deepEqual(keys(t.id), []);
+});
+
+test('Codex #408 drops a collapsed card if the task stopped waiting before inspection', async () => {
+  const item = task('ended', collapsed);
+  tasks.get('ended')!.status = 'idle';
+  await assert.rejects(pending.inspect(item.id), /no longer waits/);
+  assert.equal(pending.hasOpen(item.taskId), false);
+  assert.deepEqual(keys(item.taskId), []);
+});
+
+test('count-only queue uses rollout text for display but still requires inspection', () => {
+  const screen = readFileSync(new URL('./fixtures/screens/codex-0.162.1-live-question.txt', import.meta.url), 'utf8');
+  const transcript = join(root, 'rollout.jsonl');
+  const payload = { type: 'function_call', name: 'request_user_input_async', arguments: JSON.stringify({ questions: [{ title: 'Which project?' }] }) };
+  writeFileSync(transcript, JSON.stringify({ payload }) + '\n');
+  const t = { agent: 'codex', status: 'needs-you', id: 'rollout', session: 'rollout', transcript } as Task;
+  pending.scan(t, screen);
+  const item = pending.list().find(i => i.taskId === t.id)!;
+  assert.equal(item.question, 'Which project?');
+  assert.equal(item.inspect, true);
+  assert.equal(item.answerable, false);
 });

@@ -438,7 +438,7 @@ export const api = {
   inspectPending: (id: string) => call<PendingItem>('POST', `/api/pending/${id}/inspect`, {}),
   hidePending: (id: string) => call('POST', `/api/pending/${id}/hide`, {}),
   // Dismiss: hide one waiting item until something new happens for it (server/dismiss.ts). The task status does not change.
-  dismissItem: (id: string, label: string) => call<Dismissal>('POST', '/api/dismiss', { item: id, label }),
+  dismissItem: (id: string, label: string) => call<Dismissal | { removed: true; localOnly?: boolean }>('POST', '/api/dismiss', { item: id, label }),
   dismissTask: (taskId: string, label: string) => call<Dismissal>('POST', '/api/dismiss', { task: taskId, label }),
   bringBack: (sig: string) => call<{ ok: boolean }>('POST', '/api/dismiss/bring-back', { sig }),
   giveBack: (id: string, comment: string) => call<Approval>('POST', `/api/approvals/${id}/return`, { comment }),

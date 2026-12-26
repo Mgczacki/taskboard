@@ -139,3 +139,10 @@ export function codexQuestions(path: string): string[] {
   } catch { /* moved or not JSON */ }
   return [];
 }
+
+// The rollout supplies display text only. The screen determines whether input is safe.
+export function codexPromptTitle(prompt: { question: string; countOnly?: number }, transcript?: string) {
+  if (!prompt.countOnly || !transcript) return prompt.question;
+  const titles = codexQuestions(transcript);
+  return titles.length === prompt.countOnly ? titles.join(' / ') : prompt.question;
+}
