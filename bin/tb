@@ -1115,7 +1115,7 @@ switch (cmd) {
       for (const i of items) {
         // dismissed: the user hid this card on the Waiting page (server/dismiss.ts). It still waits; the status is unchanged.
         const dismissed = i.dismissed ? ` [dismissed by the user at ${i.dismissed.at.slice(11, 16)} UTC${i.dismissed.until ? `, shows again at ${i.dismissed.until.slice(11, 16)} UTC` : ''}]` : '';
-        console.log(`${i.id}  ${i.machine ? `on ${i.machine.name} · ${i.taskNum}` : `#${i.taskNum}`} ${i.agent} ${i.kind}${i.answerable ? '' : ' (answer in the terminal)'}${dismissed}: ${i.question}`);
+        console.log(`${i.id}  ${i.machine ? `on ${i.machine.name} · ${i.taskNum}` : `#${i.taskNum}`} ${i.agent} ${i.kind}${i.answerable ? '' : i.inspect ? ' (select Read question on the dashboard)' : ' (answer in the terminal)'}${dismissed}: ${i.question}`);
         if (i.details?.command) console.log(`    command: ${i.details.command}`);
         for (const o of i.options) console.log(`    --option ${o.key}  ${o.label}${o.risk ? `  [${o.risk}: user only]` : ''}`);
         if (i.text) console.log(`    --text "..."  ${i.text.placeholder}`);

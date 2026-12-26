@@ -21,7 +21,10 @@ export const bringBack = (sig: string, toast: ToastFn) => api.bringBack(sig).the
 const undo = (d: Dismissal, toast: ToastFn) => ({ label: 'Undo', fn: () => void bringBack(d.sig, toast) });
 
 export function dismissItem(item: PendingItem, label: string, toast: ToastFn) {
-  return api.dismissItem(item.id, label).then(d => toast(`${refOf(item.taskNum)}: dismissed. ${d.until ? `The agent still waits. ${backAt(d)}` : 'It shows again when something new happens.'}`, undo(d, toast))).catch(failed(toast));
+  return api.dismissItem(item.id, label).then(d => 'removed' in d
+    ? toast(d.localOnly ? 'Removed here. The other machine did not reply. The card can return when it connects.'
+      : 'Card removed. Taskboard could not confirm that the question was still open. No answer was sent.')
+    : toast(`${refOf(item.taskNum)}: dismissed. ${d.until ? `The agent still waits. ${backAt(d)}` : 'It shows again when something new happens.'}`, undo(d, toast))).catch(failed(toast));
 }
 export function dismissTask(t: Pick<Task, 'id' | 'num'>, label: string, toast: ToastFn) {
   return api.dismissTask(t.id, label).then(d => toast(`${taskRef(t)}: dismissed. The status is not changed. It shows again when something new happens.`, undo(d, toast))).catch(failed(toast));

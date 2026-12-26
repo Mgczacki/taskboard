@@ -163,10 +163,10 @@ function Card({ item, compact, openTask, toast }: CardProps) {
         <button className="btn ghost" onClick={() => setGroupOn(false)}>Split into single answers</button>
       </div>}
     </div>}
-    {failure && !busy && <div className="pc-note bad" role="alert">{failure}{terminalStep && <> <button className="btn ghost pc-link" onClick={() => openTask(item.taskId)}>Open terminal</button></>}</div>}
+    {failure && !busy && <div className="pc-note bad" role="alert">{failure}{terminalStep && <> <button className="btn ghost pc-link" onClick={() => openTask(item.taskId)}>{item.machine ? 'Open task' : 'Open terminal'}</button></>}</div>}
     {busy && <div className="pc-note info">Sending…</div>}
     <div className="pc-f">
-      <button className="btn ghost" onClick={() => openTask(item.taskId)}>Open terminal</button>
+      <button className="btn ghost" onClick={() => openTask(item.taskId)}>{item.machine ? 'Open task' : 'Open terminal'}</button>
       {/* Dismiss never answers the card. A held hook card comes back after 10 minutes (server/dismiss.ts). */}
       {item.state === 'pending' && <button className="btn ghost" disabled={busy} onClick={() => void dismissItem(item, KIND_LABEL[item.kind], toast)} title={holdsHook(item) ? HOOK_TITLE : DISMISS_TITLE}>{holdsHook(item) ? 'Dismiss for 10 min' : 'Dismiss'}</button>}
       {item.source === 'screen' && <button className="btn ghost" disabled={locked} onClick={() => void api.hidePending(item.id).catch(e => setError(String((e as Error).message || e)))} title="Hide this card. A different screen makes a new card.">Not a question</button>}

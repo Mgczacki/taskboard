@@ -512,11 +512,24 @@ mountPendingScreenRoutes(app, {
 // ---------- dismissed items of the Waiting page (dismiss.ts) ----------
 // Only the user dismisses, on the dashboard. The controller reads the dismissed field in tb pending and has no command.
 app.get('/api/dismissed', (_req, res) => res.json({ entries: dismissedList() }));
-app.post('/api/dismiss', (req, res) => {
+app.post('/api/dismiss', async (req, res) => {
   if (!req.get('origin') || req.get('x-tb-actor')) return res.status(403).json({ error: 'Only the user dismisses an item, on the dashboard.' });
   if (req.body.item) {
-    const i = pending.list().find(x => x.id === String(req.body.item));
-    if (!i?.sig) return res.status(404).json({ error: 'This card does not wait any more.' });
+    const id = String(req.body.item);
+    const item = pending.get(id);
+    if (item?.state === 'pending' && item.agent === 'codex' && item.source === 'screen') {
+      const task = store.get(item.taskId);
+      if (task && !task.openElsewhere) {
+        const screen = await tmux.capture(task.session, 0);
+        const current = store.get(task.id);
+        if (current && current.session === task.session && pending.get(id)?.state === 'pending') {
+          if (events.codexQuestionsOpen(current)) events.codexQuestionCheck(current, screen.split('\n').slice(-45).join('\n'));
+          pending.scan(store.get(task.id)!, screen);
+        }
+      }
+    }
+    const i = pending.list().find(x => x.id === id);
+    if (!i?.sig) return res.json({ removed: true });
     const hold = pending.holdsHook(i);
     return res.json(dismiss.dismiss({ sig: i.sig, kind: 'item', taskId: i.taskId, taskNum: i.taskNum, title: i.taskTitle, question: i.question, label: String(req.body.label || i.kind) }, hold));
   }
@@ -3746,15 +3759,16 @@ async function reconcile(first = false) {
     // Antigravity: read approval questions from the screen while a tool call waits (agy has no event for it)
     if (t.agent === 'antigravity' && t.status === 'working')
       events.agyApprovalCheck(store.get(t.id)!, (await loopScreen(t.session, s.activity)).split('\n').filter(l => l.trim()).slice(-20).join('\n'));
-    if (t.agent === 'codex' && t.sessionId) {
+    if (t.agent === 'codex') {
       let tr = t.transcript;
-      if (!tr) { tr = importer.transcriptFor('codex', t.sessionId, (accounts.get(t.account) || accounts.defaultFor('codex')).dir); if (tr) store.update(t.id, { transcript: tr }); }
+      if (!tr && t.sessionId) { tr = importer.transcriptFor('codex', t.sessionId, (accounts.get(t.account) || accounts.defaultFor('codex')).dir); if (tr) store.update(t.id, { transcript: tr }); }
       let mtime = 0;
       // at start, a rollout file that changed while the server was down is read by the transcript check instead
       try { if (tr) { mtime = statSync(tr).mtimeMs; if (!first) events.codexActivity(t, mtime); } } catch { /* moved */ }
       // Questions Codex asks while it keeps working are only visible on screen. Read the screen while they are open,
       // and for 10 s after the rollout file or the status changed (the questions appear right after the call is written).
       const c = store.get(t.id)!;
+      if (events.codexQuestionsOpen(c)) loopScreens.delete(c.session);
       if (events.codexQuestionsOpen(c) || Date.now() - Math.max(mtime, Date.parse(c.statusAt) || 0) < 10000)
         events.codexQuestionCheck(c, (await loopScreen(c.session, s.activity)).split('\n').slice(-45).join('\n'));
     }

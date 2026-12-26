@@ -1,7 +1,7 @@
 // Two real Taskboard servers, "alpha-laptop" and "beta-studio", paired with each other: the cards of beta show on alpha,
 // and the dashboard of alpha answers them (server/peer-cards.ts).
 import assert from 'node:assert/strict';
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -42,10 +42,11 @@ test('the cards of a paired machine show here and are answered here', { timeout:
   for (const [n, other] of [['alpha', 'beta'], ['beta', 'alpha']] as [Name, Name][]) {
     const state = join(root, n, 'state'), tasks = join(root, n, 'vault', 'tasks'), now = new Date().toISOString();
     mkdirSync(state, { recursive: true }); mkdirSync(join(tasks, 'fix', 'outbox'), { recursive: true });
+    mkdirSync(join(tasks, 'codex'));
     writeFileSync(join(state, 'token'), tokens[n]); writeFileSync(join(state, 'machine-id'), ids[n]);
     writeFileSync(join(state, 'machine.json'), JSON.stringify({ name: names[n], controller: { autostart: false, remoteControl: false } }));
     writeFileSync(join(state, 'machines.json'), JSON.stringify([{ id: other, name: names[other], url: url[other], token: tokens[other], identity: ids[other] }]));
-    for (const [id, num, extra] of [['fix', n === 'alpha' ? 1 : 7, {}], ['other', 20, {}], ['controller', 0, { role: 'controller' }]] as const)
+    for (const [id, num, extra] of [['fix', n === 'alpha' ? 1 : 7, {}], ['other', 20, {}], ['codex', 408, { agent: 'codex', sessionId: 'test-408', status: 'needs-you', statusSource: 'Codex questions on screen' }], ['controller', 0, { role: 'controller' }]] as const)
       writeFileSync(join(tasks, `${id}.md`), `---\n${Object.entries({ id, num, title: `${id} on ${n}`, agent: 'claude', status: 'idle', cwd: project, folder: project, session: `${id}-${n}`, created: now, updated: now, statusAt: now, ...extra }).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n')}\n---\n`);
   }
   type Who = 'user' | 'task' | 'controller' | 'token';
@@ -66,9 +67,44 @@ test('the cards of a paired machine show here and are answered here', { timeout:
   const permit = (steps: object[]) => ok('beta', 'POST', '/api/permits', { reason: 'Make a file', steps }, 'task').then(r => r.permit);
 
   try {
+    const terminal = join(root, 'question.cjs');
+    const expanded = readFileSync(join('tests', 'fixtures', 'screens', 'codex-async-question.txt'), 'utf8')
+      .replace('shift+→', '⇧→').replace('ctrl+]', '⌃]').replace('enter submit', '↵ submit');
+    const collapsed = '• May I start a dedicated Taskboard task to replace the old scope advice?\n• Queued follow-up inputs\n  ? 1 question\n    ⇧← to answer';
+    writeFileSync(terminal, `
+      process.stdin.setRawMode(true);
+      console.log(${JSON.stringify(collapsed)});
+      process.stdin.on('data', data => {
+        console.clear();
+        if (data.toString() === '\\x1b[1;2D') console.log(${JSON.stringify(expanded)});
+        else if (data.toString() === '\\r') console.log('› Ask Codex');
+        else if (data.toString() === 'q') console.log(${JSON.stringify(collapsed)});
+        else console.log('unexpected key');
+      });
+    `);
+    execFileSync('tmux', ['-L', socket('beta'), 'new-session', '-d', '-s', 'codex-beta', '-x', '120', '-y', '30', process.execPath, terminal]);
     start('alpha'); start('beta');
     for (const [n, other] of [['alpha', 'beta'], ['beta', 'alpha']] as const)
       await until(async () => (await ok(n, 'GET', '/api/machines')).some((m: any) => m.id === other && m.online), `${n} reaches ${other}`);
+
+    await t.test('read and answer a queued Codex question on beta and dismiss its stale card', async () => {
+      const list = async () => (await ok('alpha', 'GET', '/api/pending')).items.find((i: any) => i.taskId === 'beta~codex');
+      const item = await until(list, 'the queued question');
+      assert.match(item.question, /^May I start/);
+      const hidden = await ok('alpha', 'POST', '/api/dismiss', { item: item.id });
+      assert.ok(hidden.sig.startsWith('beta~'));
+      await until(async () => (await list())?.dismissed, 'the laptop hides the card');
+      await ok('alpha', 'POST', '/api/dismiss/bring-back', { sig: hidden.sig });
+      const opened = await ok('alpha', 'POST', `/api/pending/${item.id}/inspect`, {});
+      assert.equal(opened.answerable, true);
+      assert.equal(opened.options[0].label, 'Start the task');
+      assert.deepEqual(await ok('alpha', 'POST', '/api/dismiss', { item: item.id }), { removed: true });
+      const answer = await ok('alpha', 'POST', `/api/pending/${opened.id}/answer`, { option: 'o0' });
+      assert.equal(answer.state, 'answered');
+      await until(async () => !await list(), 'the card closes on alpha');
+      execFileSync('tmux', ['-L', socket('beta'), 'send-keys', '-t', 'codex-beta', 'q']);
+      await until(list, 'another question waits on beta');
+    });
 
     await t.test('a permit of beta runs after a click on alpha', async () => {
       const file = join(project, 'made'), p = await permit([{ command: `/usr/bin/touch ${file}`, cwd: project }]);
@@ -170,6 +206,9 @@ test('the cards of a paired machine show here and are answered here', { timeout:
       await stop('beta');
       await until(async () => (await ok('alpha', 'GET', '/api/machines')).some((m: any) => m.id === 'beta' && !m.online), 'beta is offline');
       assert.ok((await cards()).some(a => a.id === card.id));
+      const cached = async () => (await ok('alpha', 'GET', '/api/pending')).items.find((i: any) => i.taskId === 'beta~codex');
+      assert.deepEqual(await ok('alpha', 'POST', '/api/dismiss', { item: (await cached()).id }), { removed: true, localOnly: true });
+      assert.equal(await cached(), undefined);
       const r = await call('alpha', 'POST', `/api/permits/beta~${p.id}/decide`, { approve: true });
       assert.equal(r.status, 502); assert.match(r.data.error, /No answer from Beta-Studio/);
       await ok('alpha', 'DELETE', '/api/machines/beta');

@@ -22,7 +22,7 @@ import * as messageQueue from './message-queue.ts';
 import { codexSubagent, transcriptFor } from './importer.ts';
 import * as agentErrors from './agent-error-watch.ts';
 import { transcriptError } from './agent-errors.ts';
-import { CODEX_QUESTIONS, CODEX_QUESTION_OPEN, CODEX_ASYNC_OPEN } from './screen-prompts.ts';
+import { parsePrompt, CODEX_QUESTIONS, CODEX_QUESTION_OPEN, CODEX_ASYNC_OPEN } from './screen-prompts.ts';
 import * as accountCopy from './account-copy.ts';
 import * as autonomy from './autonomy.ts';
 
@@ -492,7 +492,13 @@ export function codexQuestionCheck(t: Task, screen: string) {
   const opened = screen.match(CODEX_QUESTION_OPEN);
   const m = collapsed || (opened ? [opened[0], opened[2]] : CODEX_ASYNC_OPEN.test(screen) ? ['', '1'] : null);
   if (codexQuestionsOpen(t)) {
-    if (m) return;
+    if (m) {
+      const prompt = parsePrompt('codex', screen);
+      if (prompt?.name.startsWith('codex-question') || prompt?.name === 'codex-async-question') {
+        if (!prompt.countOnly && prompt.question !== t.ask) store.update(t.id, { ask: prompt.question });
+      }
+      return;
+    }
     // answered or dismissed: the rollout file shows whether the turn is still running
     const r = t.transcript ? external.readState('codex', t.transcript) : null;
     const done = r && ['finished', 'aborted'].includes(r.state);
@@ -500,8 +506,7 @@ export function codexQuestionCheck(t: Task, screen: string) {
     return;
   }
   if (!m || !['working', 'unread', 'idle', 'review'].includes(t.status)) return;
-  const titles = t.transcript ? external.codexQuestions(t.transcript) : [];
-  const n = Number(m[1]);
-  const ask = `Codex asked ${n} question${n === 1 ? '' : 's'} and keeps working${titles.length ? `: ${titles.join(' / ')}` : '.'} Answer in the terminal (shift+←).`;
+  const prompt = parsePrompt('codex', screen);
+  const ask = prompt ? external.codexPromptTitle(prompt, t.transcript) : 'Codex has an open question.';
   store.update(t.id, { status: 'needs-you', ask, statusSource: `${CODEX_QUESTION_SOURCE} at ${clock()} (request_user_input_async sends no event).` });
 }

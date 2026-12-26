@@ -21,6 +21,7 @@ export interface ScreenPrompt {
   partial?: boolean;         // the list scrolls: some options are not on the screen
   reason?: string;
   inspect?: boolean;
+  countOnly?: number; // collapsed queue without a visible title
   textAnswer?: boolean;
   notes?: string;
   textOption?: number;
@@ -125,18 +126,18 @@ function make(name: string, kind: ScreenPrompt['kind'], question: string, block:
 // Codex: questions from request_user_input wait above the input box ("? 3 questions" / "shift+← to answer").
 export const CODEX_QUESTIONS = /\?\s+(\d+)\s+questions?\b[^\n]*\n[^\n]*to answer/;
 export const CODEX_QUESTION_OPEN = /^\s*Question (\d+)\/(\d+)(?:\s.*)?$/m;
-export const CODEX_ASYNC_OPEN = /ctrl\+\] skip[\s\S]{0,200}shift\+→ (?:main prompt|prev question)/;
+export const CODEX_ASYNC_OPEN = /(?:ctrl\+|⌃)\] skip[\s\S]{0,200}(?:shift\+|⇧)→ (?:main prompt|prev question)/i;
 
 function codexAsyncQuestion(rows: string[]): ScreenPrompt | null {
   let start = -1;
   for (let i = rows.length - 1; i >= 0; i--) if (/^\s*• Queued follow-up inputs\s*$/.test(rows[i])) { start = i; break; }
   if (start < 0 || !CODEX_ASYNC_OPEN.test(rows.slice(start).join('\n'))) return null;
   const excerpt = excerptOf(rows, start, rows.length - 1);
-  const unavailable = (reason: string) => ({ ...make('codex-async-question', 'unknown', 'Codex has an open question.', null, {}, excerpt, undefined, false), hash: hashOf('codex-async-unknown', excerpt), reason });
+  let visible = 'Codex has an open question.';
+  const unavailable = (reason: string) => ({ ...make('codex-async-question', 'unknown', visible, null, {}, excerpt, undefined, false), hash: hashOf('codex-async-unknown', excerpt), reason });
   const area = rows.slice(start + 1);
   if (area.some(r => /^\s*\d+ of \d+\s*$/.test(r))) return unavailable('Codex has several questions. Open terminal and answer each question there.');
-  const footer = area.findIndex(r => /ctrl\+\] skip/.test(r));
-  if (footer < 0 || !/\benter submit\b/.test(area[footer])) return unavailable('Taskboard cannot see the default Enter action. Open terminal and use the submit key shown by Codex.');
+  const footer = area.findIndex(r => /(?:ctrl\+|⌃)\] skip/i.test(r));
   const body = area.slice(0, footer);
   const first = body.findIndex(r => NUMBERED.test(r));
   const composer = body.findIndex(r => /^\s*›(?:\s|$)/.test(r) && !NUMBERED.test(r));
@@ -144,6 +145,8 @@ function codexAsyncQuestion(rows: string[]): ScreenPrompt | null {
   if (endQuestion < 0) return unavailable('The question or answer field is cut off. Open terminal and enlarge it.');
   const question = body.slice(0, endQuestion).map(r => r.trim()).filter(Boolean).join(' ');
   if (!question || /…/.test(question)) return unavailable('The question is cut off. Open terminal and enlarge it.');
+  visible = question;
+  if (footer < 0 || !/(?:^|\s)(?:enter|↵|⏎|↩) submit\b/i.test(area[footer])) return unavailable('Taskboard cannot see the default Enter action. Open terminal and use the submit key shown by Codex.');
   const options: ScreenOption[] = [];
   let selected = -1;
   for (let i = first; first >= 0 && i < body.length; i++) {
@@ -303,11 +306,21 @@ export function parsePrompt(agent: PromptAgent, screen: string): ScreenPrompt | 
     const qs = text.match(CODEX_QUESTIONS);
     if (qs) {
       const p = make('codex-questions', 'unknown', `Codex asked ${qs[1]} question${qs[1] === '1' ? '' : 's'}.`, null, {}, tail(rows, 25), undefined, false);
-      const end = rows.findIndex(r => /^\s*\?\s+\d+\s+questions?\b/.test(r));
-      const content = rows.slice(0, end < 0 ? rows.length : end).filter(r => !/Working \(|Queued follow-up inputs/.test(r));
-      p.hash = hashOf(p.name, qs[1], content.slice(-20).join('\n'));
+      // Codex can keep writing above the queue. Only bind inspection to the visible
+      // question and its choices. The expanded form gets its own check before input.
+      const end = find(/^\s*\?\s+\d+\s+questions?\b/);
+      const before = rows.slice(Math.max(0, end - 20), end).filter(r => !/^\s*• (Working \(|Queued follow-up inputs)/.test(r));
+      let start = before.length - 1;
+      while (start >= 0 && !/^•\s+/.test(before[start])) start--;
+      const block = start < 0 ? [] : before.slice(start).filter(r => r.trim());
+      const firstChoice = block.findIndex(r => /^\s+• /.test(r));
+      const lines = firstChoice < 0 ? block : block.slice(0, firstChoice);
+      const title = lines.map(r => r.trim()).join(' ').replace(/^•\s+/, '');
+      if (qs[1] === '1' && title.endsWith('?')) p.question = title;
+      else p.countOnly = Number(qs[1]);
+      p.hash = hashOf(p.name, qs[1], p.question, ...(firstChoice < 0 ? [] : block.slice(firstChoice)));
       p.inspect = true;
-      p.reason = 'The question is collapsed. Read question to open it and check its answers, or open terminal and press Shift+Left.';
+      p.reason = 'Select Read question to open the answer controls.';
       return p;
     }
   }
